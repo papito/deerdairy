@@ -218,6 +218,8 @@ The app is designed for 50,000 entries averaging 300 words, with no hard limit. 
 | Build the search index in the background | 4.3 s, 67 MB | – |
 | Re-encrypt every record | 2.5 s | – |
 
+Saving mostly waits for the disk. If the disk is slow, the speed test lets a save take up to ten times the average time of flushing a new file, even if that is more than 100 ms.
+
 ## Starting, locking and quitting
 
 ### Start

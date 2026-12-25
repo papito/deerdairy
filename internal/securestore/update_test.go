@@ -2,6 +2,7 @@ package securestore
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
@@ -254,6 +255,24 @@ func checkUnchanged(t *testing.T, paths Paths, store *Store, before map[ID]strin
 	save(t, store, id, "still works")
 	if got := text(t, store, id); got != "still works" {
 		t.Errorf("the next save gave %q", got)
+	}
+}
+
+// Each transaction waits for the disk several times, which takes most of the time of a save.
+func TestSaveIsOneTransaction(t *testing.T) {
+	paths := journalWithFiles(t)
+	store := openJournal(t, paths, sampleKey)
+	file := writeNewFile(t, store, otherPhoto, sampleContent(10))
+	// The header of a database counts the transactions that changed it.
+	transactions := func() uint32 { return binary.BigEndian.Uint32(readFile(t, paths.Database)[24:]) }
+	before := transactions()
+	if err := store.Update(t.Context(), testTime, func(tx *Tx) error {
+		return errors.Join(tx.Put(NewID(), "", quoted("new")), tx.Put(referringRecord, "", quoted("changed")), tx.PutFile(file, ""), tx.Delete(photo))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := transactions() - before; got != 1 {
+		t.Errorf("%d transactions", got)
 	}
 }
 

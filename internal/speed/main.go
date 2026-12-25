@@ -29,6 +29,9 @@ const (
 
 	checkLimit = 3 * time.Second
 	saveLimit  = 100 * time.Millisecond
+
+	// SQLite flushes its rollback journal twice, the database once and, except on Windows, the folder twice.
+	flushesPerSave = 5
 )
 
 func main() {
@@ -65,8 +68,10 @@ func run(ctx context.Context) (err error) {
 }
 
 type speed struct {
-	passphraseKey, check, save, slowestSave, changePassphrase time.Duration
+	passphraseKey, check, save, flush, changePassphrase timing
 }
+
+type timing struct{ median, average, slowest time.Duration }
 
 func (s speed) String() string {
 	round := func(d time.Duration) time.Duration { return d.Round(100 * time.Microsecond) }
@@ -74,10 +79,12 @@ func (s speed) String() string {
 Turn the passphrase into a key: %v
 Check all records:              %v (limit %v)
 Save an entry:                  %v (limit %v), slowest %v
+Flush a new file to the disk:   %v on average (a save needs up to %d flushes)
 Change the passphrase:          %v
-Each time is the median of several runs, except the slowest save and the passphrase change, which ran once.
+The passphrase was changed only once. The other times, except the slowest save, are medians of several runs.
 `, entries, pastVersions, runtime.GOOS, runtime.GOARCH, runtime.NumCPU(),
-		round(s.passphraseKey), round(s.check), checkLimit, round(s.save), saveLimit, round(s.slowestSave), round(s.changePassphrase))
+		round(s.passphraseKey.median), round(s.check.median), checkLimit, round(s.save.median), saveLimit, round(s.save.slowest),
+		round(s.flush.average), flushesPerSave, round(s.changePassphrase.median))
 }
 
 func measure(ctx context.Context, folder string) (found speed, err error) {
@@ -103,7 +110,7 @@ func measure(ctx context.Context, folder string) (found speed, err error) {
 	}
 
 	// The journal is still empty, so nearly all of the time goes into making the key.
-	if found.passphraseKey, _, err = repeat(3, open(passphrase)); err != nil {
+	if err := repeat(3, task{&found.passphraseKey, open(passphrase)}); err != nil {
 		return found, err
 	}
 
@@ -120,32 +127,57 @@ func measure(ctx context.Context, folder string) (found speed, err error) {
 		return found, err
 	}
 	// The recovery key avoids the slow step of turning a passphrase into a key.
-	if found.check, _, err = repeat(5, open(recoveryKey)); err != nil {
+	if err := repeat(5, task{&found.check, open(recoveryKey)}); err != nil {
 		return found, err
 	}
-	if found.save, found.slowestSave, err = repeat(100, func() error {
+	save := func() error {
 		return store.Update(ctx, time.Now(), func(tx *securestore.Tx) error {
 			return tx.Put(ids[rand.IntN(len(ids))], "2026-12-24", text())
 		})
-	}); err != nil {
+	}
+	if err := repeat(100, task{&found.save, save}, task{&found.flush, func() error { return flushNewFile(folder) }}); err != nil {
 		return found, err
 	}
-	found.changePassphrase, _, err = repeat(1, func() error { return store.ChangePassphrase(ctx, passphrase, passphrase) })
+	err = repeat(1, task{&found.changePassphrase, func() error { return store.ChangePassphrase(ctx, passphrase, passphrase) }})
 	return found, err
 }
 
-// repeat returns the median, because other programs can slow down a single run.
-func repeat(times int, run func() error) (median, slowest time.Duration, err error) {
-	var taken []time.Duration
-	for range times {
-		start := time.Now()
-		if err := run(); err != nil {
-			return 0, 0, err
-		}
-		taken = append(taken, time.Since(start))
+// flushNewFile writes about as much data as a save writes per flush.
+func flushNewFile(folder string) error {
+	file, err := os.CreateTemp(folder, "")
+	if err != nil {
+		return err
 	}
-	slices.Sort(taken)
-	return taken[times/2], taken[times-1], nil
+	_, err = file.Write(make([]byte, 64<<10))
+	return errors.Join(err, file.Sync(), file.Close(), os.Remove(file.Name()))
+}
+
+type task struct {
+	result *timing
+	run    func() error
+}
+
+// repeat alternates between the tasks, so that a temporary slowdown of the computer affects all of them.
+func repeat(times int, tasks ...task) error {
+	taken := make([][]time.Duration, len(tasks))
+	for range times {
+		for i, task := range tasks {
+			start := time.Now()
+			if err := task.run(); err != nil {
+				return err
+			}
+			taken[i] = append(taken[i], time.Since(start))
+		}
+	}
+	for i, task := range tasks {
+		slices.Sort(taken[i])
+		var total time.Duration
+		for _, duration := range taken[i] {
+			total += duration
+		}
+		*task.result = timing{taken[i][times/2], total / time.Duration(times), taken[i][times-1]}
+	}
+	return nil
 }
 
 func text() []byte {
