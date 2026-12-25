@@ -344,7 +344,11 @@ func TestLockingDoesNotWaitForASlowKey(t *testing.T) {
 	a := appWithJournal(t)
 	var others sync.WaitGroup
 	for range 20 {
-		others.Go(func() { _, _ = appWithJournal(t).Unlock(t.Context(), passphrase) })
+		other := appWithJournal(t)
+		others.Go(func() {
+			_, _ = other.Unlock(t.Context(), passphrase)
+			other.Lock(app.ReasonLock) // Windows does not delete open files
+		})
 	}
 	time.Sleep(500 * time.Millisecond) // until they wait for their keys
 	unlocked := make(chan error, 1)
