@@ -110,7 +110,7 @@ func create(ctx context.Context, paths Paths, slot keySlot, summaryKey key, now 
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := begin(ctx, db, false)
 	if err != nil {
 		return err
 	}
@@ -221,7 +221,7 @@ func load(ctx context.Context, paths Paths, readOnly bool, unlock func(keySlot) 
 // read reports whether the only damage is one key slot, and the other one is known to be current.
 func (s *Store) read(ctx context.Context, unlock func(keySlot) (key, error)) (onlyKeySlot bool, err error) {
 	// One transaction shows the journal as it is at one moment, even if another program is saving.
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := begin(ctx, s.db, true)
 	if err != nil {
 		return false, err
 	}

@@ -51,7 +51,7 @@ func (s *Store) rescue(ctx context.Context, keys []opened) error {
 		return err
 	}
 	s.db = db
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := begin(ctx, db, false)
 	if err != nil {
 		return err
 	}

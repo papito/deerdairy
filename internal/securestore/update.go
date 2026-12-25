@@ -45,9 +45,7 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 		}
 		defer func() { _ = target.Close() }()
 	}
-	// The context can stop each statement, but not the commit. Otherwise it would be harder to know whether
-	// the changes were saved.
-	db, err := target.BeginTx(context.WithoutCancel(ctx), nil)
+	db, err := begin(ctx, target, false)
 	if err != nil {
 		return s.explain(err)
 	}

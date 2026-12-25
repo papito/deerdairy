@@ -96,6 +96,13 @@ func connect(url string) (*sql.DB, error) {
 	return db, nil
 }
 
+// begin starts a transaction that does not end with the context. If it did, database/sql would roll it back in the background:
+// the next statement could fail with sql.ErrTxDone, and the file could still be open after the caller has given up. Each
+// statement stops with the context, but the commit does not, because then nobody would know whether the changes were saved.
+func begin(ctx context.Context, db *sql.DB, readOnly bool) (*sql.Tx, error) {
+	return db.BeginTx(context.WithoutCancel(ctx), &sql.TxOptions{ReadOnly: readOnly})
+}
+
 // isBroken does not look at the encrypted data. If the structure of a database is broken, a save could overwrite
 // records.
 func isBroken(ctx context.Context, db querier) (bool, error) {
