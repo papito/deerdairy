@@ -442,6 +442,55 @@ func TestCancelledChangeOfSecretsMakesNoKey(t *testing.T) {
 	}
 }
 
+// Locking the journal must not wait for a key, which can take long.
+func TestJournalCanBeReadAndClosedWhileAKeyIsMade(t *testing.T) {
+	for name, do := range map[string]func(store *Store) error{
+		"changing": func(store *Store) error {
+			return store.ChangePassphrase(t.Context(), sampleKey, newPassphrase(t, "the new passphrase"))
+		},
+		"checking": func(store *Store) error {
+			return store.CheckSecret(t.Context(), newPassphrase(t, "a wrong passphrase"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, err := Open(t.Context(), newJournal(t), sampleKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deriving.Lock()
+			done := make(chan error, 1)
+			go func() { done <- do(store) }()
+			for store.changing.TryLock() {
+				store.changing.Unlock()
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(50 * time.Millisecond) // until it waits for the key
+			closed := make(chan error, 1)
+			go func() {
+				for _, err := range store.Records() {
+					if err != nil {
+						closed <- err
+						return
+					}
+				}
+				closed <- store.Close()
+			}()
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("closing waits for the key")
+			}
+			deriving.Unlock()
+			if err := <-done; !errors.Is(err, ErrClosed) {
+				t.Errorf("got %v", err)
+			}
+		})
+	}
+}
+
 // Otherwise, a change could be made with a secret that another change has just replaced.
 func TestSecretsChangeOneAfterTheOther(t *testing.T) {
 	passphrase := newPassphrase(t, "the first passphrase")

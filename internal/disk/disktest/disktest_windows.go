@@ -1,9 +1,9 @@
 package disktest
 
 import (
-	"errors"
 	"os"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/papito/deerdairy/internal/disk"
@@ -77,10 +77,17 @@ func CheckOnlyForUser(t *testing.T, path string) {
 }
 
 // CheckNothingOpen makes sure that no file in the folder is open. It renames the folder, which Windows refuses while a file in
-// it is open.
+// it is open. It tries for some time, because other programs, such as virus scanners, open new files for a moment.
 func CheckNothingOpen(t *testing.T, folder string) {
 	t.Helper()
-	if err := errors.Join(os.Rename(folder, folder+"-moved"), os.Rename(folder+"-moved", folder)); err != nil {
-		t.Error(err)
+	for _, names := range [][2]string{{folder, folder + "-moved"}, {folder + "-moved", folder}} {
+		err := os.Rename(names[0], names[1])
+		for deadline := time.Now().Add(3 * time.Second); err != nil && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+			err = os.Rename(names[0], names[1])
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

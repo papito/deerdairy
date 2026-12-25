@@ -31,23 +31,29 @@ var (
 )
 
 func TestPort(t *testing.T) {
-	taken, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	// These ports stay taken until a test needs one of them. Otherwise another test could get it.
+	take := func() (net.Listener, int) {
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		return listener, listener.Addr().(*net.TCPAddr).Port
 	}
-	t.Cleanup(func() { _ = taken.Close() })
-	takenPort := taken.Addr().(*net.TCPAddr).Port
-	free, otherFree := freePort(t), freePort(t)
+	_, takenPort := take()
+	free, freePort := take()
+	otherFree, otherFreePort := take()
 
 	for name, test := range map[string]struct {
 		settings      string
+		release       net.Listener
 		want          int // 0 for a new port
 		wantKept      int // 0 for the port that is used
 		wantUnchanged bool
 	}{
 		"on the first start":           {settings: ""},
 		"without a port":               {settings: `{"theme":"dark"}`},
-		"kept":                         {settings: fmt.Sprintf(`{"port":%d}`, free), want: free, wantUnchanged: true},
+		"kept":                         {settings: fmt.Sprintf(`{"port":%d}`, freePort), release: free, want: freePort, wantUnchanged: true},
 		"taken by another program":     {settings: fmt.Sprintf(`{"port":%d}`, takenPort), wantKept: takenPort, wantUnchanged: true},
 		"too high":                     {settings: `{"port":65536}`},
 		"negative":                     {settings: `{"port":-1}`},
@@ -56,7 +62,7 @@ func TestPort(t *testing.T) {
 		"only for administrators":      {settings: `{"port":1023}`},
 		"refused by browsers":          {settings: `{"port":6000}`},
 		"the last one that is refused": {settings: `{"port":10080}`},
-		"in settings that are cut off": {settings: fmt.Sprintf(`{"port":%d,`, otherFree), want: otherFree},
+		"in settings that are cut off": {settings: fmt.Sprintf(`{"port":%d,`, otherFreePort), release: otherFree, want: otherFreePort},
 	} {
 		t.Run(name, func(t *testing.T) {
 			folder := t.TempDir()
@@ -64,8 +70,11 @@ func TestPort(t *testing.T) {
 			if test.settings != "" {
 				write(t, path, test.settings)
 			}
+			if test.release != nil {
+				_ = test.release.Close()
+			}
 			a := startApp(t, folder)
-			if test.want == 0 && (a.Port() < 1024 || a.Port() == free || a.Port() == takenPort) || test.want != 0 && a.Port() != test.want {
+			if test.want == 0 && a.Port() < 1024 || test.want != 0 && a.Port() != test.want {
 				t.Errorf("uses port %d, want %d", a.Port(), test.want)
 			}
 			if test.wantKept == 0 {
@@ -411,16 +420,6 @@ func dial(t *testing.T, port int) net.Conn {
 	}
 	t.Cleanup(func() { _ = connection.Close() })
 	return connection
-}
-
-func freePort(t *testing.T) int {
-	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = listener.Close() }()
-	return listener.Addr().(*net.TCPAddr).Port
 }
 
 func write(t *testing.T, path, content string) {
