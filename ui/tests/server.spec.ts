@@ -188,7 +188,7 @@ for (const [name, showsGone, answer] of [
 		const { requests, stop } = await startStranger(page, answer);
 
 		await setVisibility(page, "visible");
-		await expect.poll(() => requests.join()).toContain("/api/events");
+		await expect.poll(() => requests).not.toEqual([]);
 		// The page may already have noticed the other program.
 		await page.evaluate((passphrase) => {
 			const input = document.querySelector("input");

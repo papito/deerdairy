@@ -82,7 +82,10 @@ func (a *App) Run(ctx context.Context, handler http.Handler, tabToken securestor
 		defer Recover()
 		err = server.Serve(a.listener)
 	}()
-	defer func() { _ = server.Close() }()
+	defer func() {
+		_ = a.listener.Close() // the server does not know it yet if Run ends right away
+		_ = server.Close()
+	}()
 
 	defer removeRunning(a.folder)
 	if err := writeRunning(a.folder, a.Port(), tabToken); err != nil {
