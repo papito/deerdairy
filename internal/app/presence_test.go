@@ -314,12 +314,12 @@ func TestLockedPageIsToldNothingAboutTheJournal(t *testing.T) {
 		go func() { told <- a.showPage(nil, time.Hour) }()
 		h := a.unlock()
 		a.act(h)
-		if exists, err := a.InspectJournal(t.Context()); !exists || err != nil {
-			t.Errorf("while the journal is open: %v, %v", exists, err)
+		if _, err := a.InspectJournal(t.Context()); err != nil {
+			t.Errorf("while the journal is open: %v", err)
 		}
 		a.Lock(app.ReasonLock)
-		if exists, err := a.InspectJournal(t.Context()); !exists || err != nil {
-			t.Errorf("while it is locked: %v, %v", exists, err)
+		if _, err := a.InspectJournal(t.Context()); err != nil {
+			t.Errorf("while it is locked: %v", err)
 		}
 		synctest.Wait()
 		if len(told) != 0 {

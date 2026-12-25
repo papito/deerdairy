@@ -51,6 +51,9 @@ func read(store *securestore.Store, err error) (opened *Journal, _ error) {
 // save which has already begun can still finish first.
 func (j *Journal) Close() error { return j.store.Close() }
 
+// ID stays the same for as long as the journal exists. It can be read without unlocking the journal.
+func (j *Journal) ID() securestore.ID { return j.store.JournalID() }
+
 // CheckSecret returns nil if this passphrase or recovery key opens the journal: see [securestore.Store.CheckSecret].
 func (j *Journal) CheckSecret(ctx context.Context, secret securestore.Secret) error {
 	return j.store.CheckSecret(ctx, secret)

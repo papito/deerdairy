@@ -15,6 +15,7 @@ var ErrLocked = errors.New("the journal is locked")
 type Handle struct {
 	app     *App
 	journal *journal.Journal
+	id      securestore.ID // of the journal
 
 	// These are closed one after the other.
 	locking chan struct{} // the pages have to save what is waiting
@@ -34,7 +35,7 @@ type Handle struct {
 func newHandle(app *App, j *journal.Journal) *Handle {
 	now := app.moment()
 	h := &Handle{
-		app: app, journal: j,
+		app: app, journal: j, id: j.ID(),
 		locking: make(chan struct{}), ended: make(chan struct{}), locked: make(chan struct{}),
 		active: now,
 		// This stands for the page that unlocks the journal, until it makes contact.

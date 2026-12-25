@@ -362,6 +362,75 @@ for (const [name, path, button, notice, fill] of [
 	});
 }
 
+test("a recovery key that may be the current one is not called useless", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournalWithKey(page);
+	await fillKeyChange(page);
+	await page.route("**/api/recovery-key", async (route) => {
+		await letAppAnswer(route);
+		await route.abort();
+	});
+	await click(page, m.settings_key_replace());
+	await expect(page.getByText(m.notice_key_unsure())).toBeVisible();
+	await click(page, m.key_show_again());
+	await click(page, m.back());
+	await expectScreen(page, m.settings());
+});
+
+async function openWithoutPassphrase(page: Page) {
+	const key = await createJournalWithKey(page);
+	await click(page, m.lock());
+	await click(page, m.locked_forgot());
+	await unlockWithKey(page, key);
+	await expectScreen(page, m.new_passphrase_title());
+}
+
+for (const look of looks) {
+	test.describe(`${look.language}, ${look.theme}`, () => {
+		test.use({ settings: look });
+
+		test("the page goes on if the new passphrase was set but the answer was lost", async ({ openTab }) => {
+			const page = await openTab();
+			await openWithoutPassphrase(page);
+			await choosePassphrase(page, newPassphrase);
+			await page.route("**/api/passphrase", async (route) => {
+				expect((await letAppAnswer(route)).status()).toBe(204);
+				await route.abort();
+			});
+			await click(page, m.passphrase_change());
+			await expectScreen(page, m.new_passphrase_unclear_title());
+			await checkScreen(page);
+			await click(page, m.done());
+			await expectOpen(page);
+			await click(page, m.lock());
+			await unlock(page, newPassphrase);
+			await expectOpen(page);
+		});
+	});
+}
+
+test("a copied tab goes on if the other one has set the new passphrase", async ({ openTab, context }) => {
+	const page = await openTab();
+	await openWithoutPassphrase(page);
+	const copied = context.waitForEvent("page");
+	await page.evaluate(() => void open("/"));
+	const copy = await copied;
+	await expectScreen(copy, m.new_passphrase_title());
+	await choosePassphrase(page, newPassphrase);
+	await click(page, m.passphrase_change());
+	await expectScreen(page, m.passphrase_changed_title());
+
+	await copy.bringToFront();
+	await choosePassphrase(copy, "ten more deer follow slowly");
+	await click(copy, m.passphrase_change());
+	await expectScreen(copy, m.new_passphrase_unclear_title());
+	await click(copy, m.done());
+	await expectOpen(copy);
+	await click(copy, m.lock());
+	await unlock(copy, newPassphrase);
+	await expectOpen(copy);
+});
+
 test("a page that is not certain about a change stays so when a second try is refused", async ({ openTab }) => {
 	const [page, other] = [await openTab(), await openTab()];
 	await expectScreen(other, m.setup_title());

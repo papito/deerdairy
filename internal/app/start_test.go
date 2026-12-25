@@ -312,14 +312,13 @@ func TestSecondStartCanBeInterrupted(t *testing.T) {
 func TestJournalBeforeItIsUnlocked(t *testing.T) {
 	const sample = "../../docs/format/sample-journal/journal/journal.db"
 	for name, test := range map[string]struct {
-		prepare    func(t *testing.T, path string)
-		wantExists bool
-		wantErr    error
+		prepare func(t *testing.T, path string)
+		want    error
 	}{
-		"none":              {func(*testing.T, string) {}, false, nil},
-		"an empty database": {func(t *testing.T, path string) { write(t, path, "") }, false, nil},
-		"locked":            {func(t *testing.T, path string) { write(t, path, read(t, sample)) }, true, nil},
-		"not a database":    {func(t *testing.T, path string) { write(t, path, "x") }, true, securestore.ErrUnreadable},
+		"none":              {func(*testing.T, string) {}, securestore.ErrNotFound},
+		"an empty database": {func(t *testing.T, path string) { write(t, path, "") }, securestore.ErrNotFound},
+		"locked":            {func(t *testing.T, path string) { write(t, path, read(t, sample)) }, nil},
+		"not a database":    {func(t *testing.T, path string) { write(t, path, "x") }, securestore.ErrUnreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			folder := t.TempDir()
@@ -327,8 +326,8 @@ func TestJournalBeforeItIsUnlocked(t *testing.T) {
 				t.Fatal(err)
 			}
 			test.prepare(t, filepath.Join(folder, "journal", "journal.db"))
-			if exists, err := startApp(t, folder).InspectJournal(t.Context()); exists != test.wantExists || !errors.Is(err, test.wantErr) {
-				t.Errorf("got %v, %v", exists, err)
+			if _, err := startApp(t, folder).InspectJournal(t.Context()); !errors.Is(err, test.want) {
+				t.Errorf("got %v", err)
 			}
 		})
 	}

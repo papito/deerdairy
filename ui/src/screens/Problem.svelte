@@ -9,11 +9,15 @@
 
 <OtherJournals>
 	{#snippet children(buttons)}
-		<Screen title={m.problem_title()}>
-			<p>{errorText(new ServerError(server.state.problem ?? ""))}</p>
-			{#if server.state.needsApp}<p>{m.problem_needs_app({ version: server.state.needsApp })}</p>{/if}
-			{@render buttons()}
-			<Button look="quiet" onclick={() => server.quit()}>{m.quit()}</Button>
-		</Screen>
+		<!-- After another try with the same result, the focus moves to the title again, so that a screen reader says it. -->
+		{#key server.state}
+			<Screen title={m.problem_title()}>
+				<p>{errorText(new ServerError(server.state.problem ?? ""))}</p>
+				{#if server.state.needsApp}<p>{m.problem_needs_app({ version: server.state.needsApp })}</p>{/if}
+				<Button look="primary" onclick={() => server.refresh()}>{m.try_again()}</Button>
+				{@render buttons()}
+				<Button look="quiet" onclick={() => server.quit()}>{m.quit()}</Button>
+			</Screen>
+		{/key}
 	{/snippet}
 </OtherJournals>

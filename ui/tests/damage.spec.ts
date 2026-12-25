@@ -77,6 +77,17 @@ for (const look of looks) {
 				await page.getByRole("button").filter({ hasNotText: m.back() }).click();
 				await expectScreen(page, m.problem_title());
 			});
+
+			test("lets the writer try again, before and after the problem is fixed", async ({ app, openTab }) => {
+				const page = await openTab();
+				await expectScreen(page, m.problem_title());
+				await click(page, m.try_again());
+				await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+				await expectScreen(page, m.problem_title());
+				await app.write("journal/journal.db", readFileSync(`${sample}/journal/journal.db`));
+				await click(page, m.try_again());
+				await expectScreen(page, m.locked_title());
+			});
 		});
 	});
 }

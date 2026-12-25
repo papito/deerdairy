@@ -94,7 +94,7 @@ func (s *Server) trySecret(ctx context.Context, given securestore.Secret, use fu
 }
 
 func (s *Server) setAside(w http.ResponseWriter, r *http.Request, _ *app.Handle) error {
-	return done(w, s.app.SetAside(r.Context()))
+	return done(w, s.tries.between(r.Context(), func() error { return s.app.SetAside(r.Context()) }))
 }
 
 func (s *Server) switchJournal(w http.ResponseWriter, r *http.Request, _ *app.Handle) error {
@@ -104,7 +104,7 @@ func (s *Server) switchJournal(w http.ResponseWriter, r *http.Request, _ *app.Ha
 	if err := receive(w, r, &body); err != nil {
 		return err
 	}
-	return done(w, s.app.SwitchTo(r.Context(), body.Name))
+	return done(w, s.tries.between(r.Context(), func() error { return s.app.SwitchTo(r.Context(), body.Name) }))
 }
 
 // lock answers only after the journal is closed.
@@ -135,14 +135,15 @@ func (s *Server) sendEvents(w http.ResponseWriter, r *http.Request, handle *app.
 	if err != nil {
 		return err
 	}
-	tell := func(event app.Event) {
-		_, _ = fmt.Fprintf(w, "{\"event\":%q}\n", event)
+	say := func(line string) {
+		_, _ = fmt.Fprintln(w, line)
 		_ = http.NewResponseController(w).Flush() // both fail only if the page is gone
 	}
 	return s.app.Follow(r.Context(), page, handle, func() {
 		w.Header().Set("Content-Type", "application/x-ndjson")
-		tell("accepted") // Firefox passes an answer on to the page only when it has some content
-	}, tell)
+		// Firefox passes an answer on to the page only when it has some content.
+		say(fmt.Sprintf(`{"event":"accepted","proof":%q}`, s.proof.Reveal()))
+	}, func(event app.Event) { say(fmt.Sprintf(`{"event":%q}`, event)) })
 }
 
 func (s *Server) noteContact(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
@@ -150,7 +151,10 @@ func (s *Server) noteContact(w http.ResponseWriter, r *http.Request, handle *app
 	if err != nil {
 		return err
 	}
-	return done(w, s.app.Contact(page, handle))
+	if err := s.app.Contact(page, handle); err != nil {
+		return err
+	}
+	return send(w, http.StatusOK, map[string]string{"proof": s.proof.Reveal()})
 }
 
 func (s *Server) noteGoodbye(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {

@@ -1,8 +1,10 @@
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
+import { text } from "node:stream/consumers";
 import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	choosePassphrase, click, createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, field, openAddress, setVisibility, test, unlock,
+	choosePassphrase, click, createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, field, openAddress, passphrase,
+	setVisibility, test, unlock,
 } from "./app.ts";
 
 function recordRequests(page: Page, path: string) {
@@ -104,7 +106,7 @@ for (const [when, notice] of Object.entries({
 		await expectOpen(other);
 		const contact = hidden.waitForResponse("**/api/contact");
 		await setVisibility(hidden, "hidden");
-		expect((await contact).status()).toBe(204);
+		expect((await contact).status()).toBe(200);
 
 		await lock(other);
 		await expectLocked(other);
@@ -112,6 +114,23 @@ for (const [when, notice] of Object.entries({
 		await notice(hidden);
 		await expectLocked(hidden);
 	});
+}
+
+type Answer = (path: string, response: ServerResponse) => void;
+
+/** Another program that takes the port after the app has ended. It keeps what it is told. */
+async function startStranger(page: Page, answer: Answer = (_path, response) => response.end()) {
+	const requests: string[] = [];
+	const stranger = createServer(async (request, response) => {
+		requests.push(`${request.url} ${await text(request)}`);
+		answer(request.url!, response);
+	});
+	await new Promise<void>((resolve) => stranger.listen(Number(new URL(page.url()).port), "127.0.0.1", resolve));
+	const stop = () => {
+		stranger.closeAllConnections();
+		stranger.close();
+	};
+	return { requests, stop };
 }
 
 test("a tab that has lost its server never contacts its address again", async ({ app, openTab }) => {
@@ -125,12 +144,7 @@ test("a tab that has lost its server never contacts its address again", async ({
 	await hidden.clock.fastForward("01:00");
 	await expectGone(hidden);
 
-	const requests: string[] = [];
-	const stranger = createServer((request, response) => {
-		requests.push(request.url!);
-		response.end();
-	});
-	await new Promise<void>((resolve) => stranger.listen(Number(new URL(page.url()).port), "127.0.0.1", resolve));
+	const { requests, stop } = await startStranger(page);
 	for (const each of [page, hidden]) {
 		expect(await each.evaluate(() => sessionStorage.length)).toBe(0);
 		await each.keyboard.press("a");
@@ -140,8 +154,85 @@ test("a tab that has lost its server never contacts its address again", async ({
 		}
 	}
 	expect(requests).toEqual([]);
-	stranger.closeAllConnections();
-	stranger.close();
+	stop();
+});
+
+/** Does what the app does, except that it cannot know the proof. */
+const imitate: Answer = (path, response) => {
+	if (path === "/api/events") {
+		response.writeHead(200, { "Content-Type": "application/x-ndjson" }).write('{"event":"accepted","proof":"unknown"}\n');
+	} else {
+		response.writeHead(200, { "Content-Type": "application/json" }).end('{"journal":"locked","proof":"unknown","secret":"unknown"}');
+	}
+};
+
+for (const [name, showsGone, answer] of [
+	["imitates the app", true, imitate],
+	["never answers", false, () => {}],
+	["accepts the stream and is then silent", false, (path, response) => {
+		if (path === "/api/events") response.writeHead(200, { "Content-Type": "application/x-ndjson" }).flushHeaders();
+	}],
+	["imitates everything but the stream", true, (path, response) => {
+		if (path !== "/api/events") imitate(path, response);
+	}],
+] as [string, boolean, Answer][]) {
+	test(`a program that takes the port and ${name} gets no passphrase`, async ({ app, openTab }) => {
+		const page = await openTab();
+		await createJournal(page);
+		await lock(page);
+		await expectLocked(page);
+		const contact = page.waitForResponse("**/api/contact");
+		await setVisibility(page, "hidden");
+		await (await contact).finished();
+		await app.crash();
+		const { requests, stop } = await startStranger(page, answer);
+
+		await setVisibility(page, "visible");
+		await expect.poll(() => requests.join()).toContain("/api/events");
+		// The page may already have noticed the other program.
+		await page.evaluate((passphrase) => {
+			const input = document.querySelector("input");
+			if (!input) return;
+			input.value = passphrase;
+			input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+			input.form!.requestSubmit();
+		}, passphrase);
+		if (showsGone) await expectGone(page);
+		else await expect.poll(() => requests.join()).toMatch(/contact|unlock/);
+		await page.waitForTimeout(500);
+		expect(requests.join()).not.toContain(passphrase);
+		stop();
+	});
+}
+
+test("a hidden tab notices within a minute that another program answers", async ({ app, openTab }) => {
+	const page = await openTab();
+	await page.clock.install();
+	await page.reload();
+	await createJournal(page);
+	const contact = page.waitForResponse("**/api/contact");
+	await setVisibility(page, "hidden");
+	await (await contact).finished();
+	await app.crash();
+	const { stop } = await startStranger(page, imitate);
+	await page.clock.fastForward("01:00");
+	await expectGone(page);
+	expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+	stop();
+});
+
+test("the page never sends the server's proof", async ({ openTab }) => {
+	const page = await openTab();
+	const sent: string[] = [];
+	page.on("request", (request) => sent.push(JSON.stringify([request.url(), request.headers(), request.postData()])));
+	await createJournal(page);
+	await setVisibility(page, "hidden");
+	await setVisibility(page, "visible");
+	await lock(page);
+	await expectLocked(page);
+	const proof = await page.evaluate(() => sessionStorage.getItem("proof"));
+	expect(proof).toMatch(/^[\w-]{43}$/);
+	expect(sent.join()).not.toContain(proof);
 });
 
 /** Lets the test break the connections of a page, as the browser does when the computer changes its network. */

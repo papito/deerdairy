@@ -80,7 +80,7 @@ func (s *Server) routes() []route {
 }
 
 func (s *Server) startSession(w http.ResponseWriter, _ *http.Request) error {
-	return sendSecret(w, s.sessions.start())
+	return send(w, http.StatusOK, map[string]string{"secret": s.sessions.start().Reveal(), "proof": s.proof.Reveal()})
 }
 
 func sendSecret(w http.ResponseWriter, secret secret) error {
@@ -151,21 +151,21 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 		}
 	}
 	state.Settings = s.app.Settings().Problem()
-	exists, err := s.app.InspectJournal(r.Context())
+	_, err := s.app.InspectJournal(r.Context())
 	switch {
-	case err != nil && !exists:
-		return err
-	case err != nil:
+	case r.Context().Err() != nil:
+		return context.Cause(r.Context())
+	case err == nil:
+		state.Journal = lockedJournal
+	case errors.Is(err, securestore.ErrNotFound):
+		state.Journal = noJournal
+	default:
 		slog.Info("the journal cannot be unlocked", "error", err)
 		state.Journal, state.Problem = journalProblem, answerTo(err).Code
 		var newer *securestore.NewerVersionError
 		if errors.As(err, &newer) {
 			state.NeedsApp = newer.OldestApp
 		}
-	case exists:
-		state.Journal = lockedJournal
-	default:
-		state.Journal = noJournal
 	}
 	if names, err := s.app.JournalsAside(); err != nil {
 		slog.Error("cannot look for journals that were set aside", "error", err)

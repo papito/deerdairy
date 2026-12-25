@@ -11,9 +11,11 @@ import (
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
+func oneJournal(context.Context) (securestore.ID, error) { return securestore.ID{1}, nil }
+
 func TestWrongTriesHaveToWaitLonger(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-	tries := newTries(func() time.Time { return now })
+	tries := newTries(func() time.Time { return now }, oneJournal)
 	check := func(result error) (checked bool, seconds int) {
 		t.Helper()
 		err := tries.try(t.Context(), func() error { checked = true; return result })
@@ -55,7 +57,7 @@ func TestWrongTriesHaveToWaitLonger(t *testing.T) {
 
 func TestTriesAtTheSameMomentGainNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tries := newTries(time.Now)
+		tries := newTries(time.Now, oneJournal)
 		var checked, running atomic.Int32
 		guess := func(count int) (refused int) {
 			results := make(chan error, count)
@@ -94,7 +96,7 @@ func TestTriesAtTheSameMomentGainNothing(t *testing.T) {
 
 func TestTryCanBeGivenUpWhileItWaitsForItsTurn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tries := newTries(time.Now)
+		tries := newTries(time.Now, oneJournal)
 		go func() { _ = tries.try(t.Context(), func() error { time.Sleep(time.Hour); return nil }) }()
 		synctest.Wait()
 		ctx, stop := context.WithTimeout(t.Context(), time.Second)

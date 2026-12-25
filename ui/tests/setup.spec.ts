@@ -86,6 +86,40 @@ for (const look of looks) {
 			await expectOpen(page);
 		});
 
+		test("warns before giving up a recovery key that the writer has kept", async ({ openTab }) => {
+			const page = await openTab();
+			await choosePassphrase(page);
+			await click(page, m.continue());
+			await shownKey(page);
+			await click(page, m.back());
+			await expectScreen(page, m.setup_title()); // nobody has kept this key
+
+			for (const [keep, leave, next] of [
+				[async () => {
+					const downloading = page.waitForEvent("download");
+					await click(page, m.key_save());
+					await downloading;
+				}, m.back(), m.setup_title()],
+				[async () => {
+					await click(page, m.continue());
+					await click(page, m.key_show_again());
+				}, m.key_skip(), m.key_skip_title()],
+			] as const) {
+				await click(page, m.continue());
+				const key = await shownKey(page);
+				await keep();
+				await click(page, leave);
+				await expectScreen(page, m.key_leave_title());
+				await expect(title(page)).toBeFocused();
+				await checkScreen(page);
+				await click(page, m.key_show_again());
+				expect(await shownKey(page)).toBe(key);
+				await click(page, leave);
+				await click(page, m.key_leave_confirm());
+				await expectScreen(page, next);
+			}
+		});
+
 		test("explains what is wrong with a new passphrase", async ({ openTab }) => {
 			const page = await openTab();
 			for (const [text, error] of [

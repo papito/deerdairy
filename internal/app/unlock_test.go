@@ -280,8 +280,8 @@ func TestUnlockingCanBeStoppedAtAnyMoment(t *testing.T) {
 			t.Fatalf("got %v, %v", h, err)
 		}
 		if h == nil {
-			if exists, err := a.InspectJournal(t.Context()); !exists || err != nil {
-				t.Fatal(exists, err)
+			if _, err := a.InspectJournal(t.Context()); err != nil {
+				t.Fatal(err)
 			}
 		}
 		a.Lock(app.ReasonLock)
@@ -374,8 +374,8 @@ func TestLockingDoesNotWaitForASlowKey(t *testing.T) {
 	}
 	stopped, stop := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer stop()
-	if exists, err := a.InspectJournal(stopped); exists || !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("inspected during unlocking: %v, %v", exists, err)
+	if _, err := a.InspectJournal(stopped); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("inspected during unlocking: %v", err)
 	}
 	if err := <-unlocked; !errors.Is(err, app.ErrLocked) {
 		t.Errorf("unlocking during locking: %v", err)
@@ -443,8 +443,8 @@ func TestOpenJournalIsNotInspected(t *testing.T) {
 			a := appWithJournal(t)
 			h := a.unlock()
 			write(t, filepath.Join(a.folder, "journal.db"), "x")
-			if exists, err := a.InspectJournal(t.Context()); !exists || err != nil {
-				t.Errorf("while it is open: %v, %v", exists, err)
+			if _, err := a.InspectJournal(t.Context()); err != nil {
+				t.Errorf("while it is open: %v", err)
 			}
 			locked, returned := make(chan struct{}), make(chan struct{})
 			if late {
@@ -464,8 +464,8 @@ func TestOpenJournalIsNotInspected(t *testing.T) {
 			}
 			a.Lock(app.ReasonLock)
 			close(locked)
-			if exists, err := a.InspectJournal(t.Context()); !exists || !errors.Is(err, securestore.ErrUnreadable) {
-				t.Errorf("while it is locked: %v, %v", exists, err)
+			if _, err := a.InspectJournal(t.Context()); !errors.Is(err, securestore.ErrUnreadable) {
+				t.Errorf("while it is locked: %v", err)
 			}
 			<-returned
 		})
@@ -741,8 +741,8 @@ func TestJournalCanBeUsedUntilThePagesHaveSaved(t *testing.T) {
 		if err := h.Use(t.Context(), setLockTime(60)); err != nil || h.Ended() || h.Open() {
 			t.Errorf("a save while the page answers: %v", err)
 		}
-		if exists, err := a.InspectJournal(t.Context()); !exists || err != nil {
-			t.Errorf("another tab sees %v, %v", exists, err)
+		if _, err := a.InspectJournal(t.Context()); err != nil {
+			t.Errorf("another tab sees %v", err)
 		}
 		start := time.Now()
 		if told := a.showPage(h, 0); len(told) != 1 || told[0] != app.EventLock || time.Since(start) != 0 {

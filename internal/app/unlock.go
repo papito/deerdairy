@@ -39,28 +39,24 @@ func (a *App) journalPaths() securestore.Paths {
 	return securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
 }
 
-// InspectJournal tells whether there is a journal, and why it cannot be unlocked if that is already known. It does not
-// look at the files of an open journal, and reports no problem. If the context ends before it can look, it returns false and
-// an error.
-func (a *App) InspectJournal(ctx context.Context) (exists bool, problem error) {
+// InspectJournal identifies the journal. It fails with securestore.ErrNotFound if there is none, or with the reason why the
+// journal cannot be unlocked if that is already known. It does not look at the files of an open journal, and reports no problem.
+func (a *App) InspectJournal(ctx context.Context) (securestore.ID, error) {
 	a.mu.Lock()
 	h := a.handle
 	a.mu.Unlock()
 	if h == nil || isClosed(h.locked) { // it stays a.handle until stopped work has returned
 		var err error
 		if h, err = a.claim(ctx); err != nil {
-			return false, err
+			return securestore.ID{}, err
 		}
 	}
 	if h != nil {
-		return true, nil
+		return h.id, nil
 	}
 	defer a.release()
-	_, err := securestore.Inspect(a.journalPaths())
-	if errors.Is(err, securestore.ErrNotFound) {
-		return false, nil
-	}
-	return true, err
+	header, err := securestore.Inspect(a.journalPaths())
+	return header.JournalID, err
 }
 
 // claim waits while the journal is being opened, inspected or locked. If the journal is open then, claim returns its handle.

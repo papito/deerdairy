@@ -3,6 +3,7 @@ package web
 import (
 	"bufio"
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net"
@@ -74,6 +75,9 @@ type stream struct {
 	close func()
 }
 
+// proven is an answer that only this server can give.
+func (s *server) proven() string { return fmt.Sprintf(`{"proof":%q}`, s.proof.Reveal()) }
+
 func newPage() string { return fmt.Sprintf(`{"page":%q}`, securestore.NewID()) }
 
 func (s *server) follow(secret secret) *stream {
@@ -103,7 +107,7 @@ func (s *server) follow(secret secret) *stream {
 	}()
 	s.t.Cleanup(stop)
 	followed := &stream{lines, stop}
-	if got := followed.next(s.t); got != `{"event":"accepted"}` {
+	if got := followed.next(s.t); got != fmt.Sprintf(`{"event":"accepted",%s`, s.proven()[1:]) {
 		s.t.Fatalf("got %s", got)
 	}
 	return followed
@@ -135,8 +139,8 @@ func TestLifeOfAJournal(t *testing.T) {
 		s.expect("POST", "/api/activity", second, "", 204, "")
 		s.expect("POST", "/api/activity", first, "", 401, `{"error":"locked"}`)
 		s.expect("POST", "/api/lock", first, "", 401, `{"error":"locked"}`)
-		s.expect("POST", "/api/contact", second, newPage(), 204, "")
-		s.expect("POST", "/api/contact", first, newPage(), 204, "")
+		s.expect("POST", "/api/contact", second, newPage(), 200, s.proven())
+		s.expect("POST", "/api/contact", first, newPage(), 200, s.proven())
 		s.expect("POST", "/api/goodbye", first, newPage(), 204, "")
 
 		third := s.getSecret("/api/unlock", first, rightPassphrase)
@@ -152,6 +156,27 @@ func TestLifeOfAJournal(t *testing.T) {
 		s.expect("GET", "/api/state", first, "", 200, stateLocked)
 		s.expect("POST", "/api/journal", first, wrongPassphrase, 409, `{"error":"journal_exists"}`)
 		second = s.getSecret("/api/unlock", first, rightPassphrase)
+	}
+}
+
+func TestOnlyASessionLearnsHowTheServerProvesItself(t *testing.T) {
+	s := newServer(t, nil)
+	token := s.openTab()
+	status, answer := s.send("POST", "/api/session", token, "")
+	var session struct{ Secret, Proof string }
+	if err := json.Unmarshal([]byte(answer), &session, json.MatchCaseInsensitiveNames(true)); err != nil || status != http.StatusOK {
+		t.Fatalf("status %d, %q, %v", status, answer, err)
+	}
+	if len(session.Proof) != 43 || session.Proof == session.Secret || session.Proof == newServer(t, nil).proof.Reveal() {
+		t.Error("another program could guess the proof")
+	}
+	first := securestore.Hide(session.Secret)
+	s.expect("POST", "/api/contact", first, newPage(), 200, fmt.Sprintf(`{"proof":%q}`, session.Proof))
+	s.follow(first)
+	for _, secret := range []secret{token, s.tab, newSecret()} {
+		for _, path := range []string{"/api/session", "/api/contact", "/api/events"} {
+			s.expect("POST", path, secret, newPage(), 401, unauthorized)
+		}
 	}
 }
 

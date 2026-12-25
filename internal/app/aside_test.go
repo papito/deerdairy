@@ -88,8 +88,8 @@ func TestSwitchingBackAndForthKeepsEveryJournal(t *testing.T) {
 	attachment := filepath.Join("attachments", "0123")
 	write(t, filepath.Join(a.folder, attachment), "of the first journal")
 	a.setAside()
-	if exists, err := a.InspectJournal(t.Context()); exists || err != nil {
-		t.Errorf("there is still a journal: %v, %v", exists, err)
+	if _, err := a.InspectJournal(t.Context()); !errors.Is(err, securestore.ErrNotFound) {
+		t.Errorf("there is still a journal: %v", err)
 	}
 	disktest.CheckOnlyForUser(t, a.AsideFolder())
 	a.checkAside("2026-12-25")
@@ -272,8 +272,8 @@ func TestFailureWhileMovingKeepsBothJournals(t *testing.T) {
 				t.Errorf("got %v", err)
 			}
 			a.checkAside(test.want...)
-			if exists, err := a.InspectJournal(t.Context()); exists != (test.current != 0) || err != nil {
-				t.Errorf("there is a journal: %v, %v", exists, err)
+			if _, err := a.InspectJournal(t.Context()); errors.Is(err, securestore.ErrNotFound) != (test.current == 0) {
+				t.Errorf("the current journal: %v", err)
 			}
 			if test.current != 0 && a.lockTime() != test.current {
 				t.Error("another journal is in use")

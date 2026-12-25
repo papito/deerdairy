@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,8 +68,8 @@ func useServer(t *testing.T, folder string) {
 		if status == http.StatusOK {
 			var found map[string]string // a secret of the session, or a suggested passphrase or recovery key
 			must(json.Unmarshal([]byte(answer), &found))
-			for _, value := range found {
-				secrets = append(secrets, value)
+			for _, name := range slices.Sorted(maps.Keys(found)) { // so that newest finds the secret and not the server's proof
+				secrets = append(secrets, found[name])
 			}
 		}
 	}
@@ -98,9 +100,8 @@ func useServer(t *testing.T, folder string) {
 	post("/api/journal", first, `{"passphrase":"the quiet `+recognizable+`","recoveryKey":"`+firstRecoveryKey+`"}`, http.StatusOK)
 	second := newest()
 	events := request("POST", "/api/events", second, "same-origin", jsonType, page)
-	for _, path := range []string{"/api/activity", "/api/contact"} {
-		post(path, second, page, http.StatusNoContent)
-	}
+	post("/api/activity", second, page, http.StatusNoContent)
+	post("/api/contact", second, page, http.StatusOK)
 	post("/api/journal", first, passphrase, http.StatusConflict)
 	post("/api/set-aside", first, "", http.StatusConflict)
 	post("/api/unlock", first, wrong, http.StatusForbidden)

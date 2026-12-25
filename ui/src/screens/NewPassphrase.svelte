@@ -8,15 +8,20 @@
 	import Result from "./Result.svelte";
 	import Screen from "./Screen.svelte";
 
-	let step = $state<"choose" | "changed" | "key" | "replaced">("choose");
+	let step = $state<"choose" | "changed" | "unclear" | "key" | "replaced">("choose");
 	let passphrase = $state("");
 	let repeated = $state("");
 
 	async function change() {
 		await server.checkNewPassphrase(passphrase, repeated);
-		await server.changePassphrase(passphrase);
+		try {
+			await server.changePassphrase(passphrase);
+			step = "changed";
+		} catch (error) {
+			if (!(await server.hasNewPassphrase())) throw error;
+			step = "unclear";
+		}
 		passphrase = repeated = "";
-		step = "changed";
 	}
 
 	async function replaceKey(recoveryKey: string, current: string) {
@@ -43,6 +48,8 @@
 		<Button onclick={() => (step = "key")}>{m.settings_key_replace()}</Button>
 		<Button look="primary" onclick={() => server.refresh()}>{m.new_passphrase_keep_key()}</Button>
 	</Screen>
+{:else if step === "unclear"}
+	<Result title={m.new_passphrase_unclear_title()} ondone={() => server.refresh()}><p>{m.new_passphrase_unclear_text()}</p></Result>
 {:else if step === "key"}
 	<NewRecoveryKey
 		action={m.settings_key_replace()}

@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
@@ -195,6 +196,92 @@ func TestWrongSecretsCountTogetherEverywhere(t *testing.T) {
 	}
 	s.wait(time.Second)
 	s.expect("POST", "/api/recovery-key/check", tab, keyBody(recoveryKey), 204, "")
+}
+
+func TestWrongTriesCountForTheirJournalAlone(t *testing.T) {
+	s := newServer(t, nil)
+	first := s.startSession()
+	s.createJournal()
+	s.app.Lock(app.ReasonLock)
+	switchBack := func() {
+		t.Helper()
+		names, err := s.app.JournalsAside()
+		if err != nil || len(names) != 1 {
+			t.Fatalf("set aside: %q, %v", names, err)
+		}
+		s.expect("POST", "/api/switch", first, fmt.Sprintf(`{"name":%q}`, names[0]), 204, "")
+	}
+	guess := func(count int) {
+		t.Helper()
+		for range count {
+			s.expect("POST", "/api/unlock", first, keyBody(securestore.NewRecoveryKey()), 403, `{"error":"wrong_recovery_key"}`)
+		}
+	}
+
+	guess(3)
+	s.expect("POST", "/api/set-aside", first, "", 204, "")
+	for range freeTries + 1 {
+		s.expect("POST", "/api/unlock", first, wrongPassphrase, 404, `{"error":"not_found"}`)
+	}
+	another := securestore.NewRecoveryKey()
+	created := s.getSecret("/api/journal", first, fmt.Sprintf(`{"passphrase":"another quiet passphrase","recoveryKey":%q}`, another.Reveal()))
+	guess(4)
+	s.expect("POST", "/api/recovery-key/check", created, keyBody(another), 204, "")
+	s.expect("POST", "/api/lock", created, "", 204, "")
+
+	switchBack()
+	guess(1)
+	s.expect("POST", "/api/unlock", first, keyBody(another), 403, `{"error":"wrong_recovery_key","seconds":1}`)
+	switchBack()
+	s.expect("POST", "/api/lock", s.getSecret("/api/unlock", first, keyBody(another)), "", 204, "")
+	switchBack()
+	s.expect("POST", "/api/unlock", first, keyBody(recoveryKey), 429, `{"error":"too_early","seconds":1}`)
+	s.wait(time.Second)
+	s.getSecret("/api/unlock", first, keyBody(recoveryKey))
+}
+
+func TestJournalCannotBeReplacedDuringATry(t *testing.T) {
+	for _, path := range []string{"/api/set-aside", "/api/switch"} {
+		t.Run(path, func(t *testing.T) {
+			s := newServer(t, nil)
+			first := s.startSession()
+			s.createJournal()
+			s.app.Lock(app.ReasonLock)
+			s.expect("POST", "/api/set-aside", first, "", 204, "")
+			names, err := s.app.JournalsAside()
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.expect("POST", "/api/lock", s.getSecret("/api/journal", first, rightPassphrase), "", 204, "")
+			tried, err := s.app.InspectJournal(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			moved := make(chan struct{})
+			s.tries.current = func(ctx context.Context) (securestore.ID, error) {
+				go func() {
+					defer close(moved)
+					body := ""
+					if path == "/api/switch" {
+						body = fmt.Sprintf(`{"name":%q}`, names[0])
+					}
+					s.expect("POST", path, first, body, 204, "")
+				}()
+				select {
+				case <-moved:
+					t.Error("the journal was replaced")
+				case <-time.After(300 * time.Millisecond):
+				}
+				return s.app.InspectJournal(ctx)
+			}
+			s.expect("POST", "/api/unlock", first, keyBody(securestore.NewRecoveryKey()), 403, `{"error":"wrong_recovery_key"}`)
+			<-moved
+			if s.tries.journals[tried].count != 1 {
+				t.Error("the try was not counted")
+			}
+		})
+	}
 }
 
 func TestLockTimeCanBeChanged(t *testing.T) {

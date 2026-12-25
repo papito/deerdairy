@@ -58,6 +58,11 @@ export class App {
 		return readFile(path.join(this.#folder, "logs", "000001.log"), "utf8");
 	}
 
+	/** Replaces a file in the data folder. */
+	write(name: string, content: Buffer) {
+		return writeFile(path.join(this.#folder, name), content);
+	}
+
 	/** The names of the files and folders directly in the data folder. */
 	files() {
 		return readdir(this.#folder);

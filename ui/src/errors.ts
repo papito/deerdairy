@@ -8,7 +8,7 @@ export class ServerError extends Error {
 	readonly details: Details;
 	/** The name of the field that the error is about, or "" if it is not about one. */
 	readonly field: string;
-	/** The path of the request that the server answered with this error. It is missing if there was no answer. */
+	/** The path of the request that the server answered with this error, or that was never sent because of it. It is missing if there was no answer. */
 	readonly path?: string;
 
 	constructor(code: string, details: Details = {}, field = fields[code] ?? "", path?: string) {

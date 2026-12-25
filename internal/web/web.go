@@ -27,12 +27,14 @@ type Server struct {
 	tries       *tries
 	router      *http.ServeMux
 	static      map[string]bool // the patterns of the page's own files
+	// proof is repeated to every page, and no page ever sends it, so a page notices if another program has taken the port.
+	proof secret
 }
 
 // New also returns the token for the running file, which can only open a tab.
 func New(a *app.App, openBrowser func(address string) error, now func() time.Time) (*Server, secret) {
 	sessions, tab := newSessions(now)
-	s := &Server{app: a, host: fmt.Sprint("127.0.0.1:", a.Port()), openBrowser: openBrowser, sessions: sessions, tries: newTries(now)}
+	s := &Server{app: a, host: fmt.Sprint("127.0.0.1:", a.Port()), openBrowser: openBrowser, sessions: sessions, tries: newTries(now, a.InspectJournal), proof: newSecret()}
 	s.setRoutes(s.routes())
 	return s, tab
 }

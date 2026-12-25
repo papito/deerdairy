@@ -129,6 +129,7 @@ Deer Dairy export 2026-12-24/
 - It is a code of 28 characters in seven groups of four, without lookalike characters. It holds 128 random bits and a 12-bit check for typos.
 - It is offered during setup. Skipping it takes a second click on "If I forget my passphrase, my journal is lost for good." It can be made later in settings.
 - The writer can copy, print or save it, with a warning not to keep it on the same computer. They type one group back before setup finishes. The app cannot show it again.
+- A new key works only once the journal is created with it, or once it is added to the journal. The app, the printed page and the saved file say so. A writer who has copied, printed, saved or written down the key and leaves before that is told that it will never work.
 - Using it requires setting a new passphrase. If the journal is damaged, it first opens for reading and repair, and the new passphrase follows. The key keeps working, and the app offers to replace it.
 - Settings can check, replace or remove it. Making one later, replacing it and removing it all require the current passphrase, because each re-encrypts the journal.
 - After a passphrase or key changes, the app says that older copies and backups still open with the old one.
@@ -309,19 +310,19 @@ The writer picks a folder and a date, and enters the passphrase or recovery key 
 ### Sessions
 
 1. The app opens `http://127.0.0.1:<port>/#<token>`. The token works once, expires after a minute, and gives a session that is still locked.
-2. The page removes the token from the address and exchanges it for a session secret, kept in `sessionStorage` and sent in the `Authorization` header.
+2. The page removes the token from the address and exchanges it for a session secret, kept in `sessionStorage` and sent in the `Authorization` header. The page also gets a random value, which the server repeats later to prove that it is still the same one. The page keeps this value in `sessionStorage` too, and never sends it.
 3. Unlocking gives the session a second secret, which is needed to read or change the journal. Locking makes the second secret useless. The first still works, so the writer can unlock again in the same tab. Quitting ends both.
 
 - A locked session can only try a passphrase or recovery key, create a journal, restore a backup, or switch to a journal that was set aside. For restoring, it can list folder names and backups, but no other files.
 - Several tabs can be open, each unlocked with the passphrase. Reloading or duplicating an unlocked tab keeps it unlocked. A tab without a session says to open Deer Dairy from its icon.
-- After five wrong tries, each further one waits longer, up to 30 seconds. There is no lockout.
+- After five wrong tries, each further one waits longer, up to 30 seconds. There is no lockout. Each journal has its own count, which is kept when the journal is set aside and when the writer switches back to it. While the app runs, only the correct passphrase or recovery key for that journal resets it.
 
 ### Every request
 
 - `Host` must be exactly `127.0.0.1:<port>`.
 - API and file requests, including `GET`, must have `Sec-Fetch-Site: same-origin`. Go's `http.CrossOriginProtection` is a second layer.
 - There is no CORS and no WebSocket.
-- Visible pages read a stream of events with `fetch` to learn about locking. Hidden pages check once a minute instead, because browsers allow only six connections to one address.
+- Visible pages read a stream of events with `fetch` to learn about locking. Hidden pages check once a minute instead, because browsers allow only six connections to one address. At the start of the stream and in the answer to each check, the server repeats the value that proves who it is. If the value is missing or wrong, the page treats the server as gone. Until the server has proved itself on the current stream or in a check, the page sends nothing that the writer typed.
 - Images load from `/files/<random>`, an address made for one session. It stops working when the journal locks, and never contains the attachment's identifier or name.
 
 ```text
@@ -340,7 +341,7 @@ UI files with a hash in their name can be cached. Saved attachments are also sen
 
 ### Port
 
-The port is picked at random on first run and then kept, because browsers remember microphone permission per port. If it is taken, the app uses another for that run. On Windows, the app claims it exclusively. Another program could use the port while Deer Dairy is closed, so an open tab that loses the server clears itself and sends the writer to the app's icon. A program run by another account that takes the port while Deer Dairy is closed can also leave a service worker in the browser. That service worker can keep answering at Deer Dairy's address after the app is back. This risk is accepted because keeping the same port lets the browser remember the microphone permission.
+The port is picked at random on first run and then kept, because browsers remember microphone permission per port. If it is taken, the app uses another for that run. On Windows, the app claims it exclusively. Another program could use the port while Deer Dairy is closed, so an open tab that loses the server, or gets answers from another program, clears itself and sends the writer to the app's icon. A program run by another account that takes the port while Deer Dairy is closed can also leave a service worker in the browser. That service worker can keep answering at Deer Dairy's address after the app is back. This risk is accepted because keeping the same port lets the browser remember the microphone permission.
 
 ### What the browser may keep
 

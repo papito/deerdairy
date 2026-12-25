@@ -26,11 +26,17 @@ const activityEvery = 30_000;
 /** Pauses between the tries to reach the server, before the page gives up. Together, they take two seconds. */
 const contactPauses = [100, 300, 600, 1000];
 
+/** Only these can go to a server that has not proved yet that it is Deer Dairy. They contain nothing from the writer. */
+const presencePaths = ["/api/events", "/api/contact", "/api/goodbye"];
+
 /** Server is the only part of the page that talks to the server, and it decides what the page shows. */
 class Server {
 	view = $state<View>("starting");
 	state = $state.raw<State>({ journal: "none" });
-	/** An open journal must be invisible until the server has confirmed that it is still open. */
+	/**
+	 * True until the server has confirmed the current stream. Until then, another program could be answering, and an open
+	 * journal must be invisible.
+	 */
 	covered = $state(true);
 	/** The journal was created in this tab a moment ago. */
 	isNew = $state(false);
@@ -41,6 +47,8 @@ class Server {
 	#page = crypto.randomUUID().replaceAll("-", ""); // for this load of the page. A duplicated tab is another page.
 	#first = sessionStorage.getItem("session");
 	#second = sessionStorage.getItem("journal"); // only while the journal is unlocked in this tab
+	/** The server repeats this to prove that it is still the same one. It must never be sent, because another program could receive it. */
+	#proof = sessionStorage.getItem("proof");
 	#left = false; // the page was closed, or the browser keeps it for the Back button
 	#stream?: AbortController;
 	#contactTimer?: number;
@@ -59,10 +67,7 @@ class Server {
 		addEventListener("pageshow", () => {
 			if (this.#left) location.reload();
 		});
-		document.addEventListener("visibilitychange", () => {
-			if (document.visibilityState === "hidden") this.covered = true;
-			this.#attend();
-		});
+		document.addEventListener("visibilitychange", () => this.#attend());
 		for (const type of ["input", "keydown", "pointerdown", "scroll"]) {
 			addEventListener(type, () => this.#noteActivity(), { capture: true, passive: true });
 		}
@@ -112,6 +117,16 @@ class Server {
 		await this.#change("passphrase", "/api/passphrase", { ...current, newPassphrase });
 	}
 
+	/** Tells whether the open journal has got the new passphrase that it needed, from this page or from a copied tab. */
+	async hasNewPassphrase(): Promise<boolean> {
+		try {
+			const state: State = await (await this.#send("/api/state", { method: "GET" })).json();
+			return state.journal === "open" && !state.newPassphraseNeeded;
+		} catch {
+			return false;
+		}
+	}
+
 	async suggestRecoveryKey(): Promise<string> {
 		return (await this.#ask("/api/recovery-key/suggestion")).recoveryKey;
 	}
@@ -156,8 +171,9 @@ class Server {
 
 	async #startSession(token: string) {
 		try {
-			const response = await this.#send("/api/session", { secret: token });
-			this.#keep((await response.json()).secret, null);
+			const { secret, proof } = await (await this.#send("/api/session", { secret: token })).json();
+			this.#proof = proof;
+			this.#keep(secret, null);
 		} catch {
 			// This tab may still have an earlier session.
 		}
@@ -194,7 +210,7 @@ class Server {
 
 	/**
 	 * If the journal is locked meanwhile, the next screen says how the change ended. The server finishes a change even if the
-	 * connection breaks, so only its answer to this request can tell that nothing was changed.
+	 * connection breaks, so nothing was changed only if it says so, or if this request was never sent.
 	 */
 	async #change(what: "passphrase" | "key", path: string, body: object) {
 		let end: "changed" | "kept" | "unsure" = "changed";
@@ -235,6 +251,7 @@ class Server {
 
 	/** Only a visible page keeps a stream open, because browsers limit the connections to one server. */
 	#attend() {
+		this.covered = true;
 		this.#stream?.abort();
 		clearInterval(this.#contactTimer);
 		if (this.#left || !this.#first) return;
@@ -253,8 +270,11 @@ class Server {
 			const response = await this.#send("/api/events", { body: { page: this.#page }, signal });
 			for await (const line of lines(response.body!)) {
 				if (signal.aborted) return;
-				const { event } = JSON.parse(line);
-				if (event === "accepted") this.covered = false;
+				const { event, proof } = JSON.parse(line);
+				if (event === "accepted") {
+					if (proof !== this.#proof) return this.#endSession("gone");
+					this.covered = false;
+				}
 				if (event === "lock") return this.#closeJournal();
 				if (event === "quit") return this.#endSession("gone");
 			}
@@ -268,8 +288,9 @@ class Server {
 	}
 
 	/**
-	 * Fails if the server cannot be reached. A single failed request does not prove that: browsers end all requests when
-	 * the computer changes its network, also those that never leave the computer.
+	 * Fails if the server cannot be reached, or if another program answers. A single failed request does not prove
+	 * that the server is gone: browsers end all requests when the computer changes its network, even those that never leave
+	 * the computer.
 	 */
 	#contact(): Promise<void> {
 		this.#contacting ??= this.#tryContact().finally(() => (this.#contacting = undefined));
@@ -279,10 +300,13 @@ class Server {
 	async #tryContact() {
 		for (const pause of [...contactPauses, 0]) {
 			try {
-				await this.#send("/api/contact", { body: { page: this.#page }, keepalive: true });
-				return;
+				const { proof } = await (await this.#send("/api/contact", { body: { page: this.#page }, keepalive: true })).json();
+				if (proof === this.#proof) return;
+				break;
 			} catch (error) {
-				if (this.#left || !(error instanceof ServerError && error.code === "interrupted")) throw error;
+				const code = error instanceof ServerError ? error.code : "interrupted";
+				if (this.#left || code === "unauthorized" || code === "locked") throw error;
+				if (code !== "interrupted") break;
 			}
 			await new Promise((resolve) => setTimeout(resolve, pause));
 		}
@@ -349,7 +373,10 @@ class Server {
 		this.#first = first;
 		this.#second = second;
 		sessionStorage.clear();
-		if (first) sessionStorage.setItem("session", first);
+		if (first) {
+			sessionStorage.setItem("session", first);
+			sessionStorage.setItem("proof", this.#proof!);
+		}
 		if (second) sessionStorage.setItem("journal", second);
 	}
 
@@ -369,6 +396,11 @@ class Server {
 	 */
 	async #send(path: string, { secret = this.#secret, body, id, ...options }: { secret?: string | null; body?: object; id?: string } & Omit<RequestInit, "body"> = {}) {
 		this.#refuseIfGone();
+		if (body && this.covered && !presencePaths.includes(path)) {
+			await this.#contact().catch((error) => {
+				throw new ServerError(error.code, error.details, undefined, path);
+			});
+		}
 		let response: Response;
 		try {
 			response = await fetch(path, {
@@ -378,12 +410,10 @@ class Server {
 				...options,
 			});
 		} catch {
-			if (!this.#left && !options.signal?.aborted) {
+			if (!this.#left && !options.signal?.aborted && path !== "/api/contact") {
 				this.covered = true;
-				if (path !== "/api/contact") {
-					await this.#contact();
-					this.#attend(); // the new stream confirms that the journal is still open
-				}
+				await this.#contact();
+				this.#attend(); // the new stream confirms that the journal is still open
 			}
 			throw new ServerError("interrupted");
 		}
