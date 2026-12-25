@@ -1,13 +1,18 @@
 package securestore
 
 import (
+	"os"
+	"slices"
 	"testing"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-const everyone = "WD"
+const (
+	everyone    = "WD"
+	errDiskFull = windows.ERROR_DISK_FULL
+)
 
 func shareWithEveryone(t *testing.T, folder string) {
 	t.Helper()
@@ -65,5 +70,23 @@ func checkOnlyForUser(t *testing.T, path string) {
 	}
 	if entry == nil || !user.User.Sid.Equals((*windows.SID)(unsafe.Pointer(&entry.SidStart))) {
 		t.Errorf("%s has the access list %s", path, descriptor)
+	}
+}
+
+// Locking a part of the file makes reading it fail, as a broken disk would.
+func TestUnreadableFileIsDamage(t *testing.T) {
+	paths := journalWithFiles(t)
+	file, err := os.Open(pathOf(t, paths, photo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	store := openJournal(t, paths, sampleKey)
+	region := windows.Overlapped{Offset: pieceSize + pieceOverhead}
+	if err := windows.LockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &region); err != nil {
+		t.Fatal(err)
+	}
+	if got := fullCheck(t, store); !slices.Equal(got, []string{`file unreadable 0701 "a photo"`}) {
+		t.Errorf("got %q", got)
 	}
 }

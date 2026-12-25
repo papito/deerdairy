@@ -9,12 +9,12 @@ import (
 	"io/fs"
 	"iter"
 	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -38,13 +38,16 @@ type Paths struct {
 // function given to Update or Repair.
 type Store struct {
 	mu     sync.Mutex
-	closed bool
+	closed atomic.Bool // changes only while mu is locked
 	path   string
+	folder string // where the files are
 	db     *sql.DB
 
 	opened
 	// unsure is a summary that may have been saved, because SQLite failed while finishing the save.
 	unsure *summary
+	// waiting are the files that are being written, or were written and are not used by a save yet.
+	waiting map[ID]bool
 
 	keySlotRestored bool
 }
@@ -135,9 +138,14 @@ func create(ctx context.Context, paths Paths, slot keySlot, summaryKey key, now 
 	return err
 }
 
-// Open unlocks a journal with its passphrase or recovery key, and checks every record.
+// Open unlocks a journal with its passphrase or recovery key. It checks every record, and whether every file is
+// there and has the right size. It also removes files that were not completely written because the app was stopped.
 func Open(ctx context.Context, paths Paths, secret Secret) (*Store, error) {
-	return load(ctx, paths, secret.unlocker())
+	s, err := load(ctx, paths, secret.unlocker())
+	if err == nil {
+		removeTemporaryFiles(paths.Attachments)
+	}
+	return s, err
 }
 
 // Header is what a journal says about itself without its passphrase or recovery key.
@@ -173,7 +181,7 @@ func load(ctx context.Context, paths Paths, unlock func(keySlot) (key, error)) (
 		}
 	}()
 
-	s := &Store{path: paths.Database, db: db}
+	s := &Store{path: paths.Database, folder: paths.Attachments, db: db, waiting: make(map[ID]bool)}
 	onlyKeySlot, err := s.read(ctx, unlock)
 	if err != nil {
 		return nil, err
@@ -181,8 +189,8 @@ func load(ctx context.Context, paths Paths, unlock func(keySlot) (key, error)) (
 	if err := checkWriteVersion(ctx, db, paths.Database); err != nil {
 		return nil, err
 	}
-	slog.Info("opened the journal", "records", s.summary.count(), "took", time.Since(start))
-	if damage := s.Damage(); damage != nil {
+	slog.Info("opened the journal", "records", s.summary.count(false), "files", s.summary.count(true), "took", time.Since(start))
+	if damage := slices.Concat(s.Damage(), s.ReplaceableDamage()); damage != nil {
 		logDamage(damage)
 	}
 	if onlyKeySlot {
@@ -242,7 +250,7 @@ func (s *Store) unlock(ctx context.Context, db querier, slots keySlots, unlock f
 		if found.body, err = slot.open(found.summaryKey); err != nil {
 			continue
 		}
-		if found.summary, err = check(ctx, db, found.recordKey, found.summaryKey); err != nil {
+		if found.summary, err = check(ctx, db, s.folder, found.recordKey, found.summaryKey); err != nil {
 			return err
 		}
 		// The content version never goes down, so it shows which key slot is newer if the top does not.
@@ -286,7 +294,7 @@ func (s *Store) reader() reader {
 // settle must be called before the summary is used. The one in memory can differ from the one in the
 // database because another program saved something, or because a save failed at the very end.
 func (s *Store) settle(db querier) error {
-	if s.closed {
+	if s.closed.Load() {
 		return ErrClosed
 	}
 	sealed, err := sealedTop(context.Background(), db)
@@ -294,7 +302,7 @@ func (s *Store) settle(db querier) error {
 		return explain(s.path, err)
 	}
 	if s.unsure != nil && slices.EqualFunc(sealed, s.unsure.sealed, bytes.Equal) {
-		s.summary = s.unsure
+		s.keep(s.unsure)
 	}
 	s.unsure = nil
 	if !slices.EqualFunc(sealed, s.summary.sealed, bytes.Equal) {
@@ -303,14 +311,27 @@ func (s *Store) settle(db querier) error {
 	return nil
 }
 
+// keep makes a summary the current one, once it is known to be in the database.
+func (s *Store) keep(saved *summary) {
+	s.summary = saved
+	for name := range saved.files {
+		delete(s.waiting, name)
+	}
+}
+
 // Damage lists what was wrong with the journal when it was opened and has not been repaired since. While there
 // is any, only Repair can change the journal.
-func (s *Store) Damage() []Damage {
+func (s *Store) Damage() []Damage { return s.listDamage(false) }
+
+// ReplaceableDamage lists the damaged and missing files that can be made again. Update still works while
+// there are any. To repair one, put a new file under its identifier or delete it.
+func (s *Store) ReplaceableDamage() []Damage { return s.listDamage(true) }
+
+func (s *Store) listDamage(replaceable bool) []Damage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = s.settle(s.db) // a repair whose result was unknown may have been saved
-	records := slices.SortedFunc(maps.Values(s.summary.damaged), func(a, b Damage) int { return a.ID.compare(b.ID) })
-	return slices.Concat(s.summary.damage, records)
+	return s.summary.listDamage(replaceable)
 }
 
 // KeySlotRestored tells whether one of the two key slots was damaged, and was restored from the other one when
@@ -330,17 +351,19 @@ func (s *Store) Record(id ID) (Record, error) {
 
 // Records goes through all records that are not listed as damaged. The journal can be used and changed
 // meanwhile, and such changes may or may not be seen. After an error there are no more records.
-func (s *Store) Records() iter.Seq2[Record, error] {
-	return allGroups(s.group)
-}
+func (s *Store) Records() iter.Seq2[Record, error] { return groupReader(s.group).records() }
 
-func (s *Store) group(number byte) ([]Record, error) {
+// Files goes through all files whose record is not damaged, in the same way as Records. The files
+// themselves can be damaged or missing.
+func (s *Store) Files() iter.Seq2[File, error] { return groupReader(s.group).files() }
+
+func (s *Store) group(number byte, files bool) ([]recordFields, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.settle(s.db); err != nil {
 		return nil, err
 	}
-	records, err := s.reader().group(context.Background(), number)
+	records, err := s.reader().group(context.Background(), number, files)
 	return records, explain(s.path, err)
 }
 
@@ -355,11 +378,12 @@ func (s *Store) LastChange() time.Time {
 	return s.summary.LastChange
 }
 
-// Close waits for running calls, closes the journal and forgets its keys.
+// Close closes the journal and forgets its keys. It waits for running calls, except those that read, write or
+// check the content of files. These fail with ErrClosed at the next piece. Each FileReader still has to be closed.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.closed = true
+	s.closed.Store(true)
 	s.recordKey, s.summaryKey, s.summary, s.unsure = key{}, key{}, &summary{}, nil
 	return explain(s.path, s.db.Close())
 }

@@ -9,9 +9,9 @@ All the cryptography is standard. Python's `cryptography` package, version 51 or
 
 ## Files
 
-A journal is an SQLite database, `journal.db`. Its [tables](#database) hold encrypted pieces.
+A journal is an SQLite database, `journal.db`, and a folder, `attachments`, with the [attachments](#attachments) and the files made from them, such as thumbnails. Both the [tables](#database) and the files hold encrypted pieces.
 
-If there is a file `journal.db-journal` next to it, a save is running or was interrupted. After an interruption, SQLite needs that file to undo the save, and does so when it opens the database. Close the app first, always copy the two together, and let SQLite write to the copy.
+If there is a file `journal.db-journal` next to `journal.db`, a save is running or was interrupted. After an interruption, SQLite needs that file to undo the save, and does so when it opens the database. Close the app first, always copy these two files together, and let SQLite write to the copy.
 
 ## Keys
 
@@ -19,6 +19,7 @@ If there is a file `journal.db-journal` next to it, a save is running or was int
 |---|---|---|
 | Master key | 32 random bytes | Nothing directly |
 | Record key, summary key | [Derived from the master key](#keys-made-from-the-master-key) | Records, and the [protected summary](#protected-summary) with the body of the key slots |
+| File keys | 32 random bytes for each file, stored in its [record](#attachments) | One file in `attachments` |
 | Passphrase key | [Argon2id](#passphrase-key) | The master key |
 | Recovery key pair | [The recovery key](#recovery-key) | The master key |
 
@@ -37,6 +38,7 @@ The associated data of a piece says what it is and where it belongs, so that a p
 | `record` | The record's 16-byte identifier |
 | `group` | The group's number, one byte |
 | `top` | None |
+| `file piece` | The 16-byte identifier of the file's record, the position of the piece and the number of pieces. The last two are 8-byte numbers, and the first position is 0 |
 | `key slot` | The columns `header`, `by_passphrase` and `by_recovery_key` of the [key slot](#key-slots) |
 | `master key by passphrase` | The `header` column |
 | `master key by recovery key` | The `header` column |
@@ -123,7 +125,7 @@ CREATE TABLE records (id BLOB PRIMARY KEY, data BLOB NOT NULL) STRICT, WITHOUT R
 
 Every `data` column is an encrypted piece that contains one JSON object. The app opens only a database with exactly these tables and nothing else.
 
-All the examples below belong to one journal. It uses the keys above, has no recovery key, and contains one record.
+All the examples below belong to one journal. It uses the keys above, has no recovery key, and contains one record and one attachment.
 
 ## Key slots
 
@@ -241,7 +243,7 @@ Each row of `records` has a random 16-byte identifier, and an encrypted piece of
 | Field | Meaning |
 |---|---|
 | `version` | The number of the [save](#versions) that wrote the record |
-| `type` | `record` |
+| `type` | `record`. The records of files have [other types](#attachments) |
 | `description` | A short text that names the record if it is damaged. It can be empty |
 | `content` | Any JSON value. Its structure depends on the content version and is not described here |
 
@@ -251,6 +253,51 @@ encrypted record = 303132333435363738393a3b07902763bd50b724dbd90f2a7eeeadc33fba6
   a98966a2c8cbce026ceb32b5de4ce010c1731b61e566e3ceba4b351a49caa5b413e800bd1df6f50f45e5ad6792230d9f
   d1120b148b4b8a25355d14a647ebb4ad68196da7b6a4
 ```
+
+## Attachments
+
+Each attachment is a file of its own in the folder `attachments`. Files that the app makes from attachments, such as thumbnails, are stored in the same way. Each of these files has a row in `records`, which is encrypted like the others and has the same fields, but another `type`:
+
+| `type` | Meaning |
+|---|---|
+| `file` | An attachment |
+| `replaceable file` | A file that can be made again, such as a thumbnail. The journal is still complete if this file or its record is damaged or missing |
+
+The `content` of such a record has these fields:
+
+| Field | Meaning |
+|---|---|
+| `name` | The original name of the file |
+| `type` | The type of the file, such as `image/jpeg` |
+| `size` | The size of the original file in bytes |
+| `sha256` | SHA-256 of the original file, in hex |
+| `file` | The name of the file in `attachments`, which is 16 random bytes in hex |
+| `key` | The file key, in hex |
+
+The original file is split into pieces of 1 MiB (1,048,576 bytes). Only the last one can be shorter. An empty file has one empty piece. Each piece becomes an [encrypted piece](#encrypted-pieces) of kind `file piece`, encrypted with the file key. The file on disk is all the encrypted pieces in order, with nothing in between. Encryption adds 28 bytes to each piece.
+
+```text
+attachment identifier = 20a1a2a3a4a5a6a7a8a9aaabacadaeaf
+content = Not really a photo.
+attachment record = {"version":2,"type":"file","description":"a photo","content":{"name":"lake.jpg","type":"image/jp
+  eg","size":19,"sha256":"e1e898d3a7a6549b6637ce6106732f1366f81be7e7a09b79128e33706eb83a98","file"
+  :"c0c1c2c3c4c5c6c7c8c9cacbcccdcecf","key":"e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9f
+  afbfcfdfeff"}}
+encrypted attachment record = b0b1b2b3b4b5b6b7b8b9babbafe3eb3e4c64d0f53546dadd277776d108a95a418c20eb7731ae8ed471d591dc865ba686
+  9d5f1d5ad817717a5920be24fe4c71578041a5c44653a55893f0cbe5c923dd2999e68ed5942af78676d9de9d8917d8bb
+  8b49701f1b51e5c135a5bda6c66c7e500acdd8286413f1e41e23946f2cce9c5e96e38ae67ea5537d825e32d62437b844
+  e86629ddc9c86bf22b3ed2c9af9ca0f07b4070589a36a1e38525402429487727289bf54a790b9fd4b43449e69e7375f0
+  f9e1490b687d33740d165ed4ad73209796bcf6b98b02cd461a5ec5157455b6bfab16805da111d27af888080aa6652819
+  b9df9bcd2701562646de7a6e02b7da286941748352fb3c023fca063c59ad22a3ce2a44dc74997236ff5cc8223ee0b60a
+  a805edd5459310177a518485711f0177d3092f684a43cc4d100cd5e9c58dd04ec5b90e8a669c9ca59e8a
+associated data of piece 0 of 1 = 000000000000000a66696c65207069656365000000000000001020a1a2a3a4a5a6a7a8a9aaabacadaeaf000000000000
+  0008000000000000000000000000000000080000000000000001
+file on disk = d0d1d2d3d4d5d6d7d8d9dadb47a35da1647c357a12233be4709d2190c48d6b7e52b1f3cd7e8c3e3941616eefa5c95f
+```
+
+A file in `attachments` never changes. If an attachment is replaced, the new file has another name and another key.
+
+The folder can contain files that no record refers to, for example because a save was interrupted, or because the file was still being read when it was deleted. They are not part of the journal. Neither are files whose name ends in `.tmp`, which can be incomplete.
 
 ## Protected summary
 
@@ -269,11 +316,13 @@ A repair can rebuild a group from its records. A damaged record that is left in 
 
 ```text
 group 32 = {"version":2,"items":[{"id":"202122232425262728292a2b2c2d2e2f","version":2,"type":"record","desc
-  ription":"2026-12-24"}]}
+  ription":"2026-12-24"},{"id":"20a1a2a3a4a5a6a7a8a9aaabacadaeaf","version":2,"type":"file","descr
+  iption":"a photo"}]}
 encrypted group 32 = 808182838485868788898a8ba32bb136bbac069155ccd2ff02136e053ef409d885b257f34fcb6bff3678e721583847f0
   6688cc5edf69b55e40074293544536a4dc86d6353955a12a0e44576e767d8f2ff668e9851145056b0ea98fce0946ba48
-  2f9b44b6601e51c856158d180e63936b3196e2b6ce7f2bddfc997c089e9ca94f9b727b553fa2711830f33fd4da453a71
-  fb5ed2e2
+  2f9b44b6601e51c856158d180e63936b3196e2b6ce7f2bddfc997c089e9ca94f9b720a5367e443f3a4a30a45f568a308
+  7f8ad356438b327912bc05f24d177a4223c77073d308c8bd6f8fa02db44553aff7dfe61be959b4ff5c27e34d2f50262f
+  dc390c514fe2f521b54c12c688d7fb006eb742dee060acd78e6a56c5060c3bea5330d4733b0965cea57f64a0b8518639
 ```
 
 ### Top
@@ -326,8 +375,9 @@ If `top` was missing, damaged or older than another piece, nobody knows the numb
 4. Decrypt `top`. Its `keySlots` must be the checksum of the key slot you used. If not, try the other key slot.
 5. Decrypt all 256 groups. The version of each must be the one in `top`.
 6. Decrypt all records. For each item of a group, there must be a record with the same identifier and version, and there must be no other records.
+7. For each record of a file, decrypt all pieces of that file. The file must have the right size, and the decrypted pieces together must have the checksum in the record.
 
-If all of this is true, nothing except a key slot you ignored was changed, removed, added or replaced with an older version since the last save. Only an older copy of the whole journal cannot be noticed, because it was correct at the time.
+If all of this is true, nothing except a key slot you ignored was changed, removed, added or replaced with an older version since the last save. Files in `attachments` that no record refers to do not count. Only an older copy of the whole journal cannot be noticed, because it was correct at the time.
 
 If something does not match, each piece that can be decrypted is still genuine, but it could be an old one. The versions show which pieces are older:
 
@@ -337,3 +387,5 @@ If something does not match, each piece that can be decrypted is still genuine, 
 - Any other record must have the version that its group lists. If not, it is older. If the group does not list it at all, it was deleted.
 
 If `top` or a group is damaged or older, a record can be missing or older without any sign of it.
+
+A damaged file affects nothing else. Those of its pieces that can be decrypted are genuine.

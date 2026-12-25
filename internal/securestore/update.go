@@ -3,6 +3,7 @@ package securestore
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"iter"
 	"log/slog"
@@ -18,8 +19,8 @@ func (s *Store) Update(ctx context.Context, changedAt time.Time, change func(*Tx
 	return s.save(ctx, changedAt, false, change)
 }
 
-// Repair is Update for a damaged journal. A damaged record is repaired by putting or deleting it, and otherwise
-// stays as it is. Any other damage is always repaired. The function can also change intact records, for
+// Repair is Update for a damaged journal. A damaged record or file is repaired by putting or deleting it, and
+// otherwise stays as it is. Any other damage is always repaired. The function can also change intact records, for
 // example if they refer to a deleted one. A repair does not count as a change by the writer.
 func (s *Store) Repair(ctx context.Context, change func(*Tx) error) error {
 	return s.save(ctx, time.Time{}, true, change)
@@ -29,7 +30,7 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 	start := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed.Load() {
 		return ErrClosed
 	}
 
@@ -70,7 +71,7 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 		return explain(s.path, err)
 	}
 	if err := db.Commit(); err == nil {
-		s.summary = tx.summary
+		s.keep(tx.summary)
 	} else {
 		s.unsure = tx.summary
 		if s.settle(s.db) != nil || s.summary != tx.summary {
@@ -78,6 +79,7 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 		}
 	}
 	atStep()
+	s.removeLeftFiles(tx.summary.files)
 	slog.Debug("saved", "took", time.Since(start))
 	if before > 0 {
 		slog.Info("repaired the journal", "damage before", before, "damage left", s.summary.damageCount())
@@ -102,7 +104,7 @@ func (tx *Tx) repairAllButRecords() error {
 	return err
 }
 
-// Tx reads and changes records in one save. Reading sees the changes made so far.
+// Tx reads and changes records and files in one save. Reading sees the changes made so far.
 type Tx struct {
 	ctx     context.Context
 	store   *Store
@@ -138,23 +140,27 @@ func (tx *Tx) Record(id ID) (Record, error) {
 // Records goes through all records that are not listed as damaged. Records can be changed meanwhile, and such
 // changes may or may not be seen.
 func (tx *Tx) Records() iter.Seq2[Record, error] {
-	return allGroups(func(number byte) ([]Record, error) {
+	return groupReader(func(number byte, files bool) ([]recordFields, error) {
 		if tx.err != nil {
 			return nil, tx.err
 		}
-		records, err := tx.reader().group(tx.ctx, number)
+		records, err := tx.reader().group(tx.ctx, number, files)
 		return records, tx.fail(err)
-	})
+	}).records()
 }
 
 // Put adds or replaces a record. The content must be JSON. It keeps its meaning, but spaces and
 // escapes in it can change. If the record is damaged later, the description says what it was.
 func (tx *Tx) Put(id ID, description string, content []byte) error {
-	if tx.err != nil {
-		return tx.err
+	return tx.put(id, typeRecord, description, content)
+}
+
+func (tx *Tx) put(id ID, kind recordType, description string, content []byte) error {
+	if err := tx.leaveFile(id); err != nil {
+		return err
 	}
 	version := tx.summary.Version
-	sealed, err := tx.store.recordKey.sealJSON(recordPlace(id), storedRecord{version, typeRecord, description, content})
+	sealed, err := tx.store.recordKey.sealJSON(recordPlace(id), storedRecord{version, kind, description, content})
 	if err != nil {
 		return tx.fail(err)
 	}
@@ -163,11 +169,52 @@ func (tx *Tx) Put(id ID, description string, content []byte) error {
 	}
 	atStep()
 	tx.changed = true
-	tx.summary.put(item{id, version, typeRecord, description})
+	tx.summary.put(item{id, version, kind, description})
 	return nil
 }
 
-// Delete returns ErrNotFound if there is no such record.
+// PutFile adds a new file under the identifier it was written for, or replaces what is there. A replaced file
+// is removed from the disk after the save. If the new file is damaged later, the description says what it was.
+func (tx *Tx) PutFile(file *NewFile, description string) error {
+	return tx.putFile(file, typeFile, description)
+}
+
+// PutReplaceableFile is PutFile for a file that the caller can make again. Damage to it does not stop Update.
+func (tx *Tx) PutReplaceableFile(file *NewFile, description string) error {
+	return tx.putFile(file, typeReplaceableFile, description)
+}
+
+func (tx *Tx) putFile(file *NewFile, kind recordType, description string) error {
+	fields := file.value()
+	if tx.err == nil && !tx.store.waiting[fields.stored.File] {
+		return tx.fail(errNotWaiting)
+	}
+	content, err := json.Marshal(fields.stored)
+	if err != nil {
+		return tx.fail(errNotJSON)
+	}
+	if err := tx.put(fields.id, kind, description, content); err != nil {
+		return err
+	}
+	tx.summary.files[fields.stored.File] = true
+	return nil
+}
+
+// leaveFile notes that the file with this identifier, if there is one, will not be used anymore. If the record is
+// damaged, the file's name on disk is unknown, so the file stays until RemoveUnusedFiles removes it.
+func (tx *Tx) leaveFile(id ID) error {
+	if tx.err != nil {
+		return tx.err
+	}
+	file, err := tx.reader().file(tx.ctx, id)
+	if err == nil {
+		tx.summary.files[file.value().stored.File] = false
+	}
+	_ = tx.fail(err)
+	return tx.err
+}
+
+// Delete deletes a record, or a file and its record. It returns ErrNotFound if there is neither.
 func (tx *Tx) Delete(id ID) error {
 	if tx.err != nil {
 		return tx.err
@@ -175,6 +222,9 @@ func (tx *Tx) Delete(id ID) error {
 	_, listed := tx.summary.find(id)
 	if _, damaged := tx.summary.damaged[id]; !listed && !damaged {
 		return ErrNotFound
+	}
+	if err := tx.leaveFile(id); err != nil {
+		return err
 	}
 	if _, err := tx.db.ExecContext(tx.ctx, `DELETE FROM records WHERE id = ?`, id[:]); err != nil {
 		return tx.fail(err)

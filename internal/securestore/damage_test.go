@@ -13,12 +13,14 @@ import (
 	"time"
 )
 
-// damageOf returns the damage as text, such as `record changed 0701 "a text"`.
-func damageOf(store *Store) []string {
+func damageOf(store *Store) []string { return describe(store.Damage()) }
+
+// describe returns damage as text, such as `record changed 0701 "a text"`.
+func describe(damage []Damage) []string {
 	var found []string
-	for _, damage := range store.Damage() {
+	for _, damage := range damage {
 		line := fmt.Sprintf("%s %s", damage.Part, damage.Problem)
-		if damage.Part == PartRecord {
+		if damage.ID != (ID{}) {
 			line += fmt.Sprintf(" %x %q", damage.ID[:2], damage.Description())
 		}
 		found = append(found, line)

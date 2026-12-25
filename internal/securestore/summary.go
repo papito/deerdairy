@@ -20,8 +20,12 @@ type summary struct {
 
 	// If anything is damaged, the fields above are what a repair saves. Version 0 marks a group that
 	// was rebuilt, so a repair must write it.
-	damage  []Damage // everything but records
-	damaged map[ID]Damage
+	damage       []Damage // everything but records and files
+	damaged      map[ID]Damage
+	damagedFiles map[ID]Damage // files that are damaged although their records are not
+
+	// files has the names on disk of the files that this save started (true) or stopped (false) using.
+	files map[ID]bool
 }
 
 type top struct {
@@ -38,10 +42,10 @@ type group struct {
 }
 
 type item struct {
-	ID          ID     `json:"id"`
-	Version     int64  `json:"version"`
-	Type        string `json:"type"`
-	Description string `json:"description"`
+	ID          ID         `json:"id"`
+	Version     int64      `json:"version"`
+	Type        recordType `json:"type"` // empty if it is unknown because of damage
+	Description string     `json:"description"`
 }
 
 func (g group) search(id ID) (index int, found bool) {
@@ -57,11 +61,11 @@ func (s *summary) find(id ID) (item, bool) {
 	return group.Items[i], true
 }
 
-// count returns how many records can be read.
-func (s *summary) count() (count int) {
+// count returns how many records of files, or how many others, can be read.
+func (s *summary) count(files bool) (count int) {
 	for _, group := range s.groups {
 		for _, i := range group.Items {
-			if _, damaged := s.damaged[i.ID]; !damaged {
+			if _, damaged := s.damaged[i.ID]; !damaged && i.Type.isFile() == files {
 				count++
 			}
 		}
@@ -69,18 +73,48 @@ func (s *summary) count() (count int) {
 	return count
 }
 
-func (s *summary) damageCount() int { return len(s.damage) + len(s.damaged) }
+// nextFile returns the first file after the given identifier. It skips files whose record is damaged.
+func (s *summary) nextFile(after ID) (item, bool) {
+	for number := int(after[0]); number < len(s.groups); number++ {
+		for _, i := range s.groups[number].Items {
+			if _, damaged := s.damaged[i.ID]; !damaged && i.Type.isFile() && i.ID.compare(after) > 0 {
+				return i, true
+			}
+		}
+	}
+	return item{}, false
+}
+
+func (s *summary) listDamage(replaceable bool) []Damage {
+	var found []Damage
+	for _, list := range []map[ID]Damage{s.damaged, s.damagedFiles} {
+		for _, damage := range list {
+			if replaceable == (damage.Part == PartReplaceableFile) {
+				found = append(found, damage)
+			}
+		}
+	}
+	slices.SortFunc(found, func(a, b Damage) int { return a.ID.compare(b.ID) })
+	if replaceable {
+		return found
+	}
+	return slices.Concat(s.damage, found)
+}
+
+// damageCount leaves out replaceable files, because Update works in spite of them.
+func (s *summary) damageCount() int { return len(s.listDamage(false)) }
 
 // next returns a summary for the next save. It shares the items with this one, so put and remove copy them.
 func (s *summary) next() *summary {
 	next := *s
 	next.Version++
-	next.damaged = maps.Clone(s.damaged)
+	next.damaged, next.damagedFiles = maps.Clone(s.damaged), maps.Clone(s.damagedFiles)
+	next.files = make(map[ID]bool)
 	return &next
 }
 
 func (s *summary) put(i item) {
-	delete(s.damaged, i.ID)
+	s.forgetDamage(i.ID)
 	index, found := s.groups[i.ID[0]].search(i.ID)
 	items := s.change(i.ID[0])
 	if found {
@@ -91,11 +125,16 @@ func (s *summary) put(i item) {
 }
 
 func (s *summary) remove(id ID) {
-	delete(s.damaged, id)
+	s.forgetDamage(id)
 	if index, found := s.groups[id[0]].search(id); found {
 		items := s.change(id[0])
 		*items = slices.Delete(*items, index, index+1)
 	}
+}
+
+func (s *summary) forgetDamage(id ID) {
+	delete(s.damaged, id)
+	delete(s.damagedFiles, id)
 }
 
 func (s *summary) change(number byte) *[]item {
@@ -172,11 +211,29 @@ func sealedGroups(ctx context.Context, db querier) (found map[int][]byte, strays
 	return found, strays, rows.Err()
 }
 
-const typeRecord = "record"
+type recordType string
+
+const (
+	typeRecord          recordType = "record"
+	typeFile            recordType = "file"
+	typeReplaceableFile recordType = "replaceable file"
+)
+
+func (t recordType) isFile() bool { return t == typeFile || t == typeReplaceableFile }
+
+func (t recordType) part() Part {
+	switch t {
+	case typeFile:
+		return PartFile
+	case typeReplaceableFile:
+		return PartReplaceableFile
+	}
+	return PartRecord
+}
 
 type storedRecord struct {
 	Version     int64          `json:"version"`
-	Type        string         `json:"type"`
+	Type        recordType     `json:"type"`
 	Description string         `json:"description"`
 	Content     jsontext.Value `json:"content"`
 }
@@ -207,30 +264,48 @@ type reader struct {
 }
 
 func (r reader) record(ctx context.Context, id ID) (Record, error) {
+	found, err := r.find(ctx, id, false)
+	return Record{hide(found)}, err
+}
+
+func (r reader) file(ctx context.Context, id ID) (File, error) {
+	found, err := r.find(ctx, id, true)
+	if err != nil {
+		return File{}, err
+	}
+	return found.file()
+}
+
+func (r reader) find(ctx context.Context, id ID, file bool) (recordFields, error) {
 	if _, damaged := r.summary.damaged[id]; damaged {
-		return Record{}, ErrDamaged
+		return recordFields{}, ErrDamaged
 	}
 	item, found := r.summary.find(id)
-	if !found {
-		return Record{}, ErrNotFound
+	if !found || item.Type.isFile() != file {
+		return recordFields{}, ErrNotFound
 	}
 	sealed, err := readData(ctx, r.db, `SELECT data FROM records WHERE id = ?`, id[:])
 	if err != nil {
-		return Record{}, err
+		return recordFields{}, err
 	}
 	return r.open(item, sealed)
 }
 
-func (r reader) group(ctx context.Context, number byte) ([]Record, error) {
+// group returns either the records of files or all others.
+func (r reader) group(ctx context.Context, number byte, files bool) ([]recordFields, error) {
+	items := slices.DeleteFunc(slices.Clone(r.summary.groups[number].Items), func(i item) bool {
+		_, damaged := r.summary.damaged[i.ID]
+		return damaged || i.Type.isFile() != files
+	})
+	if len(items) == 0 {
+		return nil, nil
+	}
 	rows, err := r.rows(ctx, number)
 	if err != nil {
 		return nil, err
 	}
-	var records []Record
-	for _, item := range r.summary.groups[number].Items {
-		if _, damaged := r.summary.damaged[item.ID]; damaged {
-			continue
-		}
+	var records []recordFields
+	for _, item := range items {
 		record, err := r.open(item, rows[item.ID])
 		if err != nil {
 			return nil, err
@@ -260,26 +335,38 @@ func (r reader) rows(ctx context.Context, number byte) (map[ID][]byte, error) {
 	return found, rows.Err()
 }
 
-func (r reader) open(i item, sealed []byte) (Record, error) {
+func (r reader) open(i item, sealed []byte) (recordFields, error) {
 	var stored storedRecord
 	if r.key.openJSON(recordPlace(i.ID), sealed, &stored) != nil || stored.Version != i.Version {
-		return Record{}, ErrDamaged
+		return recordFields{}, ErrDamaged
 	}
-	return Record{hide(recordFields{i.ID, stored})}, nil
+	return recordFields{i.ID, stored}, nil
+}
+
+// A groupReader calls reader.group with the locking and error handling that the Store or Tx needs.
+type groupReader func(number byte, files bool) ([]recordFields, error)
+
+func (read groupReader) records() iter.Seq2[Record, error] {
+	return allGroups(read, false, func(found recordFields) (Record, error) { return Record{hide(found)}, nil })
+}
+
+func (read groupReader) files() iter.Seq2[File, error] {
+	return allGroups(read, true, recordFields.file)
 }
 
 // allGroups reads one group at a time, so that not all records are in memory at once, and the database is
 // free between groups.
-func allGroups(read func(number byte) ([]Record, error)) iter.Seq2[Record, error] {
-	return func(yield func(Record, error) bool) {
+func allGroups[T any](read groupReader, files bool, convert func(recordFields) (T, error)) iter.Seq2[T, error] {
+	return func(yield func(T, error) bool) {
 		for number := range 256 {
-			records, err := read(byte(number))
+			records, err := read(byte(number), files)
 			if err != nil {
-				yield(Record{}, err)
+				yield(*new(T), err)
 				return
 			}
 			for _, record := range records {
-				if !yield(record, nil) {
+				converted, err := convert(record)
+				if !yield(converted, err) || err != nil {
 					return
 				}
 			}

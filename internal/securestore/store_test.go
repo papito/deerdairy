@@ -322,7 +322,7 @@ func TestDatabaseSettingsApply(t *testing.T) {
 	store := openJournal(t, newJournal(t), sampleKey)
 	want := map[string]string{
 		"journal_mode":  "delete",
-		"synchronous":   "2",
+		"synchronous":   "3",
 		"fullfsync":     "1",
 		"secure_delete": "1",
 		"temp_store":    "2",

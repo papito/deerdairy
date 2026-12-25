@@ -39,7 +39,7 @@ const keySlotColumns = `(header TEXT NOT NULL, by_passphrase BLOB NOT NULL, by_r
 const settings = "mode=rw&_txlock=immediate" +
 	"&_pragma=page_size(32768)" +
 	"&_pragma=journal_mode(DELETE)" +
-	"&_pragma=synchronous(FULL)" +
+	"&_pragma=synchronous(EXTRA)" +
 	"&_pragma=fullfsync(ON)" +
 	"&_pragma=secure_delete(ON)" +
 	"&_pragma=temp_store(MEMORY)"
@@ -168,8 +168,11 @@ func explain(database string, err error) error {
 
 func explainFileError(err error) error {
 	var pathErr *fs.PathError
+	var linkErr *os.LinkError
 	if errors.As(err, &pathErr) {
 		err = pathErr.Err
+	} else if errors.As(err, &linkErr) {
+		err = linkErr.Err
 	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

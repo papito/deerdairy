@@ -47,9 +47,12 @@ type place struct {
 	fields [][]byte
 }
 
-func recordPlace(id ID) place             { return place{"record", [][]byte{id[:]}} }
-func groupPlace(number byte) place        { return place{"group", [][]byte{{number}}} }
-func topPlace() place                     { return place{"top", nil} }
+func recordPlace(id ID) place      { return place{"record", [][]byte{id[:]}} }
+func groupPlace(number byte) place { return place{"group", [][]byte{{number}}} }
+func topPlace() place              { return place{"top", nil} }
+func piecePlace(file ID, position, count int64) place {
+	return place{"file piece", [][]byte{file[:], binary.BigEndian.AppendUint64(nil, uint64(position)), binary.BigEndian.AppendUint64(nil, uint64(count))}}
+}
 func passphrasePlace(header []byte) place { return place{"master key by passphrase", [][]byte{header}} }
 func recoveryPlace(header []byte) place   { return place{"master key by recovery key", [][]byte{header}} }
 
@@ -83,12 +86,16 @@ var (
 	errNotSealed = errors.New("the encrypted data does not decrypt to the original data")
 )
 
-// sealJSON also decrypts the result and compares it, so that a mistake is noticed before anything is written.
 func (k key) sealJSON(p place, value any) ([]byte, error) {
 	plaintext, err := json.Marshal(value)
 	if err != nil {
 		return nil, errNotJSON // err can quote the content
 	}
+	return k.sealChecked(p, plaintext)
+}
+
+// sealChecked also decrypts the result and compares it, so that a mistake is noticed before anything is written.
+func (k key) sealChecked(p place, plaintext []byte) ([]byte, error) {
 	sealed := k.seal(p, plaintext)
 	if opened, err := k.open(p, sealed); err != nil || !bytes.Equal(opened, plaintext) {
 		return nil, errNotSealed

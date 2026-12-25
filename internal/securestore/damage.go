@@ -10,7 +10,7 @@ import (
 type Damage struct {
 	Part    Part
 	Problem Problem
-	ID      ID // only for a record
+	ID      ID // only for a record or file
 	hidden[string]
 }
 
@@ -21,6 +21,10 @@ type Part string
 
 const (
 	PartRecord Part = "record"
+	// PartFile means that the file or its record is damaged.
+	PartFile Part = "file"
+	// PartReplaceableFile is a file that was saved with PutReplaceableFile. Store.Damage never lists it.
+	PartReplaceableFile Part = "replaceable file"
 	// PartSummary means that records can be missing or older without being listed as damage. A repair does not
 	// change that, although the protected summary is then intact again.
 	PartSummary Part = "protected summary"
@@ -36,6 +40,7 @@ const (
 	Missing    Problem = "missing"
 	Older      Problem = "older"      // replaced with an older version
 	Unexpected Problem = "unexpected" // for example a deleted record that was put back
+	Unreadable Problem = "unreadable" // the disk fails to read a file. Only CheckFiles finds this
 )
 
 func logDamage(damage []Damage) {
@@ -43,7 +48,8 @@ func logDamage(damage []Damage) {
 	for _, d := range damage {
 		counts[d.Part]++
 	}
-	slog.Info("found damage", "records", counts[PartRecord], "summary", counts[PartSummary],
+	slog.Info("found damage", "records", counts[PartRecord], "files", counts[PartFile],
+		"replaceable files", counts[PartReplaceableFile], "summary", counts[PartSummary],
 		"key slots", counts[PartKeySlot], "stray rows", counts[PartStray])
 }
 
@@ -53,6 +59,10 @@ func (s *summary) report(part Part, problem Problem) {
 	}
 }
 
+func (i item) damage(problem Problem) Damage {
+	return Damage{i.Type.part(), problem, i.ID, hide(i.Description)}
+}
+
 // lostSaves is added to the highest known version if the last one is unknown, so that no version is used twice.
 const lostSaves = 1 << 32
 
@@ -60,8 +70,8 @@ const lostSaves = 1 << 32
 // would save it, together with the damage. It returns nil if nothing can be decrypted with these keys.
 //
 // What can be decrypted is genuine, but can be older than the rest. The versions show what is.
-func check(ctx context.Context, db querier, recordKey, summaryKey key) (*summary, error) {
-	s := &summary{damaged: make(map[ID]Damage)}
+func check(ctx context.Context, db querier, folder string, recordKey, summaryKey key) (*summary, error) {
+	s := &summary{damaged: make(map[ID]Damage), damagedFiles: make(map[ID]Damage)}
 	var err error
 	if s.sealed, err = sealedTop(ctx, db); err != nil {
 		return nil, err
@@ -107,6 +117,9 @@ func check(ctx context.Context, db querier, recordKey, summaryKey key) (*summary
 			problem = Changed
 		}
 		highest = max(highest, s.checkGroup(byte(number), listed, problem, records))
+		if err := s.checkFilesOfGroup(byte(number), folder, records); err != nil {
+			return nil, err
+		}
 	}
 	if highest == 0 {
 		return nil, nil
@@ -149,9 +162,7 @@ func (s *summary) checkGroup(number byte, listed group, problem Problem, records
 		problem = Older
 	}
 
-	damaged := func(id ID, problem Problem, description string) {
-		s.damaged[id] = Damage{PartRecord, problem, id, hide(description)}
-	}
+	damaged := func(problem Problem, i item) { s.damaged[i.ID] = i.damage(problem) }
 	var rebuilt []item
 	for id, record := range records {
 		index, isListed := listed.search(id)
@@ -164,14 +175,14 @@ func (s *summary) checkGroup(number byte, listed group, problem Problem, records
 			rebuilt = append(rebuilt, item{id, record.Version, record.Type, record.Description})
 			continue
 		case record != nil && !isListed:
-			damaged(id, Unexpected, record.Description)
+			damaged(Unexpected, item{id, record.Version, record.Type, record.Description})
 			continue
 		case record != nil:
-			damaged(id, Older, i.Description)
+			damaged(Older, i)
 		case !isListed && problem == "":
-			damaged(id, Unexpected, "")
+			damaged(Unexpected, i)
 		default:
-			damaged(id, Changed, i.Description)
+			damaged(Changed, i)
 		}
 		// No record has version 0, so this one counts as damaged until it is repaired, even if its
 		// row is replaced.
@@ -187,9 +198,31 @@ func (s *summary) checkGroup(number byte, listed group, problem Problem, records
 	}
 	for _, i := range listed.Items {
 		if _, found := records[i.ID]; !found {
-			damaged(i.ID, Missing, i.Description)
+			damaged(Missing, i)
 		}
 	}
 	s.groups[number] = listed
 	return highest
+}
+
+// checkFilesOfGroup looks only at whether each file is there and has the right size.
+func (s *summary) checkFilesOfGroup(number byte, folder string, records map[ID]*storedRecord) error {
+	for _, i := range s.groups[number].Items {
+		if _, damaged := s.damaged[i.ID]; damaged || !i.Type.isFile() {
+			continue
+		}
+		file, err := recordFields{i.ID, *records[i.ID]}.file()
+		if err != nil {
+			s.damaged[i.ID] = i.damage(Changed)
+			continue
+		}
+		problem, err := file.value().stored.problemIn(folder)
+		if err != nil {
+			return err
+		}
+		if problem != "" {
+			s.damagedFiles[i.ID] = i.damage(problem)
+		}
+	}
+	return nil
 }

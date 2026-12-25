@@ -7,8 +7,11 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
+
+const errDiskFull = syscall.ENOSPC
 
 func shareWithEveryone(t *testing.T, folder string) {
 	t.Helper()

@@ -347,13 +347,23 @@ func TestClosedStoreRefusesEverything(t *testing.T) {
 	closeStore(t, store)
 
 	_, recordErr := store.Record(id)
+	_, openErr := store.OpenFile(id)
+	_, writeErr := store.WriteFile(t.Context(), id, "", "", 0, strings.NewReader(""))
+	var filesErr error
+	for _, filesErr = range store.Files() {
+	}
 	var recordsErr error
 	for _, recordsErr = range all {
 	}
 	for name, err := range map[string]error{
-		"Update":  store.Update(t.Context(), testTime, func(*Tx) error { t.Error("ran a change"); return nil }),
-		"Record":  recordErr,
-		"Records": recordsErr,
+		"Update":            store.Update(t.Context(), testTime, func(*Tx) error { t.Error("ran a change"); return nil }),
+		"Record":            recordErr,
+		"Records":           recordsErr,
+		"OpenFile":          openErr,
+		"WriteFile":         writeErr,
+		"Files":             filesErr,
+		"CheckFiles":        store.CheckFiles(t.Context(), ID{}, func(ID, *Damage) { t.Error("checked a file") }),
+		"RemoveUnusedFiles": store.RemoveUnusedFiles(t.Context()),
 	} {
 		if !errors.Is(err, ErrClosed) {
 			t.Errorf("%s: %v", name, err)
@@ -384,12 +394,19 @@ func TestNothingReadableReachesTheDisk(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	content := strings.Repeat(secret, 200_000)
 	for range 2 {
-		if err := store.Update(t.Context(), testTime, func(tx *Tx) error { return tx.Put(id, secret, quoted(secret)) }); err != nil {
+		file, err := store.WriteFile(t.Context(), NewID(), secret, secret, int64(len(content)), strings.NewReader(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Update(t.Context(), testTime, func(tx *Tx) error {
+			return errors.Join(tx.Put(id, secret, quoted(secret)), tx.PutFile(file, secret))
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !files["journal.db"] || !files["journal.db-journal"] {
+	if !files["journal.db"] || !files["journal.db-journal"] || len(files) != 6 { // two attachments, each also under its temporary name
 		t.Errorf("searched only %v", files)
 	}
 }
@@ -401,6 +418,8 @@ func TestErrorsRevealNothing(t *testing.T) {
 	missing := pathsIn(filepath.Join(t.TempDir(), private))
 	_, openErr := Open(t.Context(), missing, sampleKey)
 	_, inspectErr := Inspect(missing)
+	store.folder = filepath.Join(missing.Attachments, private)
+	_, writeErr := store.WriteFile(t.Context(), NewID(), private, private, 1, strings.NewReader("1"))
 	put := func(content string) error {
 		return store.Update(t.Context(), testTime, func(tx *Tx) error { return tx.Put(NewID(), private, []byte(content)) })
 	}
@@ -410,6 +429,8 @@ func TestErrorsRevealNothing(t *testing.T) {
 		"opening in a missing folder": openErr,
 		"inspecting it":               inspectErr,
 		"creating in it":              createSample(missing),
+		"renaming a file":             explainFileError(moveFile(filepath.Join(missing.Attachments, "a"), filepath.Join(missing.Attachments, "b"))),
+		"writing a file":              writeErr,
 	} {
 		if err == nil || strings.Contains(err.Error(), private) {
 			t.Errorf("%s: %v", name, err)

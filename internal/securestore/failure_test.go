@@ -1,6 +1,7 @@
 package securestore
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,6 +36,41 @@ func TestSaveOnAFullDisk(t *testing.T) {
 	}
 	limit(1_000_000)
 	checkUnchanged(t, paths, store, before)
+}
+
+func TestFileOnAFullDisk(t *testing.T) {
+	for fullAt := range 3 {
+		t.Run(fmt.Sprintf("after %d pieces", fullAt), func(t *testing.T) {
+			paths := journalWithFiles(t)
+			store := openJournal(t, paths, sampleKey)
+			write, left := writePiece, fullAt
+			t.Cleanup(func() { writePiece = write })
+			writePiece = func(file *os.File, sealed []byte) error {
+				if left--; left >= 0 {
+					return write(file, sealed)
+				}
+				return errors.Join(write(file, sealed[:len(sealed)/2]), &os.PathError{Op: "write", Path: file.Name(), Err: errDiskFull})
+			}
+			checkFullDisk(t, paths, store)
+		})
+	}
+}
+
+// checkFullDisk needs a disk without enough space for photoSize bytes.
+func checkFullDisk(t *testing.T, paths Paths, store *Store) {
+	t.Helper()
+	before := filesOnDisk(t, paths)
+	_, err := store.WriteFile(t.Context(), photo, "", "", photoSize, bytes.NewReader(sampleContent(photoSize)))
+	if !errors.Is(err, ErrDiskFull) || strings.Contains(err.Error(), paths.Attachments) {
+		t.Errorf("got %v", err)
+	}
+	if got := filesOnDisk(t, paths); !slices.Equal(got, before) {
+		t.Errorf("files on disk: %q, want %q", got, before)
+	}
+	save(t, store, NewID(), "still works")
+	if got := fullCheck(t, store); got != nil {
+		t.Errorf("a full check found %q", got)
+	}
 }
 
 type rights int
@@ -68,6 +105,26 @@ func TestSaveWithoutPermission(t *testing.T) {
 			}
 			checkUnchanged(t, paths, store, before)
 		})
+	}
+}
+
+func TestFilesWithoutPermission(t *testing.T) {
+	paths := journalWithFiles(t)
+	store := openJournal(t, paths, sampleKey)
+	before := filesOnDisk(t, paths)
+	setRights(t, paths.Attachments, readingOnly)
+	_, err := store.WriteFile(t.Context(), NewID(), "", "", 0, bytes.NewReader(nil))
+	deleteFile(t, store, photo)
+	got := filesOnDisk(t, paths)
+	setRights(t, paths.Attachments, allRights)
+	if !errors.Is(err, ErrNoPermission) || !slices.Equal(got, before) {
+		t.Errorf("writing: %v, files on disk: %q, want %q", err, got, before)
+	}
+	if err := store.RemoveUnusedFiles(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := filesOnDisk(t, paths); len(got) != 2 {
+		t.Errorf("files on disk after cleaning up: %q", got)
 	}
 }
 
@@ -116,11 +173,13 @@ func TestSaveThatFailsAtTheEnd(t *testing.T) {
 			store, id := openJournal(t, paths, sampleKey), NewID()
 			save(t, store, id, "before")
 			before := everything(t, store)
+			addFile(t, store, photo, sampleContent(1))
+			file, content := writeNewFile(t, store, photo, sampleContent(2)), sampleContent(1)
 
 			letRead := func() {}
 			err := store.Update(t.Context(), testTime, func(tx *Tx) error {
 				doAtSteps(t, func(step int) {
-					if step != 3 { // the record, its group and the top are written
+					if step != 4 { // both records, their groups and the top are written
 						return
 					}
 					if _, err := tx.db.Exec(test.end); err != nil {
@@ -130,9 +189,11 @@ func TestSaveThatFailsAtTheEnd(t *testing.T) {
 						letRead = keepLocked(t, paths)
 					}
 				})
-				return tx.Put(id, "", quoted("after"))
+				return errors.Join(tx.Put(id, "", quoted("after")), tx.PutFile(file, ""))
 			})
+			file.Discard()
 			letRead()
+			file.Discard()
 			if done := err == nil; done != test.wantDone {
 				t.Errorf("reported as done: %v, error: %v", done, err)
 			}
@@ -140,7 +201,14 @@ func TestSaveThatFailsAtTheEnd(t *testing.T) {
 				if got := text(t, store, id); got != "after" {
 					t.Errorf("got %q", got)
 				}
-				before = everything(t, store)
+				before, content = everything(t, store), sampleContent(2)
+			}
+			if err := store.RemoveUnusedFiles(t.Context()); err != nil {
+				t.Error(err)
+			}
+			checkContent(t, store, photo, content)
+			if names := filesOnDisk(t, paths); len(names) != 1 {
+				t.Errorf("files on disk: %q", names)
 			}
 			checkUnchanged(t, paths, store, before)
 		})

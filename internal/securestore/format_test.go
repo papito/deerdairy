@@ -4,7 +4,9 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"maps"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,6 +50,15 @@ func TestJournalFromTheFormatDocumentOpens(t *testing.T) {
 	}
 	id := ID(exampleBytes(t, "record identifier"))
 	changeDatabase(t, paths, `INSERT INTO records VALUES (?, ?)`, id[:], exampleBytes(t, "encrypted record"))
+	attachment := ID(exampleBytes(t, "attachment identifier"))
+	changeDatabase(t, paths, `INSERT INTO records VALUES (?, ?)`, attachment[:], exampleBytes(t, "encrypted attachment record"))
+	var record recordOfFile
+	if err := json.Unmarshal([]byte(example(t, "attachment record")), &record); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(record.Content.path(paths.Attachments), exampleBytes(t, "file on disk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	changeDatabase(t, paths, `INSERT INTO top VALUES (?)`, exampleBytes(t, "encrypted top"))
 	var groups []any
 	for number := range 256 {
@@ -71,16 +82,28 @@ func TestJournalFromTheFormatDocumentOpens(t *testing.T) {
 	if got := everything(t, store); !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
+	checkContent(t, store, attachment, []byte(example(t, "content")))
+	if damage := slices.Concat(damageOf(store), fullCheck(t, store)); damage != nil {
+		t.Errorf("damage %q", damage)
+	}
 	save(t, store, NewID(), "still works")
+}
+
+type recordOfFile struct {
+	Version     int64      `json:"version"`
+	Type        recordType `json:"type"`
+	Description string     `json:"description"`
+	Content     storedFile `json:"content"`
 }
 
 func TestStoredJSONMatchesTheFormatDocument(t *testing.T) {
 	for name, value := range map[string]any{
-		"header":        &header{},
-		"key slot body": &keySlotBody{},
-		"record":        &storedRecord{},
-		"group 32":      &group{},
-		"top":           &top{},
+		"header":            &header{},
+		"key slot body":     &keySlotBody{},
+		"record":            &storedRecord{},
+		"group 32":          &group{},
+		"top":               &top{},
+		"attachment record": &recordOfFile{},
 	} {
 		if err := json.Unmarshal([]byte(example(t, name)), value); err != nil {
 			t.Errorf("%s: %v", name, err)

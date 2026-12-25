@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,6 +55,9 @@ func stopAtEachStep(t *testing.T, start func(*testing.T) Paths, operation func(*
 		}
 		operation(t, paths)
 		return
+	}
+	if testing.Short() {
+		t.Skip("starts a process for each step")
 	}
 
 	for step := 1; ; step++ {
@@ -305,6 +309,120 @@ func TestRestoringAKeySlotStoppedAtAnyStep(t *testing.T) {
 					t.Errorf("got %q, damage %q, restored: %v", got, damageOf(store), store.KeySlotRestored())
 				}
 				closeStore(t, store)
+			}
+		})
+}
+
+func TestFileChangesStoppedAtAnyStep(t *testing.T) {
+	const added = "attached"
+	newPhoto := ID{7, 3}
+	change := func(t *testing.T, store *Store, change func(*Tx) error) {
+		t.Helper()
+		if err := store.Update(t.Context(), testTime, func(tx *Tx) error {
+			return errors.Join(change(tx), tx.Put(referringRecord, "", quoted(added)))
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, test := range map[string]struct {
+		run   func(*testing.T, *Store)
+		after map[ID][]byte
+	}{
+		"adding": {func(t *testing.T, store *Store) {
+			file := writeNewFile(t, store, newPhoto, sampleContent(photoSize))
+			change(t, store, func(tx *Tx) error { return tx.PutFile(file, "") })
+		}, map[ID][]byte{photo: contentOfFile(photo), otherPhoto: contentOfFile(otherPhoto), newPhoto: sampleContent(photoSize)}},
+		"replacing": {func(t *testing.T, store *Store) {
+			file := writeNewFile(t, store, photo, sampleContent(photoSize))
+			change(t, store, func(tx *Tx) error { return tx.PutFile(file, "") })
+		}, map[ID][]byte{photo: sampleContent(photoSize), otherPhoto: contentOfFile(otherPhoto)}},
+		"deleting": {func(t *testing.T, store *Store) {
+			change(t, store, func(tx *Tx) error { return errors.Join(tx.Delete(photo), tx.Delete(otherPhoto)) })
+		}, nil},
+		"cleaning up": {func(t *testing.T, store *Store) {
+			if err := store.RemoveUnusedFiles(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			change(t, store, func(*Tx) error { return nil })
+		}, map[ID][]byte{photo: contentOfFile(photo), otherPhoto: contentOfFile(otherPhoto)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := sync.OnceValue(func() Paths {
+				paths := journalWithFiles(t)
+				store := openJournal(t, paths, sampleKey)
+				for range 2 { // no save uses these
+					writeNewFile(t, store, newPhoto, sampleContent(10))
+				}
+				closeStore(t, store)
+				return paths
+			})
+			stopAtEachStep(t,
+				func(t *testing.T) Paths { return copyOf(t, start()) },
+				func(t *testing.T, paths Paths) { test.run(t, openJournal(t, paths, sampleKey)) },
+				func(t *testing.T, paths Paths, finished bool) {
+					store := openJournal(t, paths, sampleKey)
+					want := map[ID][]byte{photo: contentOfFile(photo), otherPhoto: contentOfFile(otherPhoto)}
+					if state := text(t, store, referringRecord); state == added {
+						want = test.after
+					} else if finished || state != "before" {
+						t.Errorf("the journal is in the state %q", state)
+					}
+					for range 2 {
+						if damage := slices.Concat(damageOf(store), fullCheck(t, store)); damage != nil {
+							t.Errorf("damage %q", damage)
+						}
+						found := 0
+						for file, err := range store.Files() {
+							if err != nil {
+								t.Fatal(err)
+							}
+							found++
+							if file.ID() != thumbnail {
+								checkContent(t, store, file.ID(), want[file.ID()])
+							}
+						}
+						if found != len(want)+1 {
+							t.Errorf("%d files, want %d", found, len(want)+1)
+						}
+						if err := store.RemoveUnusedFiles(t.Context()); err != nil {
+							t.Fatal(err)
+						}
+						if names := filesOnDisk(t, paths); len(names) != found {
+							t.Errorf("files on disk after cleaning up: %q", names)
+						}
+					}
+				})
+		})
+	}
+}
+
+func TestRepairOfFilesStoppedAtAnyStep(t *testing.T) {
+	stopAtEachStep(t,
+		func(t *testing.T) Paths {
+			paths := journalWithFiles(t)
+			if err := errors.Join(os.Truncate(pathOf(t, paths, photo), 5), os.Remove(pathOf(t, paths, thumbnail))); err != nil {
+				t.Fatal(err)
+			}
+			changeDatabase(t, paths, `UPDATE records SET data = x'' WHERE substr(id, 1, 2) = x'0702'`)
+			return paths
+		},
+		func(t *testing.T, paths Paths) {
+			store := openJournal(t, paths, sampleKey)
+			file := writeNewFile(t, store, photo, contentOfFile(photo))
+			if err := store.Repair(t.Context(), func(tx *Tx) error { return errors.Join(tx.PutFile(file, "a photo"), tx.Delete(otherPhoto)) }); err != nil {
+				t.Fatal(err)
+			}
+		},
+		func(t *testing.T, paths Paths, finished bool) {
+			store := openJournal(t, paths, sampleKey)
+			if got := describe(store.ReplaceableDamage()); !slices.Equal(got, []string{`replaceable file missing 0801 "a thumbnail"`}) {
+				t.Errorf("replaceable damage %q", got)
+			}
+			switch damage := damageOf(store); {
+			case damage == nil:
+				checkContent(t, store, photo, contentOfFile(photo))
+			case finished || !slices.Equal(damage, []string{`file changed 0701 "a photo"`, `file changed 0702 "another photo"`}):
+				t.Errorf("damage %q", damage)
 			}
 		})
 }

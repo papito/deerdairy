@@ -171,7 +171,7 @@ The data folder is `~/Library/Application Support/<bundle ID>` on macOS, `%LOCAL
 - Entries refer to tags and attachments by identifier.
 - The journal identifier is readable so that the app can tell which backups belong together without opening them. It says nothing about the writer or the content.
 - `keys_a` and `keys_b` are the same and are updated in the same transaction. If one is damaged, the other is used to repair it. Apart from the time of the writer's last change, they hold everything that could not be rebuilt from the records.
-- SQLite settings: rollback journal, `synchronous=FULL`, `fullfsync=1`, `secure_delete=ON`, `temp_store=MEMORY`, and one connection. The database is one complete file whenever no save is running.
+- SQLite settings: rollback journal, `synchronous=EXTRA`, `fullfsync=1`, `secure_delete=ON`, `temp_store=MEMORY`, and one connection. The database is one complete file whenever no save is running.
 
 ### Keys and ciphers
 

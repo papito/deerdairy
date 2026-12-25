@@ -15,6 +15,7 @@ func TestSecretsPrintAsHidden(t *testing.T) {
 	}
 	recoveryKey, k := NewRecoveryKey(), newKey()
 	damage := Damage{PartRecord, Changed, NewID(), hide("2026-12-24")}
+	file := File{hide(fileFields{NewID(), typeFile, "a photo", storedFile{"lake.jpg", "image/jpeg", 5, hexBytes("sum"), NewID(), hexBytes("key")}})}
 	record := Record{hide(recordFields{NewID(), storedRecord{1, typeRecord, "2026-12-24", quoted("A quiet day.")}})}
 
 	for name, test := range map[string]struct{ secret, raw any }{
@@ -23,6 +24,9 @@ func TestSecretsPrintAsHidden(t *testing.T) {
 		"encryption key": {k, k.value()},
 		"record":         {record, record.value()},
 		"damage":         {damage, damage.value()},
+		"file":           {file, file.value()},
+		"new file":       {&NewFile{file.hidden, nil}, file.value()},
+		"file reader":    {&FileReader{File: file, rest: []byte("content")}, file.value()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			type holder struct{ Exported, unexported any }

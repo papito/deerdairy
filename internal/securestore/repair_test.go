@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -203,32 +204,60 @@ func TestFailedRepairLeavesTheDamage(t *testing.T) {
 	}
 }
 
-func TestLogsCountDamageButRevealNothing(t *testing.T) {
+// captureLog returns what is logged until the test ends.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
 	var log bytes.Buffer
 	before := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	defer slog.SetDefault(before)
+	t.Cleanup(func() { slog.SetDefault(before) })
+	return &log
+}
 
+func checkLog(t *testing.T, log *bytes.Buffer, wanted, private []string) {
+	t.Helper()
+	for _, text := range wanted {
+		if !strings.Contains(log.String(), text) {
+			t.Errorf("%s is not in the log:\n%s", text, log)
+		}
+	}
+	for _, text := range private {
+		if strings.Contains(log.String(), text) {
+			t.Errorf("%s is in the log:\n%s", text, log)
+		}
+	}
+}
+
+func TestLogsCountDamageButRevealNothing(t *testing.T) {
 	paths := damagedJournal(t, false)
-	log.Reset()
+	log := captureLog(t)
 	store := openJournal(t, paths, sampleKey)
 	if err := store.Repair(t.Context(), func(tx *Tx) error { return tx.Delete(changedRecord) }); err != nil {
 		t.Fatal(err)
-	}
-	for _, counts := range []string{`records=4 summary=1 "key slots"=1 "stray rows"=0`, `"damage before"=6 "damage left"=3`} {
-		if !strings.Contains(log.String(), counts) {
-			t.Errorf("%s is not in the log:\n%s", counts, &log)
-		}
 	}
 	private := []string{"a text", filepath.Dir(paths.Database)}
 	for _, damage := range store.Damage() {
 		private = append(private, damage.ID.String())
 	}
-	for _, text := range private {
-		if strings.Contains(log.String(), text) {
-			t.Errorf("%s is in the log:\n%s", text, &log)
-		}
+	checkLog(t, log, []string{`records=4 files=0 "replaceable files"=0 summary=1 "key slots"=1 "stray rows"=0`, `"damage before"=6 "damage left"=3`}, private)
+}
+
+func TestLogsRevealNothingAboutFiles(t *testing.T) {
+	log := captureLog(t)
+	paths := journalWithFiles(t)
+	private := append(filesOnDisk(t, paths), "lake.jpg", "image/jpeg", "photo", paths.Attachments, photo.String())
+	if err := errors.Join(os.Remove(pathOf(t, paths, photo)), os.Remove(pathOf(t, paths, thumbnail))); err != nil {
+		t.Fatal(err)
 	}
+	store := openJournal(t, paths, sampleKey)
+	fullCheck(t, store)
+	setRights(t, paths.Attachments, readingOnly)
+	err := store.Repair(t.Context(), func(tx *Tx) error { return errors.Join(tx.Delete(photo), tx.Delete(otherPhoto)) })
+	setRights(t, paths.Attachments, allRights)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLog(t, log, []string{`records=0 files=1 "replaceable files"=1`, `"checked files" files=3 damaged=2 finished=true`, `could not remove a file`}, private)
 }
 
 func TestRepairOfAnIntactJournal(t *testing.T) {
