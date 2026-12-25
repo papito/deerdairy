@@ -164,13 +164,13 @@ The data folder is `~/Library/Application Support/<bundle ID>` on macOS, `%LOCAL
 |---|---|---|
 | `records` | Random 16-byte identifier | Version number and content, as JSON: an entry, tag, past version, attachment details, the settings kept in the journal, or the list of expected backups with their keys |
 | `groups` | Number from 0 to 255 | Version number, and the identifier, record version and short description of every record whose identifier starts with that byte |
-| `top` | Nothing | Version number, the version of every group, the content version with the oldest app version that can open it, the public key made from the recovery key, and a checksum of the key slots |
-| `keys_a`, `keys_b` | Random journal identifier, format version, oldest app version that can open it, salt, Argon2id settings | The master key, locked with the passphrase and, if there is one, with the recovery key |
+| `top` | Nothing | Version number, the version of every group, the time of the writer's last change, and a checksum of the key slots |
+| `keys_a`, `keys_b` | Random journal identifier, format version, oldest app version that can open it, salt, Argon2id settings | The master key, locked with the passphrase and, if there is one, with the recovery key. The content version with the oldest app version that can open it, and the public key made from the recovery key |
 
 - `groups` and `top` form the **protected summary**. Every save writes the record, its group and `top` in one transaction. The short description of an entry is its date, so the app can name what is missing.
 - Entries refer to tags and attachments by identifier.
 - The journal identifier is readable so that the app can tell which backups belong together without opening them. It says nothing about the writer or the content.
-- `keys_a` and `keys_b` are the same and are updated in the same transaction. If one is damaged, the other is used to repair it.
+- `keys_a` and `keys_b` are the same and are updated in the same transaction. If one is damaged, the other is used to repair it. Apart from the time of the writer's last change, they hold everything that could not be rebuilt from the records.
 - SQLite settings: rollback journal, `synchronous=FULL`, `fullfsync=1`, `secure_delete=ON`, `temp_store=MEMORY`, and one connection. The database is one complete file whenever no save is running.
 
 ### Keys and ciphers
@@ -194,7 +194,7 @@ All but Argon2id come from Go's standard library.
 
 - Each attachment is one file with a random name, encrypted with its own random key in 1 MiB pieces. Each piece is authenticated with the attachment's identifier, its position and the number of pieces.
 - The key, original name, type, size and checksum are in an encrypted record.
-- Files are encrypted as they arrive and are never on disk unencrypted. Thumbnails are made in the browser and stored encrypted.
+- Files are encrypted as they arrive and are never on disk unencrypted. Thumbnails are made in the browser and stored as encrypted files of their own. A damaged or missing thumbnail is made again and does not count as damage.
 
 ### Writing safely
 
@@ -276,10 +276,10 @@ Locking happens in this order:
 ### Backups
 
 - Backups go to a folder the writer chooses, such as an external drive or a synced folder. Without one, they go to the data folder, with a reminder that this does not protect against losing the computer.
-- The app makes a backup after unlocking if the last one is more than a day old and something changed, before every upgrade, and when asked. It checks each one right away.
+- The app makes a backup after unlocking if the last one is more than a day old and the writer changed something, before every upgrade, and when asked. It checks the database and every newly copied attachment right away, and reads the older attachments in full once a month.
 - It keeps the last 7 daily, 4 weekly and 3 monthly backups. The one made before an upgrade is kept for 30 days in addition.
 - A backup is a copy of the database. All backups in a folder share one set of encrypted attachments, each copied once.
-- Each backup carries the identifier of its journal. The journal remembers which backups should exist and says when one is missing, or when the folder has been unavailable for a week. It never deletes backups of another journal.
+- Each backup carries the identifier of its journal. The journal remembers which backups should exist and says when one is missing, or when the folder has been unavailable for a week. It never deletes backups of another journal, and keeps backups this copy of the journal did not make, such as those found after a restore, for 30 days before the usual rules apply.
 - If the folder is unavailable, daily backups wait. A backup needed for an upgrade goes to the data folder.
 - "Remove from backups too" and the offer shown after changing a passphrase or key both make a new backup, then delete the older ones and any repair copies. The app first says if this removes the way back from an upgrade.
 
