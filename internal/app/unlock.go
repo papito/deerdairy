@@ -44,7 +44,7 @@ func (a *App) InspectJournal(ctx context.Context) (exists bool, problem error) {
 	a.mu.Lock()
 	h := a.handle
 	a.mu.Unlock()
-	if h == nil {
+	if h == nil || isClosed(h.locked) { // it stays a.handle until stopped work has returned
 		var err error
 		if h, err = a.claim(ctx); err != nil {
 			return false, err

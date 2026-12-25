@@ -428,15 +428,37 @@ func TestUnlockingInSeveralTabsAtOnceOpensTheJournalOnce(t *testing.T) {
 }
 
 func TestOpenJournalIsNotInspected(t *testing.T) {
-	a := appWithJournal(t)
-	a.unlock()
-	write(t, filepath.Join(a.folder, "journal.db"), "x")
-	if exists, err := a.InspectJournal(t.Context()); !exists || err != nil {
-		t.Errorf("while it is open: %v, %v", exists, err)
-	}
-	a.Lock(app.ReasonLock)
-	if exists, err := a.InspectJournal(t.Context()); !exists || !errors.Is(err, securestore.ErrUnreadable) {
-		t.Errorf("while it is locked: %v, %v", exists, err)
+	for name, late := range map[string]bool{"nothing is running": false, "stopped work returns late": true} {
+		t.Run(name, func(t *testing.T) {
+			a := appWithJournal(t)
+			h := a.unlock()
+			write(t, filepath.Join(a.folder, "journal.db"), "x")
+			if exists, err := a.InspectJournal(t.Context()); !exists || err != nil {
+				t.Errorf("while it is open: %v, %v", exists, err)
+			}
+			locked, returned := make(chan struct{}), make(chan struct{})
+			if late {
+				started := make(chan struct{})
+				go func() {
+					defer close(returned)
+					_ = h.Use(t.Context(), func(context.Context, *journal.Journal) error {
+						close(started)
+						<-locked
+						time.Sleep(100 * time.Millisecond)
+						return nil
+					})
+				}()
+				<-started
+			} else {
+				close(returned)
+			}
+			a.Lock(app.ReasonLock)
+			close(locked)
+			if exists, err := a.InspectJournal(t.Context()); !exists || !errors.Is(err, securestore.ErrUnreadable) {
+				t.Errorf("while it is locked: %v, %v", exists, err)
+			}
+			<-returned
+		})
 	}
 }
 
