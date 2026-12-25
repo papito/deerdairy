@@ -2,23 +2,54 @@
 
 This document describes the exact bytes of a Deer Dairy journal, so that anyone can write a program that reads one with its passphrase or recovery key. It describes format version 1.
 
-All the cryptography is standard. Python's `cryptography` package, version 51 or later, has everything you need. The values in the examples were made with it, not with Deer Dairy, and the app is tested against them.
+[`read_journal.py`](format/read_journal.py) is such a program. It was written in Python from this document alone. To check a program of your own, use the [sample journal](format/sample-journal):
 
-- ‖ joins bytes. Text is UTF-8. Binary numbers are written with the most significant byte first.
+| In `format/sample-journal` | |
+|---|---|
+| `journal` | A journal with a recovery key and the keys of two older copies |
+| `older-copy` | A copy of it from before its passphrase was changed, when it had no recovery key |
+| `secrets.json` | The passphrases of both and the recovery key of `journal`, all made up |
+| `journal.json`, `older-copy.json` | What a program should find in them. Versions, keys and the names of the encrypted files are left out |
+
+The command `go run ./internal/samplejournal` makes a new sample.
+
+## Conventions
+
+- ‖ joins bytes. Text is UTF-8. Binary numbers are written with the most significant byte first. Hex is always lowercase.
+- JSON never has the same name twice in one object. A string can contain any Unicode character, including U+0000, but never half of a surrogate pair.
 - Examples show bytes in hex. Long values continue on indented lines. To join them, remove the line breaks and the two spaces after them.
+- The values in the examples were made with Python's `cryptography` package, not with Deer Dairy, and the app is tested against them.
+
+## Standards
+
+All the cryptography is standard. Python's `cryptography` package, version 51 or later, has everything you need.
+
+| Name | Defined in |
+|---|---|
+| AES-256-GCM | NIST SP 800-38D |
+| Argon2id | RFC 9106 |
+| HKDF | RFC 5869 |
+| HPKE | RFC 9180 |
+| X-Wing (ML-KEM-768 with X25519) | draft-connolly-cfrg-xwing-kem, and [below](#with-the-recovery-key) |
+| ML-KEM-768 | FIPS 203 |
+| X25519 | RFC 7748 |
+| SHA-256 | FIPS 180-4 |
+| SHA3-256, SHAKE-256 | FIPS 202 |
+| Unicode NFC | Unicode Standard Annex 15 |
 
 ## Files
 
-A journal is an SQLite database, `journal.db`, and a folder, `attachments`, with the [attachments](#attachments) and the files made from them, such as thumbnails. Both the [tables](#database) and the files hold encrypted pieces.
+A journal is an SQLite database, `journal.db`, and a folder, `attachments`, with the [attachments](#attachments) and the files made from them, such as thumbnails. Both the [tables](#database) and the files hold encrypted pieces. To read the database, you need SQLite 3.37 (from 2021) or later.
 
-If there is a file `journal.db-journal` next to `journal.db`, a save is running or was interrupted. After an interruption, SQLite needs that file to undo the save, and does so when it opens the database. Close the app first, always copy these two files together, and let SQLite write to the copy.
+If there is a file `journal.db-journal` next to `journal.db`, a save is running or was interrupted. After an interruption, SQLite needs that file to undo the save, and does so when it opens the database. Close the app first, always copy these two files together, and let SQLite write to the copy. The database never uses a write-ahead log, so there is no `journal.db-wal`.
 
 ## Keys
 
 | Key | Where it comes from | What it encrypts |
 |---|---|---|
 | Master key | 32 random bytes. A change of the passphrase or recovery key [replaces it](#keys-of-older-copies) | Nothing directly |
-| Record key, summary key | [Derived from the master key](#keys-made-from-the-master-key) | Records, and the [protected summary](#protected-summary) with the body of the key slots |
+| Record key | [Derived from the master key](#keys-made-from-the-master-key) | Records |
+| Summary key | [Derived from the master key](#keys-made-from-the-master-key) | The [protected summary](#protected-summary), and the body of the key slots |
 | File keys | 32 random bytes for each file, stored in its [record](#attachments) | One file in `attachments` |
 | Passphrase key | [Argon2id](#passphrase-key) | The master key |
 | Recovery key pair | [The recovery key](#recovery-key) | The master key |
@@ -41,7 +72,9 @@ The associated data of a piece says what it is and where it belongs, so that a p
 | `file piece` | The 16-byte identifier of the file's record, the position of the piece and the number of pieces. The last two are 8-byte numbers, and the first position is 0 |
 | `key slot` | The columns `header`, `by_passphrase` and `by_recovery_key` of the [key slot](#key-slots) |
 | `master key by passphrase` | The `header` column |
-| `master key by recovery key` | The `header` column |
+| `master key by recovery key` | The `header` column. This is not used as associated data, but as [HPKE's `info`](#with-the-recovery-key) |
+
+A column that is `NULL` counts as a field of length 0.
 
 ```text
 record identifier = 202122232425262728292a2b2c2d2e2f
@@ -52,12 +85,12 @@ associated data of top = 0000000000000003746f70
 
 ## Keys made from the master key
 
-Each key is 32 bytes of HKDF-SHA-256 output, with the master key as input, no salt, and one of these texts as `info`:
+Each key is 32 bytes of HKDF-SHA-256 output, with the master key as input, no salt (which is the same as a salt of 32 zero bytes), and one of these texts as `info`:
 
 | Key | `info` |
 |---|---|
 | Record key | `deerdairy/v1/records` |
-| Summary key, for groups, `top` and the body of the key slots | `deerdairy/v1/summary` |
+| Summary key | `deerdairy/v1/summary` |
 
 ```text
 master key = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
@@ -67,7 +100,7 @@ summary key = 6e2664e71af0fc03eedb66114307f1f3c84bab87173e5b30e7b435791e9db6ba
 
 ## Passphrase key
 
-1. Normalize the passphrase to Unicode NFC, because the same letter can be typed in different forms.
+1. Normalize the passphrase to Unicode NFC, because the same letter can be typed in different forms. Every character counts, including spaces at the start and end.
 2. Run Argon2id version 1.3 (0x13) on it with the salt and settings from the [header](#header), and without a secret or associated data, to get 32 bytes.
 
 | Setting | New journals | Accepted |
@@ -93,16 +126,16 @@ passphrase key = 0a17fad00a786de2eb55adec42efbf2b4768cf24d5504d73a4a433db0de0f5e
 
 The recovery key is 16 random bytes, written as 28 characters, in seven groups of four with dashes between them. The characters for the values 0 to 31 are, in this order, `0123456789ABCDEFGHJKMNPQRSTVWXYZ`. This alphabet is known as Crockford's Base32.
 
-1. Calculate the 12-bit check of the 16 bytes: CRC-12/GSM, with polynomial 0xD31, initial value 0, no reflection, and a final XOR with 0xFFF. The check of the text `123456789` is 0xB34.
+1. Calculate the 12-bit check of the 16 bytes: CRC-12/GSM, with polynomial 0xD31 (0x1D31 with its leading bit), initial value 0, no reflection, and a final XOR with 0xFFF. The check of the text `123456789` is 0xB34.
 2. Append the check to the 128 bits, which gives 140 bits.
 3. Write every 5 bits as one character, starting with the most significant.
 
-When reading a code, ignore spaces and dashes, accept lowercase, and read O as 0, and I and L as 1. If the check does not match, the code was mistyped. The check notices every mistake in one or two characters, including any two characters that were swapped. Of all other mistakes, about 1 in 4,096 goes unnoticed.
+When reading a code, ignore spaces and every kind of dash (Unicode category Pd), accept lowercase, and read O as 0, and I and L as 1. If what is left has a character that is not in the alphabet, is not 28 characters long or does not match its check, the code was mistyped. The check notices every mistake in one or two characters, including any two characters that were swapped. Of all other mistakes, about 1 in 4,096 goes unnoticed.
 
 ### The key pair
 
 1. The private key is 32 bytes of HKDF-SHA-256 with the 16 bytes as input, no salt, and `deerdairy/v1/recovery-key` as `info`.
-2. It is the private key of HPKE's KEM 0x647A, which combines ML-KEM-768 and X25519 and is also called X-Wing. If your library wants two separate keys, take 96 bytes of SHAKE-256 of the private key: the first 64 are the ML-KEM-768 seed, and the last 32 are the X25519 private key.
+2. It is the private key of HPKE's KEM 0x647A, which combines ML-KEM-768 and X25519 and is also called X-Wing. If your library wants two separate keys, take 96 bytes of SHAKE-256 of the private key: the first 64 are the ML-KEM-768 seed (d ‖ z in FIPS 203), and the last 32 are the X25519 private key.
 3. The public key is the ML-KEM-768 public key (1,184 bytes) ‖ the X25519 public key (32 bytes).
 
 ```text
@@ -129,7 +162,7 @@ All the examples below belong to one journal. It uses the keys above, has no rec
 
 ## Key slots
 
-`keys_a` and `keys_b` each hold one row. The two rows are the same, so that the other one can be used if one is damaged.
+`keys_a` and `keys_b` each hold one row. The two rows are the same, so that the other one can be used if one is damaged. A key slot is damaged if its row is missing, if SQLite cannot read it, if it does not match its checksum, or if its header has [settings that are not accepted](#passphrase-key). If both are damaged, the journal cannot be opened.
 
 | Column | Contents |
 |---|---|
@@ -139,11 +172,9 @@ All the examples below belong to one journal. It uses the keys above, has no rec
 | `body` | The [body](#body) |
 | `checksum` | SHA-256 of the other four columns, in this order. Each is written as its length (an 8-byte number), followed by its bytes |
 
-In the checksum and in associated data, `NULL` is written as a field of length 0.
+As in associated data, `NULL` counts as a field of length 0.
 
-The checksum shows whether the key slot is damaged or the passphrase is wrong. It does not show that a key slot is genuine, because anyone can calculate it.
-
-If only one key slot is damaged and nothing else is, the app replaces it with the other one when it opens the journal.
+If the checksum is right but the master key cannot be decrypted, the passphrase or recovery key is wrong. The checksum does not show that a key slot is genuine, because anyone can calculate it.
 
 ```text
 key slot checksum = f9ec8f9591237d0d146da0e4fa3789977616784c6f75d9d8b4781b124745f625
@@ -158,14 +189,17 @@ The header is not encrypted. It is a JSON object. The other columns depend on it
 | `journal` | The journal's random 16-byte identifier, in hex. Its backups have the same one |
 | `formatVersion` | 1 |
 | `oldestAppVersion` | The oldest version of Deer Dairy that can open this format, such as `1.0.0` |
-| `salt`, in hex, `memory`, `passes`, `threads` | The settings for the [passphrase key](#passphrase-key) |
+| `salt` | The salt for the [passphrase key](#passphrase-key), in hex |
+| `memory` | The memory that Argon2id uses, in KiB |
+| `passes` | The number of Argon2id passes |
+| `threads` | The number of Argon2id threads (lanes) |
 
 ```text
 header = {"journal":"606162636465666768696a6b6c6d6e6f","formatVersion":1,"oldestAppVersion":"1.0.0","salt
   ":"404142434445464748494a4b4c4d4e4f","memory":262144,"passes":3,"threads":4}
 ```
 
-Later formats can have other columns and other header fields. They keep the names `keys_a` and `keys_b`, the header as the first column with `formatVersion` and `oldestAppVersion` in it, and, as the last column, the checksum of all other columns. An older program can therefore always tell that a journal is too new for it.
+Later formats can have other columns and other header fields. They keep the names `keys_a` and `keys_b`, the header as the first column with `formatVersion` and `oldestAppVersion` in it, and, as the last column, the checksum of all other columns. Every column will be `TEXT`, `BLOB` or `NULL`. An older program can therefore always tell that a journal is too new for it.
 
 ### Master key
 
@@ -189,6 +223,14 @@ The master key is encrypted with HPKE (RFC 9180) to the public key, so locking i
 - `info` is built in the same way as [associated data](#associated-data), with the kind `master key by recovery key`
 
 It is stored as the encapsulated key (1,120 bytes) ‖ ciphertext (32 bytes) ‖ authentication tag (16 bytes).
+
+If your library has HPKE but not this KEM, you can build it from ML-KEM-768 and X25519. The encapsulated key is the ML-KEM-768 ciphertext (1,088 bytes) ‖ an X25519 public key that was made for this one message (32 bytes). HPKE uses 0x647A as `kem_id`. Its `shared_secret` is SHA3-256 of these values, joined in this order, without any further steps:
+
+1. the shared secret of ML-KEM-768
+2. the shared secret of X25519
+3. the X25519 public key from the encapsulated key
+4. the X25519 public key made from the recovery key
+5. the six bytes `5c2e2f2f5e5c`
 
 The example journal has no recovery key. With the header and the recovery key from the examples above, `by_recovery_key` could be:
 
@@ -226,7 +268,7 @@ An encrypted piece of kind `key slot`, encrypted with the summary key. It contai
 
 | Field | Meaning |
 |---|---|
-| `contentVersion` | The version of the structure inside the records' `content` |
+| `contentVersion` | The version of the structure inside the records' `content`. A program can read and check a journal without knowing this structure |
 | `oldestAppVersion` | The oldest version of Deer Dairy that can open this content version |
 | `recoveryPublicKey` | The [public key](#the-key-pair) made from the recovery key, in hex. Missing if there is no recovery key |
 
@@ -244,8 +286,8 @@ Each row of `records` has a random 16-byte identifier, and an encrypted piece of
 |---|---|
 | `version` | The number of the [save](#versions) that wrote the record |
 | `type` | `record`. The records of [files](#attachments) and of [older keys](#keys-of-older-copies) have other types |
-| `description` | A short text that names the record if it is damaged. It can be empty |
-| `content` | Any JSON value. Its structure depends on the content version and is not described here |
+| `description` | A short label. Its [group](#groups) has a copy, so that a damaged record can still be named. It can be empty |
+| `content` | Any JSON value. Its structure depends on the content version, and is not described in this document yet |
 
 ```text
 record = {"version":3,"type":"record","description":"2026-12-24","content":{"text":"A quiet day."}}
@@ -267,14 +309,14 @@ The `content` of such a record has these fields:
 
 | Field | Meaning |
 |---|---|
-| `name` | The original name of the file |
-| `type` | The type of the file, such as `image/jpeg` |
+| `name` | The original name of the file. It can be empty or unsafe, so do not use it as a path without checking it |
+| `type` | The type of the file, such as `image/jpeg`. It can be empty |
 | `size` | The size of the original file in bytes |
 | `sha256` | SHA-256 of the original file, in hex |
 | `file` | The name of the file in `attachments`, which is 16 random bytes in hex |
 | `key` | The file key, in hex |
 
-The original file is split into pieces of 1 MiB (1,048,576 bytes). Only the last one can be shorter. An empty file has one empty piece. Each piece becomes an [encrypted piece](#encrypted-pieces) of kind `file piece`, encrypted with the file key. The file on disk is all the encrypted pieces in order, with nothing in between. Encryption adds 28 bytes to each piece.
+The original file is split into parts of 1 MiB (1,048,576 bytes). Only the last one can be shorter. The number of parts is `size` divided by 1,048,576, rounded up, but an empty file has one empty part. Each part becomes one [encrypted piece](#encrypted-pieces) of kind `file piece`, encrypted with the file key. The file on disk is all the encrypted pieces in order, with nothing in between. Encryption adds 28 bytes to each piece, so the size of the file on disk, in bytes, is `size` + 28 × the number of pieces.
 
 ```text
 attachment identifier = 20a1a2a3a4a5a6a7a8a9aaabacadaeaf
@@ -309,7 +351,7 @@ So that the journal can read its older copies, it keeps the old master keys in o
 |---|---|
 | `masterKeys` | A list of old master keys in hex, starting with the oldest |
 
-To read an older copy without its passphrase, try each of these keys as its master key. The right one decrypts the body of the copy's key slots. Then continue as with [any journal](#reading-a-journal), from step 3 on.
+To read an older copy without its passphrase, follow the same [steps](#reading-a-journal) as for any journal. But in step 2, do not decrypt a master key. Instead, try each of these keys and the current master key of the journal. The current one is for copies made since the last change of the passphrase or recovery key. The right one decrypts the body of the copy's key slots. If none does, the journal does not have the key of this copy.
 
 Other records can say which copy needs which master key. For this, each master key has an identifier: the first 16 bytes of a key [made from it](#keys-made-from-the-master-key) with `deerdairy/v1/key-identifier` as `info`.
 
@@ -362,7 +404,7 @@ encrypted group 32 = 808182838485868788898a8ba32bb136bbac069155ccd2fe02136e053ef
 |---|---|
 | `version` | The number of the last save |
 | `groups` | The `version` of each group, from group 0 to group 255 |
-| `lastChange` | When the writer last changed something, as an RFC 3339 time with its offset from UTC. Missing if a repair could not recover it and the writer has changed nothing since |
+| `lastChange` | When the person who writes the journal last changed something, as an RFC 3339 time with its offset from UTC. Missing if a repair could not recover it and nothing has been changed since |
 | `keySlots` | The `checksum` column of the key slots, in hex. It is the same in both |
 
 ```text
@@ -396,32 +438,46 @@ Every save has a number. Creating a journal is save number 1. Each later save ad
 
 A save gives its number to `top` and to every record and group it writes. When a save writes or deletes a record, it also writes the record's group and `top`, in the same transaction. A change of the passphrase or recovery key writes everything, but gives its number only to `top`, all groups and the record with the [older keys](#keys-of-older-copies). All other records keep their versions, because their content stays the same.
 
-The steps are random because two saves can start from the same number. This happens if a backup is restored while the original is still used somewhere, or if a save fails and is tried again. If every step were 1, both saves would have the same number, and nobody would notice if a piece from one replaced a piece from the other. With random steps, the chance that two such pieces have the same number is at most 1 in 16 million.
-
 All numbers stay below 2^53, because many JSON readers are not exact above that. This is enough for about a billion saves.
-
-If `top` was missing, damaged or older than another piece, nobody knows the number of the last save. A repair then starts from the highest version in any piece that can be decrypted, plus 2^40, and adds its random step to that. Its number is then higher than those of the lost saves, so none of their pieces can look newer.
 
 ## Reading a journal
 
-1. Read both key slots. Ignore one that does not match its checksum. Stop if `formatVersion` is higher than 1.
-2. Unlock the master key with the passphrase or the recovery key. If the two key slots differ, try both, because one could be from an older copy of the journal.
-3. Derive the record key and the summary key, and decrypt the body. If you used the recovery key, the public key made from it must be the same as `recoveryPublicKey` in the body.
-4. Decrypt `top`. Its `keySlots` must be the checksum of the key slot you used. If not, try the other key slot.
-5. Decrypt all 256 groups. The version of each must be the one in `top`.
-6. Decrypt all records. For each item of a group, there must be a record with the same identifier and version, and there must be no other records.
-7. For each record of a file, decrypt all pieces of that file. The file must have the right size, and the decrypted pieces together must have the checksum in the record.
+1. Read both key slots, and ignore one that is [damaged](#key-slots). Stop if `formatVersion` is higher than 1. Later formats can have other settings, so check this before the settings.
+2. Decrypt the master key with the passphrase or the recovery key. If the two key slots differ, try both, because one could be from an older copy of the journal. If neither gives a master key, the passphrase or recovery key is wrong.
+3. Derive the record key and the summary key, and decrypt the body and `top`. The `keySlots` in `top` must be the checksum of the key slot you used. If you used the recovery key, the public key made from it must be the same as `recoveryPublicKey` in the body. If anything in this step fails, go back to step 2 with the other key slot. If neither key slot fits, the journal is damaged.
+4. Decrypt all 256 groups. The version of each must be the one in `top`.
+5. Decrypt all records. For each item of a group, there must be a record with the same identifier and version. A record that no group lists is always a sign of damage.
+6. For each record of a file, decrypt all pieces of that file. The file on disk must have the [right size](#attachments), and the decrypted pieces together must have the checksum in the record.
 
-If all of this is true, nothing except a key slot you ignored was changed, removed, added or replaced with an older version since the last save. Files in `attachments` that no record refers to do not count. Only an older copy of the whole journal cannot be noticed, because it was correct at the time.
+If a `replaceable file` or its record is missing, or fails a check in step 5 or 6, the journal is still complete. Leave the file out and continue. The `type` in the group shows which records these are, even if the record itself cannot be decrypted.
 
-If something does not match, each piece that can be decrypted is still genuine, but it could be an old one. The versions show which pieces are older:
+If all other checks pass, nothing in the key slot you used, the protected summary, the records or the files was changed, removed, added or replaced with an older version since the last save. Files in `attachments` that no record refers to do not count. Only an older copy of the whole journal cannot be noticed, because it was correct at the time.
+
+## Rescuing a damaged journal
+
+If something does not match, each piece that can be decrypted is still genuine, but it could be an old one. Start with any master key that decrypts the body of a key slot, even if `top` cannot be decrypted. If SQLite cannot read a table, try the `.recover` command of SQLite's command-line program on a copy of the database.
+
+The versions show which pieces are older:
 
 - If the two key slots give different master keys, one of them is from before a change of the passphrase or recovery key. Use the one that decrypts the piece with the highest version.
 - `top` is older if a group or record has a higher version than `top`. If `top` cannot be decrypted, leave out the comparisons with it below.
-- A group is older if its version differs from the one `top` lists for it and is not higher than the version of `top` itself. It is also older if one of its records has a higher version than both the group and `top`.
-- If a group cannot be decrypted, use all of its records that can be. If a group is older, also use its records that were saved later. Their version is higher than that of the group and, if `top` lists the group with exactly the version it has, also higher than that of `top`.
+- A group is older if its version differs from the one `top` lists for it and is not higher than the version of `top` itself. It is also older if one of its records was saved after it.
+- A record was saved after its group if its version is higher than the version of the group. But if `top` lists the group with exactly the version it has, the record's version must also be higher than the version of `top`.
+
+This tells you which records to use:
+
+- If a group cannot be decrypted, use all of its records that can be.
+- Use every record that was saved after its group.
 - Any other record must have the version that its group lists. If not, it is older. If the group does not list it at all, it was deleted.
 
 If `top` or a group is damaged or older, a record can be missing or older without any sign of it.
 
 A damaged file affects nothing else. Those of its pieces that can be decrypted are genuine.
+
+## Choosing version numbers
+
+Only a program that writes journals needs this section.
+
+The [steps from one version to the next](#versions) are random because two saves can start from the same number. This happens if a backup is restored while the original is still used somewhere, or if a save fails and is tried again. If every step were 1, both saves would have the same number, and nobody would notice if a piece from one replaced a piece from the other. With random steps, the chance that two such pieces have the same number is at most 1 in 16 million.
+
+If `top` was missing, damaged or older than another piece, nobody knows the number of the last save. A repair then starts from the highest version in any piece that can be decrypted, plus 2^40, and adds its random step to that. Its number is then higher than those of the lost saves, so none of their pieces can look newer.

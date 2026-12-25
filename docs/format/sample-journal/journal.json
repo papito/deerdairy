@@ -1,0 +1,88 @@
+{
+  "contentVersion": 1,
+  "lastChange": "2026-12-25T08:30:00.5+01:00",
+  "records": [
+    {
+      "id": "00000000000000000000000000000001",
+      "description": "2026-12-23",
+      "content": {
+        "text": "A quiet day at the lake.\n\nThree herons."
+      }
+    },
+    {
+      "id": "20010000000000000000000000000000",
+      "description": "",
+      "content": {
+        "": "",
+        "numbers": [
+          0,
+          -2.5,
+          9007199254740991
+        ],
+        "others": [
+          true,
+          null,
+          {},
+          []
+        ]
+      }
+    },
+    {
+      "id": "20020000000000000000000000000000",
+      "description": "Fähre → 日記 🦌",
+      "content": {
+        "text": "An accent of its own: é. A family: 👩‍👩‍👧. Music: 𝄞. Right to left: יום שקט.\r\n\tQuotes: \"' Backslash: \\ HTML: </script>&amp; Invisible: \u0000\u001f\u2028﻿"
+      }
+    },
+    {
+      "id": "7f010000000000000000000000000000",
+      "description": "2026-12-24",
+      "content": {
+        "text": "Continued, and finished."
+      }
+    },
+    {
+      "id": "ffffffffffffffffffffffffffffffff",
+      "description": "2026-12-25",
+      "content": "Only a text"
+    }
+  ],
+  "files": [
+    {
+      "id": "00000000000000000000000000000002",
+      "description": "a postcard",
+      "name": "Grüße vom See 🏞.txt",
+      "type": "text/plain; charset=utf-8",
+      "size": 20,
+      "sha256": "3a572c2d47ca833b567ff99360bff62f13a99dab6366274da558e7808b00a28a",
+      "replaceable": false
+    },
+    {
+      "id": "20030000000000000000000000000000",
+      "description": "",
+      "name": "",
+      "type": "",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "replaceable": false
+    },
+    {
+      "id": "90010000000000000000000000000000",
+      "description": "a recording",
+      "name": "rain.wav",
+      "type": "audio/wav",
+      "size": 1080000,
+      "sha256": "f349ef8bac025f5933a80833751b00a8bcc0c20a0c01e7d7e61c93a15c87a70a",
+      "replaceable": false
+    },
+    {
+      "id": "90020000000000000000000000000000",
+      "description": "a small picture",
+      "name": "rain.webp",
+      "type": "image/webp",
+      "size": 20,
+      "sha256": "6a9227348419817ad7d2257343de20b0ea37e40d28b2b186b63a239844e0078c",
+      "replaceable": true
+    }
+  ]
+}

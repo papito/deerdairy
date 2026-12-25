@@ -1,0 +1,207 @@
+package leaktest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/papito/deerdairy/internal/securestore"
+)
+
+// Every feature that saves or logs something must be used here.
+func TestNothingReadableReachesTheDisk(t *testing.T) {
+	if testing.Short() {
+		t.Skip("makes many keys from passphrases")
+	}
+	watch(t, func(t *testing.T, folder string) {
+		options := &slog.HandlerOptions{Level: slog.LevelDebug}
+		slog.SetDefault(slog.New(slog.NewMultiHandler(slog.NewTextHandler(os.Stderr, options), slog.NewJSONHandler(os.Stderr, options))))
+		useStorage(t, folder)
+	}, func(found, searched map[string]bool) {
+		for place := range found {
+			t.Errorf("readable: %s", place)
+		}
+		files := strings.Join(slices.Sorted(maps.Keys(searched)), "\n")
+		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", ".tmp", "copy/journal.db"} {
+			if !strings.Contains(files, name) {
+				t.Errorf("%s was not searched. These files were:\n%s", name, files)
+			}
+		}
+	})
+}
+
+func useStorage(t *testing.T, folder string) {
+	const text = "\"Grüße\" from the " + recognizable
+	// A save that is too big for SQLite's memory writes to the database before it is finished.
+	const short, long = 1, 100_000
+
+	must := func(errs ...error) {
+		t.Helper()
+		if err := errors.Join(errs...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Errors go into the log, so nothing readable may be in them either.
+	mustFail := func(err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("got no error, want one")
+		}
+		slog.Info("failed", "error", err)
+	}
+	pathsIn := func(name string) securestore.Paths {
+		return securestore.Paths{Database: filepath.Join(folder, name, "journal.db"), Attachments: filepath.Join(folder, name, "attachments")}
+	}
+	passphrase := func(name string) securestore.Passphrase {
+		found, err := securestore.NewPassphrase(name + " passphrase é " + recognizable)
+		must(err)
+		return found
+	}
+	recoveryKey := func(code string) *securestore.RecoveryKey {
+		found, err := securestore.ParseRecoveryKey(code)
+		must(err)
+		return &found
+	}
+	content := func(length int) []byte {
+		return fmt.Appendf(nil, `{%q:%q}`, recognizable, strings.Repeat(text, length))
+	}
+
+	ctx, paths := t.Context(), pathsIn("journal")
+	version := securestore.ContentVersion{Number: 1, OldestApp: "1.0.0"}
+	store, err := securestore.Create(ctx, paths, passphrase("first"), recoveryKey(firstRecoveryKey), version, time.Now())
+	must(err)
+	save := func(change func(tx *securestore.Tx) error) error {
+		return store.Update(ctx, time.Now(), func(tx *securestore.Tx) error {
+			err := change(tx)
+			awaitSearch(t, folder)
+			return err
+		})
+	}
+	write := func(id securestore.ID, length int, end error) (*securestore.NewFile, error) {
+		content := strings.Repeat(text, length)
+		return store.WriteFile(ctx, id, text+".jpg", "image/"+recognizable, int64(len(content)), io.MultiReader(strings.NewReader(content), atEnd(func() error {
+			awaitSearch(t, folder)
+			return end
+		})))
+	}
+	written := func(id securestore.ID, length int) *securestore.NewFile {
+		file, err := write(id, length, io.EOF)
+		must(err)
+		return file
+	}
+
+	record, otherRecord := securestore.ID{1}, securestore.ID{2}
+	photo, otherPhoto, thumbnail := securestore.ID{3}, securestore.ID{4}, securestore.ID{5}
+	files := []*securestore.NewFile{written(photo, long), written(otherPhoto, short), written(thumbnail, short)}
+	must(save(func(tx *securestore.Tx) error {
+		return errors.Join(tx.Put(record, text, content(long)), tx.Put(otherRecord, text, content(short)),
+			tx.PutFile(files[0], text), tx.PutFile(files[1], text), tx.PutReplaceableFile(files[2], text))
+	}))
+	must(os.CopyFS(filepath.Join(folder, "copy"), os.DirFS(filepath.Dir(paths.Database))))
+	files[1] = written(otherPhoto, long)
+	must(save(func(tx *securestore.Tx) error {
+		return errors.Join(tx.Put(otherRecord, text, content(long)), tx.PutFile(files[1], text), tx.Delete(thumbnail))
+	}))
+
+	mustFail(save(func(tx *securestore.Tx) error {
+		return errors.Join(tx.Put(record, text, content(long)), tx.Delete(otherRecord), errors.New("changed my mind"))
+	}))
+	mustFail(save(func(tx *securestore.Tx) error {
+		return tx.Put(record, text, fmt.Appendf(nil, `{%q:1,%q:2}`, recognizable, recognizable))
+	}))
+	stopped, stop := context.WithCancel(ctx)
+	mustFail(store.Update(stopped, time.Now(), func(tx *securestore.Tx) error {
+		must(tx.Put(record, text, content(long)))
+		stop()
+		return tx.Delete(otherRecord)
+	}))
+	_, err = write(record, long, errors.New("reading stopped"))
+	mustFail(err)
+	_, err = store.WriteFile(ctx, record, text, text, 1, strings.NewReader(text))
+	mustFail(err)
+	written(record, long).Discard()
+
+	mustFail(store.ChangePassphrase(ctx, passphrase("wrong"), passphrase("second")))
+	must(store.ChangePassphrase(ctx, recoveryKey(firstRecoveryKey), passphrase("second")))
+	must(store.SetRecoveryKey(ctx, passphrase("second"), *recoveryKey(secondRecoveryKey)))
+	readAll := func(store *securestore.Store) {
+		for record, err := range store.Records() {
+			must(err)
+			slog.Info("read", "record", record)
+		}
+		for file, err := range store.Files() {
+			must(err)
+			reader, err := store.OpenFile(file.ID())
+			must(err)
+			_, err = io.Copy(io.Discard, reader)
+			must(err, reader.Close())
+			slog.Info("read", "file", file)
+		}
+	}
+	for _, secret := range []securestore.CopySecret{passphrase("first"), store} {
+		older, err := securestore.OpenCopy(ctx, pathsIn("copy"), secret)
+		must(err)
+		readAll(older)
+		must(older.Close())
+	}
+	older, err := store.OlderKeyIDs()
+	must(err, save(func(tx *securestore.Tx) error { return tx.ForgetKey(older[0]) }))
+	_, err = securestore.OpenCopy(ctx, pathsIn("copy"), store)
+	mustFail(err)
+	must(store.RemoveRecoveryKey(ctx, passphrase("second")), store.Close())
+
+	_, err = securestore.ParseRecoveryKey(secondRecoveryKey + "0")
+	mustFail(err)
+	_, err = securestore.Open(ctx, paths, recoveryKey(secondRecoveryKey))
+	mustFail(err)
+	damage(t, paths)
+	store, err = securestore.Open(ctx, paths, passphrase("second"))
+	must(err)
+	found := store.Damage()
+	if len(found) != 2 || found[0].Part != securestore.PartRecord || found[1].Part != securestore.PartFile {
+		t.Fatalf("got %d damaged parts, want one record and one file", len(found))
+	}
+	slog.Info("found", "record", found[0], "file", found[1])
+	mustFail(save(func(tx *securestore.Tx) error { return nil }))
+	file := written(found[1].ID, long)
+	must(store.Repair(ctx, func(tx *securestore.Tx) error {
+		err := errors.Join(tx.Put(found[0].ID, text, content(long)), tx.PutFile(file, text))
+		awaitSearch(t, folder)
+		return err
+	}))
+	readAll(store)
+	must(store.CheckFiles(ctx, securestore.ID{}, func(securestore.ID, *securestore.Damage) {}), store.RemoveUnusedFiles(ctx))
+	must(save(func(tx *securestore.Tx) error { return errors.Join(tx.Delete(record), tx.Delete(photo)) }), store.Close())
+}
+
+type atEnd func() error
+
+func (end atEnd) Read([]byte) (int, error) { return 0, end() }
+
+// damage overwrites part of a long record and deletes a long file.
+func damage(t *testing.T, paths securestore.Paths) {
+	t.Helper()
+	database, err := os.OpenFile(paths.Database, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := database.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This avoids the start of a page, where damage would stop SQLite from reading the database at all.
+	_, err = database.WriteAt([]byte("damage"), info.Size()/2+1000)
+	files, globErr := filepath.Glob(filepath.Join(paths.Attachments, "*"))
+	if err := errors.Join(err, database.Close(), globErr, os.Remove(files[0])); err != nil {
+		t.Fatal(err)
+	}
+}
