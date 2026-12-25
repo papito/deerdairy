@@ -108,7 +108,7 @@ Deer Dairy export 2026-12-24/
 - **Content is encrypted:** text, entry dates, tags, and attachments with their names and types.
 - **Damage and tampering are noticed:** the app detects any part that was altered, swapped, removed, or replaced on its own with an older version, and says what is affected.
 - **Nothing readable is left elsewhere:** not in logs, temporary files, the search index, crash reports or the browser's cache. Only an export or a saved attachment is readable.
-- **An open journal is available only to the tabs where it was unlocked.** Other programs, other accounts and websites are refused.
+- **An open journal is available only to the tabs where it was unlocked.** Other programs, other accounts and websites are refused. The one known exception is described under [Port](#port).
 
 ### What is not
 
@@ -340,7 +340,7 @@ UI files with a hash in their name can be cached. Saved attachments are also sen
 
 ### Port
 
-The port is picked at random on first run and then kept, because browsers remember microphone permission per port. If it is taken, the app uses another for that run. On Windows, the app claims it exclusively. Another program could use the port while Deer Dairy is closed, so an open tab that loses the server clears itself and sends the writer to the app's icon.
+The port is picked at random on first run and then kept, because browsers remember microphone permission per port. If it is taken, the app uses another for that run. On Windows, the app claims it exclusively. Another program could use the port while Deer Dairy is closed, so an open tab that loses the server clears itself and sends the writer to the app's icon. A program run by another account that takes the port while Deer Dairy is closed can also leave a service worker in the browser. That service worker can keep answering at Deer Dairy's address after the app is back. This risk is accepted because keeping the same port lets the browser remember the microphone permission.
 
 ### What the browser may keep
 
