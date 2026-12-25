@@ -29,7 +29,7 @@ func (a *testApp) openTab(h *app.Handle) *tab {
 	go func() {
 		defer close(hidden)
 		defer stop()
-		a.Follow(ctx, opened.id, h, func(app.Event) { stop() })
+		_ = a.Follow(ctx, opened.id, h, func() {}, func(app.Event) { stop() })
 	}()
 	synctest.Wait()
 	return opened

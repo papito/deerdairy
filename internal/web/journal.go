@@ -77,15 +77,15 @@ func (s *Server) sendEvents(w http.ResponseWriter, r *http.Request, handle *app.
 	if err != nil {
 		return err
 	}
-	w.Header().Set("Content-Type", "application/x-ndjson")
-	w.WriteHeader(http.StatusOK)
 	flush := http.NewResponseController(w).Flush // fails only if the page is gone
-	_ = flush()
-	s.app.Follow(r.Context(), page, handle, func(event app.Event) {
+	return s.app.Follow(r.Context(), page, handle, func() {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.WriteHeader(http.StatusOK)
+		_ = flush()
+	}, func(event app.Event) {
 		_, _ = fmt.Fprintf(w, "{\"event\":%q}\n", event)
 		_ = flush()
 	})
-	return nil
 }
 
 func (s *Server) noteContact(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {

@@ -346,7 +346,7 @@ func TestLockingDoesNotWaitForASlowKey(t *testing.T) {
 	for range 20 {
 		others.Go(func() { _, _ = appWithJournal(t).Unlock(t.Context(), passphrase) })
 	}
-	time.Sleep(200 * time.Millisecond) // until they wait for their keys
+	time.Sleep(500 * time.Millisecond) // until they wait for their keys
 	unlocked := make(chan error, 1)
 	go func() {
 		_, err := a.Unlock(t.Context(), passphrase)
@@ -453,7 +453,9 @@ func TestHandleStaysEndedAfterUnlockingAgain(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	a.Follow(t.Context(), securestore.NewID(), before, func(app.Event) {})
+	if err := a.Follow(t.Context(), securestore.NewID(), before, func() { t.Error("accepted") }, nil); !errors.Is(err, app.ErrLocked) {
+		t.Errorf("a new stream: %v", err)
+	}
 	if err := after.Use(t.Context(), nothing); err != nil {
 		t.Error(err)
 	}
@@ -657,11 +659,39 @@ func TestLockingTakesNoLongerThanNeeded(t *testing.T) {
 func (a *testApp) showPage(h *app.Handle, delay time.Duration) (told []app.Event) {
 	ctx, stop := context.WithCancel(a.t.Context())
 	defer stop()
-	a.Follow(ctx, securestore.NewID(), h, func(event app.Event) {
+	if err := a.Follow(ctx, securestore.NewID(), h, func() {}, func(event app.Event) {
 		told = append(told, event)
 		time.AfterFunc(delay, stop)
-	})
+	}); err != nil {
+		a.t.Error(err)
+	}
 	return told
+}
+
+func TestLockingWaitsForAPageThatWasJustAccepted(t *testing.T) {
+	inBubble(t, func(t *testing.T, a *testApp) {
+		h := a.unlock()
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		var told []app.Event
+		var start time.Time
+		if err := a.Follow(ctx, securestore.NewID(), h, func() {
+			start = time.Now()
+			go a.Lock(app.ReasonLock)
+			synctest.Wait()
+			if h.Ended() {
+				t.Error("locking did not wait")
+			}
+		}, func(event app.Event) {
+			told = append(told, event)
+			time.AfterFunc(500*time.Millisecond, stop)
+		}); err != nil {
+			t.Error(err)
+		}
+		if took := time.Since(start); len(told) != 1 || told[0] != app.EventLock || took != 500*time.Millisecond {
+			t.Errorf("told %q, left after %v", told, took)
+		}
+	})
 }
 
 func TestJournalCanBeUsedUntilThePagesHaveSaved(t *testing.T) {
@@ -770,7 +800,13 @@ func TestUsesAndLocksInAnyOrder(t *testing.T) {
 				if number%2 == 0 {
 					var ctx context.Context
 					ctx, stop = context.WithCancel(t.Context())
-					running.Go(func() { a.Follow(ctx, securestore.NewID(), h, func(app.Event) { stop() }) })
+					running.Go(func() {
+						told := false
+						err := a.Follow(ctx, securestore.NewID(), h, func() {}, func(app.Event) { told = true; stop() })
+						if err != nil && !errors.Is(err, app.ErrLocked) || err == nil && !told && ctx.Err() == nil {
+							t.Errorf("the stream ended with %v, told: %v", err, told)
+						}
+					})
 				}
 				for range 5 {
 					err := h.Use(t.Context(), func(_ context.Context, j *journal.Journal) error {

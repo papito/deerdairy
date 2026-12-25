@@ -145,42 +145,54 @@ const (
 
 // Follow tells a visible page what happens, until its context ends or there is nothing more to tell. The page counts as
 // present meanwhile. If the journal was not unlocked in the page, the handle is nil, and Follow says nothing about the
-// journal. Locking waits up to two seconds for pages with a handle to stop
-// following.
-func (a *App) Follow(ctx context.Context, id securestore.ID, h *Handle, tell func(Event)) {
-	defer a.join(id, h)()
+// journal. Locking waits up to two seconds for pages with a handle to stop following.
+//
+// Follow calls accepted first. From then on, the page can rely on being told before the handle ends. If the handle has
+// already ended, Follow fails with ErrLocked instead.
+func (a *App) Follow(ctx context.Context, id securestore.ID, h *Handle, accepted func(), tell func(Event)) error {
+	leave, err := a.join(id, h)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	accepted()
 	quitting := a.Quitting()
-	var locking, ended <-chan struct{}
+	locking, ended := quitting, quitting
 	if h != nil {
 		locking, ended = h.locking, h.ended
 	}
-	for {
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-locking:
+	}
+	if !isClosed(quitting) {
+		tell(EventLock)
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-ended:
-			return
-		case <-locking:
-			locking = nil
-			if !isClosed(a.quitting) {
-				tell(EventLock)
-			}
+			return nil
 		case <-quitting:
-			quitting = nil
-			tell(EventQuit)
-			if h == nil {
-				return
-			}
 		}
 	}
+	tell(EventQuit)
+	select {
+	case <-ctx.Done():
+	case <-ended:
+	}
+	return nil
 }
 
-func (a *App) join(id securestore.ID, h *Handle) (leave func()) {
+func (a *App) join(id securestore.ID, h *Handle) (leave func(), err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.moment()
 	a.lockIfDue(now)
 	a.lastTab = now
+	if h != nil && h.Ended() {
+		return nil, ErrLocked
+	}
 	a.streams++
 	p := &page{}
 	if h != nil {
@@ -200,5 +212,5 @@ func (a *App) join(id securestore.ID, h *Handle) (leave func()) {
 		if p.streams--; !p.left {
 			p.last = now
 		}
-	}
+	}, nil
 }
