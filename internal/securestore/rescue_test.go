@@ -274,7 +274,9 @@ func TestDeletedRecordStaysDeletedInABrokenDatabase(t *testing.T) {
 func brokenJournal(t *testing.T) Paths {
 	t.Helper()
 	paths := newJournal(t)
-	save(t, openJournal(t, paths, sampleKey), intactRecord, "a text")
+	store := openJournal(t, paths, sampleKey)
+	save(t, store, intactRecord, "a text")
+	closeStore(t, store) // Windows does not replace open files
 	changeDatabase(t, paths, losing("records", 1))
 	return paths
 }
@@ -348,7 +350,7 @@ func TestOnlyTheUserCanReachARepairedDatabase(t *testing.T) {
 }
 
 func TestRepairOfABrokenDatabaseWithoutPermission(t *testing.T) {
-	for forbidAt := 0; ; forbidAt++ {
+	for forbidAt := range 50 {
 		paths := brokenJournal(t)
 		store := openJournal(t, paths, sampleKey)
 		before, damage, folder := everything(t, store), damageOf(store), filepath.Dir(paths.Database)
@@ -379,6 +381,7 @@ func TestRepairOfABrokenDatabaseWithoutPermission(t *testing.T) {
 		}
 		checkFolder(t, paths)
 	}
+	t.Error("the repair never finished")
 }
 
 func TestBrokenJournalWithoutAKeySlot(t *testing.T) {

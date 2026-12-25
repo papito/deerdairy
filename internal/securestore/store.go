@@ -238,7 +238,8 @@ func (s *Store) read(ctx context.Context, unlock func(keySlot) (key, error)) (on
 	}
 	var db querier = tx
 	if broken {
-		if err := errors.Join(tx.Rollback(), s.rescue(ctx, unlocked)); err != nil {
+		_ = tx.Rollback() // fails if SQLite has already done it because it could not read the disk
+		if err := s.rescue(ctx, unlocked); err != nil {
 			return false, err
 		}
 		db = s.db
