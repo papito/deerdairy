@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	stdlog "log"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -45,7 +46,17 @@ func StartLog(level slog.Level) *Log {
 			return attribute
 		},
 	})))
+	stdlog.SetOutput(otherPackages{})
 	return log
+}
+
+// otherPackages gets what other packages, such as net/http, write to Go's older log. That text can quote anything, so only
+// where it came from is logged.
+type otherPackages struct{}
+
+func (otherPackages) Write(text []byte) (int, error) {
+	slog.Error("another package reported a problem", "at", callersOf("log."))
+	return len(text), nil
 }
 
 // Open starts writing to a folder. If that fails, each new message tries again.
@@ -158,7 +169,7 @@ func describe(err error) string {
 	switch kind {
 	case "*errors.errorString", "syscall.Errno":
 		return err.Error()
-	case "*fmt.wrapError", "*fs.PathError", "*os.LinkError", "*os.SyscallError", "*net.OpError", "*strconv.NumError":
+	case "*fmt.wrapError", "*fs.PathError", "*os.LinkError", "*os.SyscallError", "*net.OpError", "*strconv.NumError", "*exec.Error":
 		return describe(errors.Unwrap(err))
 	}
 	if several, ok := err.(interface{ Unwrap() []error }); ok {
@@ -177,17 +188,30 @@ func describe(err error) string {
 // LogPanic logs where a panic happened and the type of its value, but not the value, which can contain content. It must be
 // called from the deferred function that recovers.
 func LogPanic(value any) {
+	slog.Error("panic", "type", fmt.Sprintf("%T", value), "at", callersOf("runtime.gopanic"))
+}
+
+// Recover ends a panic and logs it. Every goroutine must defer it, because otherwise Go prints the value.
+func Recover() {
+	if value := recover(); value != nil {
+		LogPanic(value)
+	}
+}
+
+// callersOf lists the callers of the latest function whose name starts with the prefix.
+func callersOf(prefix string) string {
 	callers := make([]uintptr, 100)
 	frames := runtime.CallersFrames(callers[:runtime.Callers(0, callers)])
 	var calls []string
-	panicked := false
+	found := false
 	for more := true; more; {
 		var frame runtime.Frame
 		frame, more = frames.Next()
-		if panicked {
+		if len(calls) == 0 && strings.HasPrefix(frame.Function, prefix) {
+			found = true
+		} else if found {
 			calls = append(calls, fmt.Sprintf("%s (%s:%d)", frame.Function, filepath.Base(frame.File), frame.Line))
 		}
-		panicked = panicked || frame.Function == "runtime.gopanic"
 	}
-	slog.Error("panic", "type", fmt.Sprintf("%T", value), "at", strings.Join(calls, ", "))
+	return strings.Join(calls, ", ")
 }

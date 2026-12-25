@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -54,6 +55,7 @@ func TestLogsNeverShowContent(t *testing.T) {
 		"an error around content":     {fmt.Errorf("saving %v: %w", hidden, fs.ErrClosed), `value="file already closed"`},
 		"an error with content in it": {contentError{private}, `value=app_test\.contentError`},
 		"an error with a code":        {codeError{contentError{private}}, `value="app_test\.codeError 266"`},
+		"a program that is not found": {exec.Command(private).Start(), `value="executable file not found in`},
 		"an address in use":           {listenTwice(t), `value="[^"]*(in use|normally permitted)[^"]*"`},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -1,0 +1,129 @@
+package web
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"maps"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/securestore"
+)
+
+// secret is a token or one of the two secrets of a session.
+type secret = securestore.Hidden[string]
+
+func newSecret() secret {
+	random := make([]byte, 32)
+	rand.Read(random)
+	return securestore.Hide(base64.RawURLEncoding.EncodeToString(random))
+}
+
+type hash [sha256.Size]byte
+
+func hashOf(s secret) hash { return sha256.Sum256([]byte(s.Reveal())) }
+
+// access is what a request must prove.
+type access int
+
+const (
+	_           access = iota
+	launchToken        // from the address of a new tab. It can be tried only once
+	tabToken           // from the running file
+	session            // either secret of a session
+	openJournal        // the second secret, which a session gets by unlocking the journal
+)
+
+const launchTime = time.Minute
+
+// sessions knows secrets only by their hashes.
+type sessions struct {
+	now func() time.Time
+
+	mu       sync.Mutex
+	tab      hash
+	launches map[hash]time.Time // when they expire
+	started  map[hash]bool
+	// The second secrets are independent of the first ones, because a duplicated tab shares only the first one. Each
+	// belongs to one unlocking of the journal, and stops working for good when the journal is locked.
+	unlocked map[hash]*app.Handle
+}
+
+func newSessions(now func() time.Time) (_ *sessions, tab secret) {
+	tab = newSecret()
+	return &sessions{now: now, tab: hashOf(tab), launches: make(map[hash]time.Time), started: make(map[hash]bool), unlocked: make(map[hash]*app.Handle)}, tab
+}
+
+func (s *sessions) newLaunch() secret {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	maps.DeleteFunc(s.launches, func(_ hash, expires time.Time) bool { return !now.Before(expires) })
+	token := newSecret()
+	s.launches[hashOf(token)] = now.Add(launchTime)
+	return token
+}
+
+// start returns the first secret of a new session.
+func (s *sessions) start() secret {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	first := newSecret()
+	s.started[hashOf(first)] = true
+	return first
+}
+
+// unlock returns a second secret. It works until the handle has ended.
+func (s *sessions) unlock(handle *app.Handle) secret {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.unlocked, func(_ hash, handle *app.Handle) bool { return handle.Ended() })
+	second := newSecret()
+	s.unlocked[hashOf(second)] = handle
+	return second
+}
+
+// check returns the handle that belongs to a second secret.
+func (s *sessions) check(r *http.Request, needed access) (*app.Handle, error) {
+	given := r.Header["Authorization"]
+	if len(given) != 1 {
+		return nil, errUnauthorized
+	}
+	text, isBearer := strings.CutPrefix(given[0], "Bearer ")
+	if !isBearer {
+		return nil, errUnauthorized
+	}
+	hash := hashOf(securestore.Hide(text))
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	handle := s.unlocked[hash]
+	isOpen := handle != nil && !handle.Ended()
+	switch needed {
+	case launchToken:
+		expires, found := s.launches[hash]
+		delete(s.launches, hash)
+		if found && s.now().Before(expires) {
+			return nil, nil
+		}
+	case tabToken:
+		if hash == s.tab {
+			return nil, nil
+		}
+	case session:
+		if s.started[hash] || isOpen {
+			return handle, nil
+		}
+	case openJournal:
+		if isOpen {
+			return handle, nil
+		} else if s.started[hash] {
+			return nil, errLocked
+		}
+	}
+	return nil, errUnauthorized
+}

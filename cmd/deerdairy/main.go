@@ -11,17 +11,16 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/papito/deerdairy/internal/app"
-	"github.com/papito/deerdairy/internal/settings"
+	"github.com/papito/deerdairy/internal/desktop"
+	"github.com/papito/deerdairy/internal/web"
 )
 
-func main() { os.Exit(run(os.Args[1:], untilStopped)) }
+func main() { os.Exit(run(os.Args[1:], desktop.OpenBrowser)) }
 
-func untilStopped(ctx context.Context) { <-ctx.Done() }
-
-// run returns the exit code. The context ends when the operating system asks the app to stop.
-func run(arguments []string, work func(context.Context)) (code int) {
+func run(arguments []string, openBrowser func(address string) error) (code int) {
 	var folder string
 	var level slog.Level
 	flags := flag.NewFlagSet("deerdairy", flag.ContinueOnError)
@@ -32,7 +31,7 @@ func run(arguments []string, work func(context.Context)) (code int) {
 		return nil
 	})
 	flags.TextVar(&level, "log-level", slog.LevelInfo, "log messages of this `level` and above: debug, info, warn or error")
-	flags.Bool("no-browser", false, "do not open the browser")
+	noBrowser := flags.Bool("no-browser", false, "print addresses instead of opening the browser")
 	if err := flags.Parse(arguments); errors.Is(err, flag.ErrHelp) {
 		return 0
 	} else if err != nil {
@@ -42,12 +41,16 @@ func run(arguments []string, work func(context.Context)) (code int) {
 		flags.Usage()
 		return 2
 	}
+	if *noBrowser {
+		openBrowser = printAddress
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log := app.StartLog(level)
 	fail := func(err error) int {
-		fmt.Fprintln(os.Stderr, "Deer Dairy cannot start:", err)
+		slog.Error("cannot run", "error", err)
+		fmt.Fprintln(os.Stderr, "Deer Dairy cannot run:", err)
 		return 1
 	}
 	if folder == "" {
@@ -56,8 +59,11 @@ func run(arguments []string, work func(context.Context)) (code int) {
 			return fail(err)
 		}
 	}
-	claim, err := app.ClaimFolder(folder)
-	if err != nil {
+	claim, err := app.ClaimFolderOrOpenTab(ctx, folder, web.AskForTab)
+	if errors.Is(err, app.ErrTabOpened) {
+		fmt.Fprintln(os.Stderr, "Deer Dairy is already running, and has opened a new tab.")
+		return 0
+	} else if err != nil {
 		return fail(err)
 	}
 	defer func() { _ = claim.Close() }()
@@ -74,9 +80,19 @@ func run(arguments []string, work func(context.Context)) (code int) {
 		}
 	}()
 
-	settings.Open(folder)
-	slog.Info("started")
-	work(ctx)
-	slog.Info("quit")
+	a, err := app.Start(folder)
+	if err != nil {
+		return fail(err)
+	}
+	server, tabToken := web.New(a, openBrowser, time.Now)
+	if err := a.Run(ctx, server, tabToken, server.OpenTab); err != nil {
+		return fail(err)
+	}
 	return 0
+}
+
+// printAddress uses the standard output, because the token in the address must not get into the log.
+func printAddress(address string) error {
+	_, err := fmt.Println(address)
+	return err
 }

@@ -1,14 +1,16 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,17 +27,37 @@ func TestMain(m *testing.M) {
 	if os.Getenv(runVariable) == "" {
 		os.Exit(m.Run())
 	}
-	work := untilStopped
-	if value := os.Getenv(crashVariable); value != "" {
-		work = func(context.Context) { panic(value) }
-	}
-	os.Exit(run(os.Args[1:], work))
+	// No test may open the real browser.
+	os.Exit(run(os.Args[1:], func(address string) error {
+		if value := os.Getenv(crashVariable); value != "" {
+			panic(value)
+		}
+		_, err := fmt.Println("opened", address)
+		return err
+	}))
 }
 
 type process struct {
 	*exec.Cmd
-	output bytes.Buffer
+	output output
 	ended  chan struct{}
+}
+
+type output struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (o *output) Write(text []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.text.Write(text)
+}
+
+func (o *output) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.text.String()
 }
 
 func start(t *testing.T, environment []string, arguments ...string) *process {
@@ -83,10 +105,21 @@ func (p *process) exitCode(t *testing.T) int {
 	return p.ProcessState.ExitCode()
 }
 
+var openedAddress = regexp.MustCompile(`(?m)^opened (http://127\.0\.0\.1:\d+)/#([\w-]{43})$`)
+
+// address returns the server's address and the token of the first tab.
+func (p *process) address(t *testing.T) (server, token string) {
+	t.Helper()
+	await(t, "the first tab", func() bool { return openedAddress.MatchString(p.output.String()) })
+	found := openedAddress.FindStringSubmatch(p.output.String())
+	return found[1], found[2]
+}
+
 func TestOnlyOneOfSeveralStartsAtOnceKeepsRunning(t *testing.T) {
+	const starts = 6
 	folder := filepath.Join(t.TempDir(), "data")
 	var copies []*process
-	for range 6 {
+	for range starts {
 		copies = append(copies, start(t, nil, "--data-dir", folder))
 	}
 	await(t, "all but one to end", func() bool {
@@ -94,7 +127,7 @@ func TestOnlyOneOfSeveralStartsAtOnceKeepsRunning(t *testing.T) {
 			if p.running() {
 				return false
 			}
-			if code := p.ProcessState.ExitCode(); code != 1 {
+			if code := p.ProcessState.ExitCode(); code != 0 || openedAddress.MatchString(p.output.String()) {
 				t.Errorf("exit code %d\n%s", code, &p.output)
 			}
 			return true
@@ -105,17 +138,103 @@ func TestOnlyOneOfSeveralStartsAtOnceKeepsRunning(t *testing.T) {
 		t.Fatal("no copy is running")
 	}
 	awaitStarts(t, folder, 1)
+	if tabs := openedAddress.FindAllString(copies[0].output.String(), -1); len(tabs) != starts {
+		t.Errorf("%d starts opened %q", starts, tabs)
+	}
+}
 
-	if err := copies[0].Process.Kill(); err != nil {
+func TestStartAfterACrash(t *testing.T) {
+	folder := t.TempDir()
+	first := start(t, nil, "--data-dir", folder)
+	address, _ := first.address(t)
+	if err := first.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	<-copies[0].ended
-	await(t, "the lock to disappear", func() bool {
-		claim, err := app.ClaimFolder(folder)
-		return err == nil && claim.Close() == nil
-	})
-	start(t, nil, "--data-dir", folder)
-	awaitStarts(t, folder, 2)
+	<-first.ended
+	if _, err := os.Stat(filepath.Join(folder, "running")); err != nil {
+		t.Errorf("the crash left no running file, so this test is useless: %v", err)
+	}
+	second := start(t, nil, "--data-dir", folder)
+	if got, _ := second.address(t); got != address {
+		t.Errorf("the address changed from %s to %s", address, got)
+	}
+	third := start(t, nil, "--data-dir", folder)
+	if code := third.exitCode(t); code != 0 || len(openedAddress.FindAllString(second.output.String(), -1)) != 2 {
+		t.Errorf("exit code %d\n%s", code, &third.output)
+	}
+}
+
+func TestSecondStartWhileTheFirstIsQuitting(t *testing.T) {
+	folder := t.TempDir()
+	first := start(t, nil, "--data-dir", folder)
+	address, _ := first.address(t)
+	// The server waits a moment for this request before it stops.
+	connection, err := net.Dial("tcp4", strings.TrimPrefix(address, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = connection.Close() }()
+	if _, err := connection.Write([]byte("GET / HTTP/1.1\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	interrupt(t, first.Cmd)
+	second := start(t, nil, "--data-dir", folder)
+	if code := first.exitCode(t); code != 0 {
+		t.Errorf("exit code %d\n%s", code, &first.output)
+	}
+	if got, _ := second.address(t); got != address {
+		t.Errorf("the address changed from %s to %s", address, got)
+	}
+}
+
+func TestSecondStartOnlyAsksForATab(t *testing.T) {
+	folder := t.TempDir()
+	first := start(t, nil, "--data-dir", folder, "--no-browser", "--log-level", "debug")
+	printed := regexp.MustCompile(`(?m)^http://127\.0\.0\.1:\d+/#([\w-]{43})\r?$`)
+	await(t, "the first address", func() bool { return printed.MatchString(first.output.String()) })
+
+	second := start(t, nil, "--data-dir", folder)
+	if code := second.exitCode(t); code != 0 {
+		t.Errorf("exit code %d\n%s", code, &second.output)
+	}
+	tabs := printed.FindAllStringSubmatch(first.output.String(), -1)
+	if len(tabs) != 2 || tabs[0][1] == tabs[1][1] || openedAddress.MatchString(first.output.String()) {
+		t.Errorf("the first copy printed\n%s", &first.output)
+	}
+	running, err := os.ReadFile(filepath.Join(folder, "running"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tabToken, _ := strings.Cut(string(running), " ")
+	log := readLog(t, folder)
+	for _, secret := range []string{tabToken, tabs[0][1], tabs[1][1]} {
+		if strings.Contains(log+second.output.String(), secret) {
+			t.Errorf("a token was logged, or printed by the second copy:\n%s\n%s", log, &second.output)
+		}
+	}
+}
+
+func TestSecondStartWhileTheFirstDoesNotAnswer(t *testing.T) {
+	folder := t.TempDir()
+	claim, err := app.ClaimFolder(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = claim.Close() }()
+
+	interrupted := start(t, nil, "--data-dir", folder)
+	impatient := start(t, nil, "--data-dir", folder)
+	time.Sleep(time.Second)
+	interrupt(t, interrupted.Cmd)
+	await(t, "the interrupted copy to end", func() bool { return !interrupted.running() })
+	if !impatient.running() {
+		t.Error("gave up too early")
+	}
+	for _, p := range []*process{interrupted, impatient} {
+		if code := p.exitCode(t); code != 1 || openedAddress.MatchString(p.output.String()) {
+			t.Errorf("exit code %d\n%s", code, &p.output)
+		}
+	}
 }
 
 func TestInterruptEndsTheAppCleanly(t *testing.T) {
@@ -148,7 +267,7 @@ func TestCrashIsLoggedWithoutItsValue(t *testing.T) {
 		t.Errorf("exit code %d", code)
 	}
 	log := readLog(t, folder)
-	if !strings.Contains(log, "level=ERROR") || !strings.Contains(log, "TestMain") || strings.Contains(log+process.output.String(), private) {
+	if !strings.Contains(log, "level=ERROR msg=panic") || !strings.Contains(log, "TestMain") || strings.Contains(log+process.output.String(), private) {
 		t.Errorf("logged\n%s\nprinted\n%s", log, &process.output)
 	}
 }
@@ -162,7 +281,7 @@ func TestWrongFlagsAreRefused(t *testing.T) {
 		"an argument":       {"--data-dir", folder, "journal"},
 	} {
 		process := start(t, nil, arguments...)
-		if code := process.exitCode(t); code != 2 || process.output.Len() == 0 {
+		if code := process.exitCode(t); code != 2 || process.output.String() == "" {
 			t.Errorf("%s: exit code %d\n%s", name, code, &process.output)
 		}
 	}

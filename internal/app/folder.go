@@ -1,4 +1,4 @@
-// Package app takes care of the data folder and the log.
+// Package app starts and stops the app, and takes care of the data folder and the log.
 package app
 
 import (
@@ -53,5 +53,6 @@ func ClaimFolder(folder string) (io.Closer, error) {
 		_ = file.Close()
 		return nil, err
 	}
+	removeRunning(folder) // left behind by a crash
 	return file, nil
 }

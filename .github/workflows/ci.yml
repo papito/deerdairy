@@ -52,7 +52,7 @@ jobs:
           grep -e '--- FAIL: TestBroken' <<< "$out" || { echo "$out"; exit 1; }
           rm internal/securestore/broken_test.go
 
-      - name: Check that forbidden imports are refused
+      - name: Check that forbidden imports and errors are refused
         run: |
           app=github.com/papito/deerdairy/internal
           mkdir -p internal/{journal,leaf,stranger,web}
@@ -62,7 +62,11 @@ jobs:
             printf 'package %s\n\nimport _ "%s/leaf"\n' $name $app > internal/$name/broken.go
           done
           printf 'package stranger\n\nimport (\n\t_ "database/sql"\n\n\t_ "%s/disk/disktest"\n\t_ "%s/web"\n\t_ "modernc.org/sqlite"\n)\n' $app $app > internal/stranger/broken.go
+          printf 'package leaf\n\nimport (\n\t"errors"\n\t"fmt"\n)\n\nfunc Broken(path string) (error, error) {\n\treturn errors.New("no " + path),\n\t\tfmt.Errorf("no %%s", path)\n}\n' > internal/leaf/broken.go
           if out=$(go tool -modfile=golangci-lint.mod golangci-lint run 2>&1); then echo "$out"; exit 1; fi
+          for error in 'errors.New(\"no \" + path)' 'fmt.Errorf(\"no %s\", path)'; do
+            grep -F "dynamic errors, use wrapped static errors instead: \"$error\"" <<< "$out" || { echo "$out"; exit 1; }
+          done
           for import in {disk,journal,securestore,settings}:$app/leaf stranger:{database/sql,$app/disk/disktest,$app/web,modernc.org/sqlite}; do
             grep "internal.${import%%:*}.broken.go.* import '${import#*:}' is not allowed" <<< "$out" || { echo "$out"; exit 1; }
           done
