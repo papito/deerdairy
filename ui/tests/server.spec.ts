@@ -1,15 +1,9 @@
 import { createServer } from "node:http";
 import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
-import { choosePassphrase, click, createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, field, openAddress, test, unlock } from "./app.ts";
-
-/** Browsers under test treat every tab as visible, so this only tells the page that it is hidden. */
-async function setVisibility(page: Page, state: DocumentVisibilityState) {
-	await page.evaluate((state) => {
-		Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
-		document.dispatchEvent(new Event("visibilitychange"));
-	}, state);
-}
+import {
+	choosePassphrase, click, createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, field, openAddress, setVisibility, test, unlock,
+} from "./app.ts";
 
 function recordRequests(page: Page, path: string) {
 	const bodies: (string | null)[] = [];

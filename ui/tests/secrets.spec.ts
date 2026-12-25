@@ -1,8 +1,9 @@
-import type { Page } from "@playwright/test";
+import { connect, createServer, type AddressInfo } from "node:net";
+import type { Page, Route } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	checkScreen, choosePassphrase, click, createJournal, createJournalWithKey, expect, expectError, expectGone, expectLocked, expectOpen,
-	expectScreen, field, looks, passphrase, shownKey, test, typeGroup, unlock, unlockWithKey,
+	type App, checkScreen, choosePassphrase, click, createJournal, createJournalWithKey, expect, expectError, expectGone, expectLocked, expectOpen,
+	expectScreen, field, looks, openAddress, passphrase, setVisibility, shownKey, test, typeGroup, unlock, unlockWithKey,
 } from "./app.ts";
 
 const newPassphrase = "nine loud herons leave the lake";
@@ -269,29 +270,42 @@ const lockInAnotherTab = async (page: Page, other: Page) => {
 	await page.bringToFront(); // WebKit on Windows can stop drawing a tab behind another one, and then clicks wait forever
 };
 
+/** Lets the app answer a request without passing the answer on to the page. */
+const letAppAnswer = (route: Route) =>
+	route.fetch({ headers: { ...route.request().headers(), "sec-fetch-site": "same-origin" } }); // which Playwright leaves out
+
+async function openInAnotherTab(other: Page) {
+	await other.bringToFront();
+	await other.reload();
+	await unlock(other);
+	await expectOpen(other);
+}
+
+async function fillPassphraseChange(page: Page) {
+	await openSettings(page);
+	await click(page, m.passphrase_change());
+	await field(page, m.passphrase_current()).fill(passphrase);
+	await choosePassphrase(page, newPassphrase);
+}
+
 for (const [name, answer, notice] of [
 	["was finished", "real", m.notice_passphrase_changed],
-	["was stopped", "locked", m.notice_passphrase_kept],
+	["was stopped", { status: 401, json: { error: "locked" } }, m.notice_passphrase_kept],
+	["failed for an unknown reason", { status: 500, json: { error: "internal" } }, m.notice_passphrase_unsure],
+	["got half an answer", { status: 409, body: '{"error":"dam' }, m.notice_passphrase_unsure],
 	["got no answer", "none", m.notice_passphrase_unsure],
 ] as const) {
-	test(`after locking, the page says that a change of the passphrase ${name}`, async ({ openTab }) => {
+	test(`after locking, the page shows the right notice for a change of the passphrase that ${name}`, async ({ openTab }) => {
 		const [page, other] = [await openTab(), await openTab()];
 		await expectScreen(other, m.setup_title());
 		await createJournal(page);
-		await other.reload();
-		await unlock(other);
-		await expectOpen(other);
-		await openSettings(page);
-		await click(page, m.passphrase_change());
-		await field(page, m.passphrase_current()).fill(passphrase);
-		await choosePassphrase(page, newPassphrase);
+		await openInAnotherTab(other);
+		await fillPassphraseChange(page);
 		await page.route("**/api/passphrase", async (route) => {
-			const headers = { ...route.request().headers(), "sec-fetch-site": "same-origin" }; // which Playwright leaves out
-			const response = answer === "real" ? await route.fetch({ headers }) : undefined;
+			const response = answer === "real" ? await letAppAnswer(route) : undefined;
 			await lockInAnotherTab(page, other);
-			if (response) await route.fulfill({ response });
-			else if (answer === "locked") await route.fulfill({ status: 401, json: { error: "locked" } });
-			else await route.abort();
+			if (answer === "none") await route.abort();
+			else await route.fulfill(answer === "real" ? { response } : answer);
 		});
 		await click(page, m.passphrase_change());
 		await expect(status(page, notice())).toBeVisible();
@@ -304,19 +318,128 @@ for (const [name, answer, notice] of [
 	});
 }
 
-test("after quitting, the page says that it is not certain whether the recovery key was changed", async ({ openTab }) => {
-	const page = await openTab();
-	await createJournalWithKey(page);
+async function fillKeyChange(page: Page) {
 	await openSettings(page);
-	await click(page, m.settings_key_remove());
+	await click(page, m.settings_key_replace());
+	const key = await shownKey(page);
+	await click(page, m.continue());
+	await typeGroup(page, key);
 	await field(page, m.passphrase_current()).fill(passphrase);
-	await page.route("**/api/recovery-key/remove", async (route) => {
-		await page.evaluate(() => fetch("/api/quit", { method: "POST", headers: { Authorization: `Bearer ${sessionStorage.getItem("journal")}` } }));
-		await expectGone(page);
+}
+
+for (const [name, path, button, notice, fill] of [
+	["a change of the passphrase", "/api/passphrase", m.passphrase_change, m.notice_passphrase_unsure, fillPassphraseChange],
+	["the replacement of a forgotten passphrase", "/api/passphrase", m.passphrase_change, m.notice_passphrase_unsure, async (page: Page, key: string) => {
+		await click(page, m.lock());
+		await click(page, m.locked_forgot());
+		await unlockWithKey(page, key);
+		await expectScreen(page, m.new_passphrase_title());
+		await choosePassphrase(page, newPassphrase);
+	}],
+	["the replacement of the recovery key", "/api/recovery-key", m.settings_key_replace, m.notice_key_unsure, fillKeyChange],
+	["the removal of the recovery key", "/api/recovery-key/remove", m.settings_key_remove, m.notice_key_unsure, async (page: Page) => {
+		await openSettings(page);
+		await click(page, m.settings_key_remove());
+		await field(page, m.passphrase_current()).fill(passphrase);
+	}],
+] as const) {
+	test(`a page that loses the answer and then finds the journal locked is not certain about ${name}`, async ({ openTab }) => {
+		const [page, other] = [await openTab(), await openTab()];
+		await expectScreen(other, m.setup_title());
+		await fill(page, await createJournalWithKey(page));
+		await openInAnotherTab(other);
+		await page.bringToFront();
+		await page.route(`**${path}`, async (route) => {
+			await setVisibility(page, "hidden"); // so that no stream tells the page about locking
+			expect((await letAppAnswer(route)).status()).toBe(204);
+			await click(other, m.lock());
+			await expectLocked(other);
+			await route.abort();
+		});
+		await click(page, button());
+		await expect(status(page, notice())).toBeVisible();
+		await expectLocked(page);
+	});
+}
+
+test("a page that is not certain about a change stays so when a second try is refused", async ({ openTab }) => {
+	const [page, other] = [await openTab(), await openTab()];
+	await expectScreen(other, m.setup_title());
+	await createJournalWithKey(page);
+	await openInAnotherTab(other);
+	await page.bringToFront();
+	await fillKeyChange(page);
+	await page.route("**/api/recovery-key", async (route) => {
+		await letAppAnswer(route);
 		await route.abort();
 	});
-	await click(page, m.settings_key_remove());
+	await click(page, m.settings_key_replace());
+	await expect(page.getByText(m.notice_key_unsure())).toBeVisible();
+	await page.unroute("**/api/recovery-key");
+	await page.route("**/api/recovery-key", async (route) => {
+		await lockInAnotherTab(page, other);
+		await route.fulfill({ status: 401, json: { error: "locked" } });
+	});
+	await click(page, m.settings_key_replace());
 	await expect(status(page, m.notice_key_unsure())).toBeVisible();
-	await expectGone(page);
-	await checkScreen(page);
+	await expectLocked(page);
 });
+
+test("a change that the browser sends twice is not reported as refused", async ({ app, context }) => {
+	const address = new URL(await app.nextAddress());
+	const { port } = address;
+	let isBroken = false;
+	const proxy = createServer((browser) => {
+		const server = connect(Number(port), "127.0.0.1");
+		let breaks = false;
+		browser.on("data", (data) => {
+			const text = data.toString("latin1");
+			if (!isBroken && text.startsWith("POST /api/passphrase ")) isBroken = breaks = true;
+			server.write(text.replace(`Host: 127.0.0.1:${address.port}`, `Host: 127.0.0.1:${port}`), "latin1");
+		});
+		server.on("data", (data) => {
+			if (breaks) browser.destroy(); // Chromium then sends the request again
+			else browser.write(data);
+		});
+		browser.on("error", () => {}).on("close", () => server.destroy());
+		server.on("error", () => {}).on("close", () => browser.destroy());
+	});
+	await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+	address.port = String((proxy.address() as AddressInfo).port);
+	const page = await context.newPage();
+	await openAddress(page, address.href);
+	await createJournal(page);
+	await fillPassphraseChange(page);
+	await click(page, m.passphrase_change());
+	await expect(page.getByText(m.notice_passphrase_unsure())).toBeVisible();
+	expect(isBroken).toBe(true);
+	await click(page, m.back());
+	await click(page, m.back());
+	await click(page, m.lock());
+	await unlock(page, newPassphrase);
+	await expectOpen(page);
+	proxy.close();
+});
+
+for (const [name, end] of [
+	["quitting", (_: App, page: Page) =>
+		page.evaluate(() => fetch("/api/quit", { method: "POST", headers: { Authorization: `Bearer ${sessionStorage.getItem("journal")}` } }))],
+	["a crash", (app: App) => app.crash()],
+] as const) {
+	test(`after ${name}, the page says that it is not certain whether the recovery key was changed`, async ({ app, openTab }) => {
+		const page = await openTab();
+		await createJournalWithKey(page);
+		await openSettings(page);
+		await click(page, m.settings_key_remove());
+		await field(page, m.passphrase_current()).fill(passphrase);
+		await page.route("**/api/recovery-key/remove", async (route) => {
+			await end(app, page);
+			await expectGone(page);
+			await route.abort();
+		});
+		await click(page, m.settings_key_remove());
+		await expect(status(page, m.notice_key_unsure())).toBeVisible();
+		await expectGone(page);
+		await checkScreen(page);
+	});
+}

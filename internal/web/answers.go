@@ -38,7 +38,9 @@ var (
 	errNotJSON      = &problem{status: http.StatusUnsupportedMediaType, Code: "not_json"}
 	errTooLarge     = &problem{status: http.StatusRequestEntityTooLarge, Code: "too_large"}
 	errBadRequest   = &problem{status: http.StatusBadRequest, Code: "bad_request"}
-	errInternal     = &problem{status: http.StatusInternalServerError, Code: "internal"}
+	// errRepeated says nothing about how the first request ended.
+	errRepeated = &problem{status: http.StatusConflict, Code: "repeated"}
+	errInternal = &problem{status: http.StatusInternalServerError, Code: "internal"}
 )
 
 // known are the errors of other packages that a page can do something about.
@@ -68,6 +70,9 @@ func answerTo(err error) *problem {
 	var answer *problem
 	if errors.As(err, &answer) {
 		return answer
+	}
+	if errors.Is(err, securestore.ErrUnsure) {
+		return errInternal // the other codes would mean that nothing was changed
 	}
 	var newer *securestore.NewerVersionError
 	if errors.As(err, &newer) {

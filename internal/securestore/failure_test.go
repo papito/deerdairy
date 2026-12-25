@@ -190,7 +190,7 @@ func TestSaveThatFailsAtTheEnd(t *testing.T) {
 			file.Discard()
 			letRead()
 			file.Discard()
-			if done := err == nil; done != test.wantDone {
+			if done := err == nil; done != test.wantDone || errors.Is(err, ErrUnsure) == test.known {
 				t.Errorf("reported as done: %v, error: %v", done, err)
 			}
 			if test.wantSaved {

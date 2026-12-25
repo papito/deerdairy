@@ -47,6 +47,7 @@ class Server {
 	#contacting?: Promise<void>;
 	#activityTimer?: number;
 	#moreActivity = false;
+	#unsure = new Set<string>(); // secrets that may have been changed by a request whose outcome is unknown
 	#waitTimer?: number;
 
 	async start() {
@@ -191,14 +192,19 @@ class Server {
 		}
 	}
 
-	/** If the journal is locked meanwhile, the next screen says how the change ended. */
+	/**
+	 * If the journal is locked meanwhile, the next screen says how the change ended. The server finishes a change even if the
+	 * connection breaks, so only its answer to this request can tell that nothing was changed.
+	 */
 	async #change(what: "passphrase" | "key", path: string, body: object) {
 		let end: "changed" | "kept" | "unsure" = "changed";
 		try {
-			await this.#send(path, { body });
+			await this.#send(path, { body, id: crypto.randomUUID() });
+			this.#unsure.delete(what);
 		} catch (error) {
-			const isKnown = error instanceof ServerError && !["gone", "internal", "interrupted"].includes(error.code);
-			end = isKnown ? "kept" : "unsure";
+			const isKnown = error instanceof ServerError && error.path === path && !["internal", "repeated"].includes(error.code);
+			if (!isKnown) this.#unsure.add(what);
+			end = this.#unsure.has(what) ? "unsure" : "kept";
 			throw isKnown ? error : new ServerError(`${what}_unsure`);
 		} finally {
 			if (!this.isOpen) this.notice = `${what}_${end}`;
@@ -357,14 +363,17 @@ class Server {
 		if (this.view === "gone") throw new ServerError("gone");
 	}
 
-	/** After a failure, updates the view and the session if needed, and then throws a ServerError. */
-	async #send(path: string, { secret = this.#secret, body, ...options }: { secret?: string | null; body?: object } & Omit<RequestInit, "body"> = {}) {
+	/**
+	 * After a failure, updates the view and the session if needed, and then throws a ServerError. If id is given, the server
+	 * notices when the browser sends the request again by itself.
+	 */
+	async #send(path: string, { secret = this.#secret, body, id, ...options }: { secret?: string | null; body?: object; id?: string } & Omit<RequestInit, "body"> = {}) {
 		this.#refuseIfGone();
 		let response: Response;
 		try {
 			response = await fetch(path, {
 				method: "POST",
-				headers: { Authorization: `Bearer ${secret}`, ...(body && { "Content-Type": "application/json" }) },
+				headers: { Authorization: `Bearer ${secret}`, ...(body && { "Content-Type": "application/json" }), ...(id && { "Idempotency-Key": id }) },
 				body: body && JSON.stringify(body),
 				...options,
 			});
@@ -390,7 +399,7 @@ class Server {
 		} else if (error === "unauthorized" && secret === this.#first) {
 			this.#endSession("no_session");
 		}
-		throw new ServerError(error, details);
+		throw new ServerError(error, details, undefined, path);
 	}
 }
 

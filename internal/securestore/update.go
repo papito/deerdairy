@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"iter"
 	"log/slog"
 	"time"
@@ -14,7 +15,8 @@ import (
 // panics, or if the context ends before the commit. The function must use only the Tx, because the Store is locked until
 // it returns. changedAt becomes the time of the writer's last change, unless it is zero.
 //
-// Update returns ErrDamaged while the journal is damaged.
+// Update returns ErrDamaged while the journal is damaged. ErrUnsure is the only error after which the changes may have been
+// saved.
 func (s *Store) Update(ctx context.Context, changedAt time.Time, change func(*Tx) error) error {
 	return s.save(ctx, changedAt, false, change)
 }
@@ -88,7 +90,9 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 		s.keep(tx.opened)
 	} else {
 		s.unsure = &tx.opened
-		if s.settle(s.db) != nil || s.summary != tx.summary {
+		if s.settle(s.db) != nil {
+			return fmt.Errorf("%w: %w", ErrUnsure, s.explain(err))
+		} else if s.summary != tx.summary {
 			return s.explain(err)
 		}
 	}

@@ -25,6 +25,8 @@ var (
 	ErrDamaged       = errors.New("the journal is damaged")
 	ErrClosed        = errors.New("the journal is closed")
 	ErrReadOnly      = errors.New("a copy of a journal can only be read")
+	// ErrUnsure means that a save failed at the very end, so its changes may or may not be in the database.
+	ErrUnsure = errors.New("it is unknown whether the changes were saved")
 
 	// ErrChangedElsewhere means that the journal has to be opened again before anything can be saved.
 	ErrChangedElsewhere = errors.New("another program changed the journal")

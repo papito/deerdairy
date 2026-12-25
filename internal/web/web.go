@@ -71,6 +71,9 @@ func (s *Server) guarded(route route) http.HandlerFunc {
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		handle, err := s.sessions.check(r, route.guard.access)
+		if s.sessions.isRepeated(r, err == nil) {
+			err = errRepeated
+		}
 		if err == nil {
 			err = route.guard.handle(w, r, handle)
 		}

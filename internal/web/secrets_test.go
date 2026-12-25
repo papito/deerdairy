@@ -321,6 +321,35 @@ func TestJournalsAreSetAsideAndSwitched(t *testing.T) {
 	}
 }
 
+func TestRepeatedRequestIsNotAnsweredAsIfItWereTheFirst(t *testing.T) {
+	s := newServer(t, nil)
+	tab := s.sessions.unlock(s.createJournal(), nil)
+	check := func(id string, wantStatus int, want string) {
+		t.Helper()
+		body := `{"passphrase":"a quiet passphrase","newPassphrase":"another quiet passphrase"}`
+		response, answer := s.sendRaw("POST /api/passphrase HTTP/1.1", []string{
+			s.hostHeader(), sameOrigin, "Authorization: Bearer " + tab.Reveal(), "Content-Type: application/json",
+			fmt.Sprint("Content-Length: ", len(body)), "Idempotency-Key: " + id,
+		}, body)
+		if response.StatusCode != wantStatus || answer != want {
+			t.Errorf("%s: status %d, %q", id, response.StatusCode, answer)
+		}
+	}
+	check("first", 204, "")
+	check("first", 409, `{"error":"repeated"}`)
+	check("second", 403, `{"error":"wrong_passphrase"}`)
+	s.app.Lock(app.ReasonLock)
+	check("first", 409, `{"error":"repeated"}`)
+	check("third", 401, `{"error":"unauthorized"}`)
+	check("third", 401, `{"error":"unauthorized"}`)
+}
+
+func TestUnsureSaveIsNotReportedAsStopped(t *testing.T) {
+	if got := answerTo(errors.Join(app.ErrLocked, securestore.ErrDiskFull, securestore.ErrUnsure)); got != errInternal {
+		t.Errorf("got %q", got.Code)
+	}
+}
+
 // The connection can break when the computer changes its network. The writer has already decided by then.
 func TestChangeOfASecretFinishesWithoutThePage(t *testing.T) {
 	s := newServer(t, nil)

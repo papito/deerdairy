@@ -53,7 +53,8 @@ type sessions struct {
 	started  map[hash]bool
 	// The second secrets are independent of the first ones, because a duplicated tab shares only the first one. Each
 	// belongs to one unlocking of the journal, and stops working for good when the journal is locked.
-	unlocked map[hash]*unlocking
+	unlocked   map[hash]*unlocking
+	repeatable map[string]bool // identifiers of the accepted requests that came with one
 }
 
 type unlocking struct {
@@ -64,7 +65,7 @@ type unlocking struct {
 
 func newSessions(now func() time.Time) (_ *sessions, tab secret) {
 	tab = newSecret()
-	return &sessions{now: now, tab: hashOf(tab), launches: make(map[hash]time.Time), started: make(map[hash]bool), unlocked: make(map[hash]*unlocking)}, tab
+	return &sessions{now: now, tab: hashOf(tab), launches: make(map[hash]time.Time), started: make(map[hash]bool), unlocked: make(map[hash]*unlocking), repeatable: make(map[string]bool)}, tab
 }
 
 func (s *sessions) newLaunch() secret {
@@ -132,6 +133,20 @@ func givenHash(r *http.Request) (_ hash, found bool) {
 	}
 	text, isBearer := strings.CutPrefix(given[0], "Bearer ")
 	return hashOf(securestore.Hide(text)), isBearer
+}
+
+// isRepeated reports whether the browser sent a request again by itself, as Chromium does when a connection breaks. The first one
+// may already have done its work, and then the answer to the second would be misleading. Call it after check: otherwise the
+// first could be accepted, and the journal locked, between the two calls, and the second would be answered as refused.
+func (s *sessions) isRepeated(r *http.Request, accepted bool) bool {
+	id := r.Header.Get("Idempotency-Key")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id != "" && accepted && !s.repeatable[id] {
+		s.repeatable[id] = true
+		return false
+	}
+	return s.repeatable[id]
 }
 
 // check returns the handle that belongs to a second secret.

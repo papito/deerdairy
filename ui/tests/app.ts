@@ -24,7 +24,7 @@ export const looks = [
 ] as const;
 
 /** App is the real program with an empty data folder of its own. */
-class App {
+export class App {
 	readonly #folder: string;
 	readonly #process: ChildProcess;
 	readonly #addresses: AsyncIterator<string>;
@@ -213,6 +213,14 @@ export const expectGone = (page: Page) => expectScreen(page, m.gone_title());
 
 export async function expectScreen(page: Page, title: string) {
 	await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+}
+
+/** Browsers under test treat every tab as visible, so this only tells the page that it is hidden. */
+export async function setVisibility(page: Page, state: DocumentVisibilityState) {
+	await page.evaluate((state) => {
+		Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+		document.dispatchEvent(new Event("visibilitychange"));
+	}, state);
 }
 
 /** Checks the rules that every screen must meet. Call it for each new screen, and for each state that looks different. */
