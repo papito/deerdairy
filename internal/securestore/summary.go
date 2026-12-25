@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"iter"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"time"
 )
@@ -15,8 +16,9 @@ import (
 // removed or replaced with an older one.
 type summary struct {
 	top
-	groups [256]group
-	sealed [][]byte // the rows of top as they are in the database
+	groups  [256]group
+	sealed  [][]byte // the rows of top as they are in the database
+	highest int64    // the highest version of any piece when the journal was opened
 
 	// If anything is damaged, the fields above are what a repair saves. Version 0 marks a group that
 	// was rebuilt, so a repair must write it.
@@ -61,11 +63,11 @@ func (s *summary) find(id ID) (item, bool) {
 	return group.Items[i], true
 }
 
-// count returns how many records of files, or how many others, can be read.
-func (s *summary) count(files bool) (count int) {
+// count returns how many records of a class can be read.
+func (s *summary) count(class recordType) (count int) {
 	for _, group := range s.groups {
 		for _, i := range group.Items {
-			if _, damaged := s.damaged[i.ID]; !damaged && i.Type.isFile() == files {
+			if _, damaged := s.damaged[i.ID]; !damaged && i.Type.class() == class {
 				count++
 			}
 		}
@@ -77,7 +79,7 @@ func (s *summary) count(files bool) (count int) {
 func (s *summary) nextFile(after ID) (item, bool) {
 	for number := int(after[0]); number < len(s.groups); number++ {
 		for _, i := range s.groups[number].Items {
-			if _, damaged := s.damaged[i.ID]; !damaged && i.Type.isFile() && i.ID.compare(after) > 0 {
+			if _, damaged := s.damaged[i.ID]; !damaged && i.Type.class() == typeFile && i.ID.compare(after) > 0 {
 				return i, true
 			}
 		}
@@ -104,10 +106,14 @@ func (s *summary) listDamage(replaceable bool) []Damage {
 // damageCount leaves out replaceable files, because Update works in spite of them.
 func (s *summary) damageCount() int { return len(s.listDamage(false)) }
 
+// longestStep limits the random step from one version to the next. If all steps were 1, saves in two copies of a journal
+// would have the same versions, and a piece of one copy could replace a piece of the other unnoticed.
+const longestStep = 1 << 24
+
 // next returns a summary for the next save. It shares the items with this one, so put and remove copy them.
 func (s *summary) next() *summary {
 	next := *s
-	next.Version++
+	next.Version += 1 + rand.Int64N(longestStep)
 	next.damaged, next.damagedFiles = maps.Clone(s.damaged), maps.Clone(s.damagedFiles)
 	next.files = make(map[ID]bool)
 	return &next
@@ -217,9 +223,16 @@ const (
 	typeRecord          recordType = "record"
 	typeFile            recordType = "file"
 	typeReplaceableFile recordType = "replaceable file"
+	typeOlderKeys       recordType = "older keys" // at most one record has this type
 )
 
-func (t recordType) isFile() bool { return t == typeFile || t == typeReplaceableFile }
+// class is the same for both types of files.
+func (t recordType) class() recordType {
+	if t == typeReplaceableFile {
+		return typeFile
+	}
+	return t
+}
 
 func (t recordType) part() Part {
 	switch t {
@@ -227,6 +240,8 @@ func (t recordType) part() Part {
 		return PartFile
 	case typeReplaceableFile:
 		return PartReplaceableFile
+	case typeOlderKeys:
+		return PartOlderKeys
 	}
 	return PartRecord
 }
@@ -248,7 +263,8 @@ type recordFields struct {
 
 func (r Record) ID() ID { return r.value().id }
 
-// Version is the number of the save that wrote the record. No two saves have the same number.
+// Version is the number of the save that wrote the record. No two saves have the same number. JavaScript can hold it
+// exactly.
 func (r Record) Version() int64 { return r.value().Version }
 
 func (r Record) Description() string { return r.value().Description }
@@ -264,24 +280,24 @@ type reader struct {
 }
 
 func (r reader) record(ctx context.Context, id ID) (Record, error) {
-	found, err := r.find(ctx, id, false)
+	found, err := r.find(ctx, id, typeRecord)
 	return Record{hide(found)}, err
 }
 
 func (r reader) file(ctx context.Context, id ID) (File, error) {
-	found, err := r.find(ctx, id, true)
+	found, err := r.find(ctx, id, typeFile)
 	if err != nil {
 		return File{}, err
 	}
 	return found.file()
 }
 
-func (r reader) find(ctx context.Context, id ID, file bool) (recordFields, error) {
+func (r reader) find(ctx context.Context, id ID, class recordType) (recordFields, error) {
 	if _, damaged := r.summary.damaged[id]; damaged {
 		return recordFields{}, ErrDamaged
 	}
 	item, found := r.summary.find(id)
-	if !found || item.Type.isFile() != file {
+	if !found || item.Type.class() != class {
 		return recordFields{}, ErrNotFound
 	}
 	sealed, err := readData(ctx, r.db, `SELECT data FROM records WHERE id = ?`, id[:])
@@ -291,11 +307,11 @@ func (r reader) find(ctx context.Context, id ID, file bool) (recordFields, error
 	return r.open(item, sealed)
 }
 
-// group returns either the records of files or all others.
-func (r reader) group(ctx context.Context, number byte, files bool) ([]recordFields, error) {
+// group returns the records of one class.
+func (r reader) group(ctx context.Context, number byte, class recordType) ([]recordFields, error) {
 	items := slices.DeleteFunc(slices.Clone(r.summary.groups[number].Items), func(i item) bool {
 		_, damaged := r.summary.damaged[i.ID]
-		return damaged || i.Type.isFile() != files
+		return damaged || i.Type.class() != class
 	})
 	if len(items) == 0 {
 		return nil, nil
@@ -344,22 +360,22 @@ func (r reader) open(i item, sealed []byte) (recordFields, error) {
 }
 
 // A groupReader calls reader.group with the locking and error handling that the Store or Tx needs.
-type groupReader func(number byte, files bool) ([]recordFields, error)
+type groupReader func(number byte, class recordType) ([]recordFields, error)
 
 func (read groupReader) records() iter.Seq2[Record, error] {
-	return allGroups(read, false, func(found recordFields) (Record, error) { return Record{hide(found)}, nil })
+	return allGroups(read, typeRecord, func(found recordFields) (Record, error) { return Record{hide(found)}, nil })
 }
 
 func (read groupReader) files() iter.Seq2[File, error] {
-	return allGroups(read, true, recordFields.file)
+	return allGroups(read, typeFile, recordFields.file)
 }
 
 // allGroups reads one group at a time, so that not all records are in memory at once, and the database is
 // free between groups.
-func allGroups[T any](read groupReader, files bool, convert func(recordFields) (T, error)) iter.Seq2[T, error] {
+func allGroups[T any](read groupReader, class recordType, convert func(recordFields) (T, error)) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		for number := range 256 {
-			records, err := read(byte(number), files)
+			records, err := read(byte(number), class)
 			if err != nil {
 				yield(*new(T), err)
 				return

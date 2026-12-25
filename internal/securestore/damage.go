@@ -25,6 +25,9 @@ const (
 	PartFile Part = "file"
 	// PartReplaceableFile is a file that was saved with PutReplaceableFile. Store.Damage never lists it.
 	PartReplaceableFile Part = "replaceable file"
+	// PartOlderKeys is the record with the keys of older copies. A repair can only delete it. The copies then open only
+	// with their own passphrase or recovery key.
+	PartOlderKeys Part = "older keys"
 	// PartSummary means that records can be missing or older without being listed as damage. A repair does not
 	// change that, although the protected summary is then intact again.
 	PartSummary Part = "protected summary"
@@ -50,7 +53,7 @@ func logDamage(damage []Damage) {
 	}
 	slog.Info("found damage", "records", counts[PartRecord], "files", counts[PartFile],
 		"replaceable files", counts[PartReplaceableFile], "summary", counts[PartSummary],
-		"key slots", counts[PartKeySlot], "stray rows", counts[PartStray])
+		"key slots", counts[PartKeySlot], "stray rows", counts[PartStray], "older keys", counts[PartOlderKeys])
 }
 
 func (s *summary) report(part Part, problem Problem) {
@@ -63,8 +66,9 @@ func (i item) damage(problem Problem) Damage {
 	return Damage{i.Type.part(), problem, i.ID, hide(i.Description)}
 }
 
-// lostSaves is added to the highest known version if the last one is unknown, so that no version is used twice.
-const lostSaves = 1 << 32
+// lostSaves is added to the highest known version if the last one is unknown, so that the next version is higher than
+// all lost ones. It is enough for 65,536 lost saves.
+const lostSaves = longestStep << 16
 
 // check reads the whole journal and compares it with its protected summary. It returns the summary as a repair
 // would save it, together with the damage. It returns nil if nothing can be decrypted with these keys.
@@ -95,7 +99,7 @@ func check(ctx context.Context, db querier, folder string, recordKey, summaryKey
 	if err != nil {
 		return nil, err
 	}
-	highest := s.Version
+	s.highest = s.Version
 	for number := range s.groups {
 		rows, err := reader{db, recordKey, s}.rows(ctx, byte(number))
 		if err != nil {
@@ -116,12 +120,12 @@ func check(ctx context.Context, db querier, folder string, recordKey, summaryKey
 		} else if summaryKey.openJSON(groupPlace(byte(number)), sealed, &listed) != nil {
 			problem = Changed
 		}
-		highest = max(highest, s.checkGroup(byte(number), listed, problem, records))
+		s.highest = max(s.highest, s.checkGroup(byte(number), listed, problem, records))
 		if err := s.checkFilesOfGroup(byte(number), folder, records); err != nil {
 			return nil, err
 		}
 	}
-	if highest == 0 {
+	if s.highest == 0 {
 		return nil, nil
 	}
 
@@ -133,11 +137,11 @@ func check(ctx context.Context, db querier, folder string, recordKey, summaryKey
 		s.report(PartStray, Unexpected)
 	}
 
-	if highest > s.Version {
+	if s.highest > s.Version {
 		if s.Version > 0 {
 			s.report(PartSummary, Older)
 		}
-		s.top = top{Version: highest + lostSaves}
+		s.top = top{Version: s.highest + lostSaves}
 	}
 	return s, nil
 }
@@ -208,7 +212,7 @@ func (s *summary) checkGroup(number byte, listed group, problem Problem, records
 // checkFilesOfGroup looks only at whether each file is there and has the right size.
 func (s *summary) checkFilesOfGroup(number byte, folder string, records map[ID]*storedRecord) error {
 	for _, i := range s.groups[number].Items {
-		if _, damaged := s.damaged[i.ID]; damaged || !i.Type.isFile() {
+		if _, damaged := s.damaged[i.ID]; damaged || i.Type.class() != typeFile {
 			continue
 		}
 		file, err := recordFields{i.ID, *records[i.ID]}.file()

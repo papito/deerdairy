@@ -144,8 +144,8 @@ func (s *Store) WriteFile(ctx context.Context, id ID, name, mediaType string, si
 func (s *Store) expect(name ID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed.Load() {
-		return ErrClosed
+	if err := s.checkWritable(); err != nil {
+		return err
 	}
 	s.waiting[name] = true
 	return nil
@@ -267,11 +267,8 @@ func removeFile(path string) {
 func (s *Store) RemoveUnusedFiles(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.settle(s.db); err != nil {
+	if err := s.checkIntact(); err != nil {
 		return err
-	}
-	if s.summary.damageCount() > 0 {
-		return ErrDamaged
 	}
 	names, err := ownFiles(s.folder, "")
 	if err != nil {
@@ -281,10 +278,12 @@ func (s *Store) RemoveUnusedFiles(ctx context.Context) error {
 	for _, name := range names {
 		used[name] = s.waiting[name]
 	}
-	read := groupReader(func(number byte, files bool) ([]recordFields, error) { return s.reader().group(ctx, number, files) })
+	read := groupReader(func(number byte, class recordType) ([]recordFields, error) {
+		return s.reader().group(ctx, number, class)
+	})
 	for file, err := range read.files() {
 		if err != nil {
-			return explain(s.path, err)
+			return s.explain(err)
 		}
 		used[file.value().stored.File] = true
 	}
@@ -350,7 +349,7 @@ func (s *Store) openFile(id ID) (*FileReader, Problem, error) {
 	if errors.Is(err, ErrDamaged) {
 		return nil, Changed, nil
 	} else if err != nil {
-		return nil, "", explain(s.path, err)
+		return nil, "", s.explain(err)
 	}
 	stored := file.value().stored
 	problem, err := stored.problemIn(s.folder)

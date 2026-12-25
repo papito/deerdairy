@@ -77,10 +77,20 @@ type keySlot struct {
 
 // Secret is a Passphrase or a RecoveryKey.
 type Secret interface {
+	CopySecret
+	secret()
+}
+
+// CopySecret opens a copy of a journal. It is a Secret, or the Store of the journal itself, which has the keys of all
+// older copies except those removed with ForgetKey.
+type CopySecret interface {
 	// unlocker returns a function that unlocks the master key. It returns ErrWrongSecret if the secret
 	// does not fit.
 	unlocker() func(keySlot) (key, error)
 }
+
+func (Passphrase) secret()  {}
+func (RecoveryKey) secret() {}
 
 func (p Passphrase) unlocker() func(keySlot) (key, error) {
 	derived := make(map[argon2Settings]key)
@@ -141,6 +151,14 @@ func (s keySlot) bodyPlace() place {
 func (s keySlot) open(summaryKey key) (body keySlotBody, err error) {
 	err = summaryKey.openJSON(s.bodyPlace(), s.body, &body)
 	return body, err
+}
+
+// unlockedBy returns what the master key gives access to, without the summary.
+func (s keySlot) unlockedBy(master key) (opened, error) {
+	found := opened{slot: s, master: master, keyID: master.id(), recordKey: master.derive(forRecords), summaryKey: master.derive(forSummary)}
+	var err error
+	found.body, err = s.open(found.summaryKey)
+	return found, err
 }
 
 func (s keySlot) checksum() []byte {

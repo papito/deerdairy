@@ -43,8 +43,9 @@ var (
 	})
 )
 
-func createSample(paths Paths) error {
-	master := newKey()
+func createSample(paths Paths) error { return createWith(paths, newKey()) }
+
+func createWith(paths Paths, master key) error {
 	slot, err := newKeySlot(NewID(), master, newArgon2Settings(), newKey(), sampleKey.publicKey(), testVersion)
 	if err != nil {
 		return err

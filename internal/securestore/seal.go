@@ -26,6 +26,7 @@ const (
 	forRecords     purpose = "deerdairy/v1/records"
 	forSummary     purpose = "deerdairy/v1/summary"
 	forRecoveryKey purpose = "deerdairy/v1/recovery-key"
+	forKeyID       purpose = "deerdairy/v1/key-identifier"
 )
 
 func derive(secret []byte, p purpose) key {
@@ -39,6 +40,12 @@ func derive(secret []byte, p purpose) key {
 func (k key) derive(p purpose) key {
 	data := k.value()
 	return derive(data[:], p)
+}
+
+// id tells keys apart without giving anything away about them.
+func (k key) id() ID {
+	data := k.derive(forKeyID).value()
+	return ID(data[:16])
 }
 
 // A place says what a sealed piece is and where it belongs. The piece opens nowhere else.

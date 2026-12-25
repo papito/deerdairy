@@ -30,15 +30,15 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 	start := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed.Load() {
-		return ErrClosed
+	if err := s.checkWritable(); err != nil {
+		return err
 	}
 
 	// The context can stop each statement, but not the commit. Otherwise it would be harder to know whether
 	// the changes were saved.
 	db, err := s.db.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
-		return explain(s.path, err)
+		return s.explain(err)
 	}
 	defer func() { _ = db.Rollback() }()
 	if err := s.settle(db); err != nil {
@@ -48,7 +48,8 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 	if before > 0 && !repair {
 		return ErrDamaged
 	}
-	tx := &Tx{ctx: ctx, store: s, db: db, summary: s.summary.next()}
+	tx := &Tx{ctx: ctx, store: s, db: db, opened: s.opened}
+	tx.summary = s.summary.next()
 	if err := change(tx); err != nil {
 		return err
 	}
@@ -57,7 +58,7 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 	}
 	if len(tx.summary.damage) > 0 {
 		if err := tx.repairAllButRecords(); err != nil {
-			return explain(s.path, err)
+			return s.explain(err)
 		}
 	}
 	if !tx.changed {
@@ -67,15 +68,15 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 	if !changedAt.IsZero() {
 		tx.summary.LastChange = changedAt
 	}
-	if err := tx.summary.write(ctx, db, s.summaryKey); err != nil {
-		return explain(s.path, err)
+	if err := tx.summary.write(ctx, db, tx.summaryKey); err != nil {
+		return s.explain(err)
 	}
 	if err := db.Commit(); err == nil {
-		s.keep(tx.summary)
+		s.keep(tx.opened)
 	} else {
-		s.unsure = tx.summary
+		s.unsure = &tx.opened
 		if s.settle(s.db) != nil || s.summary != tx.summary {
-			return explain(s.path, err)
+			return s.explain(err)
 		}
 	}
 	atStep()
@@ -99,7 +100,7 @@ func (tx *Tx) repairAllButRecords() error {
 		return err
 	}
 	atStep()
-	err := tx.store.slot.write(tx.ctx, tx.db)
+	err := tx.slot.write(tx.ctx, tx.db)
 	atStep()
 	return err
 }
@@ -109,7 +110,7 @@ type Tx struct {
 	ctx     context.Context
 	store   *Store
 	db      *sql.Tx
-	summary *summary
+	opened  // as it is after the changes made so far
 	changed bool
 	// err is the first failure. After it, SQLite may have undone all changes, and would save later ones
 	// immediately. So nothing more is allowed.
@@ -117,12 +118,12 @@ type Tx struct {
 }
 
 func (tx *Tx) reader() reader {
-	return reader{tx.db, tx.store.recordKey, tx.summary}
+	return reader{tx.db, tx.recordKey, tx.summary}
 }
 
 func (tx *Tx) fail(err error) error {
 	if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrDamaged) {
-		tx.err = explain(tx.store.path, err)
+		tx.err = tx.store.explain(err)
 		return tx.err
 	}
 	return err
@@ -140,11 +141,11 @@ func (tx *Tx) Record(id ID) (Record, error) {
 // Records goes through all records that are not listed as damaged. Records can be changed meanwhile, and such
 // changes may or may not be seen.
 func (tx *Tx) Records() iter.Seq2[Record, error] {
-	return groupReader(func(number byte, files bool) ([]recordFields, error) {
+	return groupReader(func(number byte, class recordType) ([]recordFields, error) {
 		if tx.err != nil {
 			return nil, tx.err
 		}
-		records, err := tx.reader().group(tx.ctx, number, files)
+		records, err := tx.reader().group(tx.ctx, number, class)
 		return records, tx.fail(err)
 	}).records()
 }
@@ -160,7 +161,7 @@ func (tx *Tx) put(id ID, kind recordType, description string, content []byte) er
 		return err
 	}
 	version := tx.summary.Version
-	sealed, err := tx.store.recordKey.sealJSON(recordPlace(id), storedRecord{version, kind, description, content})
+	sealed, err := tx.recordKey.sealJSON(recordPlace(id), storedRecord{version, kind, description, content})
 	if err != nil {
 		return tx.fail(err)
 	}

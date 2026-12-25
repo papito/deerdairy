@@ -165,9 +165,10 @@ func lastNumber(t *testing.T, store *Store) int {
 	number := int(store.LastChange().Sub(testTime) / time.Second)
 	want := map[ID]string{{}: store.LastChange().UTC().String()}
 	if number > 0 {
-		want[largeRecord(number)] = fmt.Sprintf(`%d "" %s`, number+1, largeContent(number))
+		version := versionOf(t, store, largeRecord(number))
+		want[largeRecord(number)] = fmt.Sprintf(`%d "" %s`, version, largeContent(number))
 		for i := range 5 {
-			want[smallRecord(i)] = fmt.Sprintf(`%d "" "%d"`, number+1, number)
+			want[smallRecord(i)] = fmt.Sprintf(`%d "" "%d"`, version, number)
 		}
 	}
 	if got := everything(t, store); !maps.Equal(got, want) {

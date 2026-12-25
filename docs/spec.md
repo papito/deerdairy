@@ -162,7 +162,7 @@ The data folder is `~/Library/Application Support/<bundle ID>` on macOS, `%LOCAL
 
 | Table | Readable | Encrypted |
 |---|---|---|
-| `records` | Random 16-byte identifier | Version number and content, as JSON: an entry, tag, past version, attachment details, the settings kept in the journal, or the list of expected backups with their keys |
+| `records` | Random 16-byte identifier | Version number and content, as JSON: an entry, tag, past version, attachment details, the settings kept in the journal, the list of expected backups, or the keys of older copies |
 | `groups` | Number from 0 to 255 | Version number, and the identifier, record version and short description of every record whose identifier starts with that byte |
 | `top` | Nothing | Version number, the version of every group, the time of the writer's last change, and a checksum of the key slots |
 | `keys_a`, `keys_b` | Random journal identifier, format version, oldest app version that can open it, salt, Argon2id settings | The master key, locked with the passphrase and, if there is one, with the recovery key. The content version with the oldest app version that can open it, and the public key made from the recovery key |

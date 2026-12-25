@@ -48,11 +48,11 @@ func TestJournalFromTheFormatDocumentOpens(t *testing.T) {
 		changeDatabase(t, paths, `INSERT INTO `+table+` VALUES (?, ?, NULL, ?, ?)`, example(t, "header"),
 			exampleBytes(t, "locked with the passphrase key"), exampleBytes(t, "encrypted key slot body"), exampleBytes(t, "key slot checksum"))
 	}
-	id := ID(exampleBytes(t, "record identifier"))
-	changeDatabase(t, paths, `INSERT INTO records VALUES (?, ?)`, id[:], exampleBytes(t, "encrypted record"))
-	attachment := ID(exampleBytes(t, "attachment identifier"))
-	changeDatabase(t, paths, `INSERT INTO records VALUES (?, ?)`, attachment[:], exampleBytes(t, "encrypted attachment record"))
-	var record recordOfFile
+	id, attachment := ID(exampleBytes(t, "record identifier")), ID(exampleBytes(t, "attachment identifier"))
+	changeDatabase(t, paths, `INSERT INTO records VALUES (?, ?), (?, ?), (?, ?)`, id[:], exampleBytes(t, "encrypted record"),
+		attachment[:], exampleBytes(t, "encrypted attachment record"),
+		exampleBytes(t, "identifier of the record with older keys"), exampleBytes(t, "encrypted record with older keys"))
+	var record recordOf[storedFile]
 	if err := json.Unmarshal([]byte(example(t, "attachment record")), &record); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestJournalFromTheFormatDocumentOpens(t *testing.T) {
 	var groups []any
 	for number := range 256 {
 		// The document shows only the group that is not empty.
-		sealed := exampleKey(t, "summary key").seal(groupPlace(byte(number)), []byte(`{"version":1,"items":[]}`))
+		sealed := exampleKey(t, "summary key").seal(groupPlace(byte(number)), []byte(`{"version":2,"items":[]}`))
 		if number == 32 {
 			sealed = exampleBytes(t, "encrypted group 32")
 		}
@@ -78,7 +78,7 @@ func TestJournalFromTheFormatDocumentOpens(t *testing.T) {
 	if got := store.ContentVersion(); got != (ContentVersion{1, "1.0.0"}) || !store.LastChange().Equal(testTime) {
 		t.Errorf("content version %v, last changed at %v", got, store.LastChange())
 	}
-	want := map[ID]string{{}: testTime.UTC().String(), id: `2 "2026-12-24" {"text":"A quiet day."}`}
+	want := map[ID]string{{}: testTime.UTC().String(), id: `3 "2026-12-24" {"text":"A quiet day."}`}
 	if got := everything(t, store); !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
@@ -86,24 +86,33 @@ func TestJournalFromTheFormatDocumentOpens(t *testing.T) {
 	if damage := slices.Concat(damageOf(store), fullCheck(t, store)); damage != nil {
 		t.Errorf("damage %q", damage)
 	}
+	if keys, err := store.OlderKeyIDs(); err != nil || len(keys) != 1 || keys[0].String() != example(t, "identifier of the older master key") {
+		t.Errorf("older keys %v, %v", keys, err)
+	}
+	older := pathsIn(t.TempDir())
+	if err := createWith(older, exampleKey(t, "older master key")); err != nil {
+		t.Fatal(err)
+	}
+	openCopyOf(t, older, store)
 	save(t, store, NewID(), "still works")
 }
 
-type recordOfFile struct {
+type recordOf[T any] struct {
 	Version     int64      `json:"version"`
 	Type        recordType `json:"type"`
 	Description string     `json:"description"`
-	Content     storedFile `json:"content"`
+	Content     T          `json:"content"`
 }
 
 func TestStoredJSONMatchesTheFormatDocument(t *testing.T) {
 	for name, value := range map[string]any{
-		"header":            &header{},
-		"key slot body":     &keySlotBody{},
-		"record":            &storedRecord{},
-		"group 32":          &group{},
-		"top":               &top{},
-		"attachment record": &recordOfFile{},
+		"header":                 &header{},
+		"key slot body":          &keySlotBody{},
+		"record":                 &storedRecord{},
+		"group 32":               &group{},
+		"top":                    &top{},
+		"attachment record":      &recordOf[storedFile]{},
+		"record with older keys": &recordOf[olderKeys]{},
 	} {
 		if err := json.Unmarshal([]byte(example(t, name)), value); err != nil {
 			t.Errorf("%s: %v", name, err)

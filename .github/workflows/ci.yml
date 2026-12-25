@@ -36,7 +36,7 @@ jobs:
       - name: Check that a failing test is reported
         run: |
           printf 'package securestore\n\nimport "testing"\n\nfunc TestBroken(t *testing.T) { t.Fatal() }\n' > internal/securestore/broken_test.go
-          if out=$(go test ./... 2>&1); then echo "$out"; exit 1; fi
+          if out=$(go test -run '^TestBroken$' ./... 2>&1); then echo "$out"; exit 1; fi
           grep -e '--- FAIL: TestBroken' <<< "$out" || { echo "$out"; exit 1; }
           rm internal/securestore/broken_test.go
 

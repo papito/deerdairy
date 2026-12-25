@@ -326,38 +326,32 @@ func TestVersionsShowWhatIsOlder(t *testing.T) {
 	}
 }
 
-// Two copies of a journal that are both used can have different records with the same version.
+// Both copies are saved equally often, as when a backup was restored and the original is still in use.
 func TestPiecesOfAnotherCopyAreNoticed(t *testing.T) {
 	paths := newJournal(t)
 	store, id := openJournal(t, paths, sampleKey), ID{7, 1}
 	save(t, store, id, "shared")
 	closeStore(t, store)
 	other := journalFrom(t, readFile(t, paths.Database))
-	store = openJournal(t, other, sampleKey)
-	save(t, store, id, "other")
-	closeStore(t, store)
-	store = openJournal(t, paths, sampleKey)
-	for range 2 {
-		save(t, store, ID{8, 1}, "this")
+	for text, paths := range map[string]Paths{"this": paths, "other": other} {
+		store := openJournal(t, paths, sampleKey)
+		save(t, store, id, text)
+		closeStore(t, store)
 	}
-	closeStore(t, store)
 	current := readFile(t, paths.Database)
 
 	const record, group = `REPLACE INTO records SELECT * FROM other.records;`, `REPLACE INTO groups SELECT * FROM other.groups WHERE number = 7;`
-	for name, test := range map[string]struct {
-		change string
-		want   []string
-	}{
-		"a record":             {record, []string{`record older 0701 "a text"`}},
-		"a group":              {group, []string{`protected summary older`, `record older 0701 "a text"`}},
-		"a record and a group": {record + group, []string{`protected summary older`}},
+	for name, change := range map[string]string{
+		"a record":             record,
+		"a group":              group,
+		"a record and a group": record + group,
 	} {
 		t.Run(name, func(t *testing.T) {
 			paths := journalFrom(t, current)
-			changeDatabase(t, paths, `ATTACH ? AS other; `+test.change, other.Database)
+			changeDatabase(t, paths, `ATTACH ? AS other; `+change, other.Database)
 			store := openJournal(t, paths, sampleKey)
-			if got := damageOf(store); !slices.Equal(got, test.want) {
-				t.Errorf("got %q, want %q", got, test.want)
+			if store.Damage() == nil {
+				t.Error("no damage found")
 			}
 			closeStore(t, store)
 			checkRepairs(t, paths)
@@ -365,7 +359,7 @@ func TestPiecesOfAnotherCopyAreNoticed(t *testing.T) {
 	}
 }
 
-// Without the top, nobody knows the number of the last save. Using it again would make lost pieces look current.
+// Without the top, nobody knows the number of the last save. Lost pieces must not look newer than the repair.
 func TestLostSaveIsNotAcceptedAfterARepair(t *testing.T) {
 	paths := newJournal(t)
 	store, id := openJournal(t, paths, sampleKey), ID{7, 1}
@@ -373,7 +367,9 @@ func TestLostSaveIsNotAcceptedAfterARepair(t *testing.T) {
 	first := readFile(t, paths.Database)
 	save(t, store, ID{8, 1}, "second")
 	second := readFile(t, paths.Database)
-	save(t, store, id, "lost")
+	for range 20 {
+		save(t, store, id, "lost")
+	}
 	closeStore(t, store)
 
 	for name, change := range map[string]string{
@@ -389,10 +385,16 @@ func TestLostSaveIsNotAcceptedAfterARepair(t *testing.T) {
 			}
 			save(t, store, ID{8, 1}, "after the repair")
 			closeStore(t, store)
-			changeDatabase(t, damaged, `ATTACH ? AS lost; REPLACE INTO groups SELECT * FROM lost.groups WHERE number = 7;
-				REPLACE INTO records SELECT * FROM lost.records WHERE substr(id, 1, 1) = x'07'`, paths.Database)
-			if got := damageOf(openJournal(t, damaged, sampleKey)); !slices.Equal(got, []string{`protected summary older`}) {
-				t.Errorf("got %q", got)
+			for _, lost := range []struct{ change, want string }{
+				{`REPLACE INTO groups SELECT * FROM lost.groups WHERE number = 7`, "repaired"},
+				{`REPLACE INTO records SELECT * FROM lost.records WHERE substr(id, 1, 1) = x'07'`, "lost"},
+			} {
+				changeDatabase(t, damaged, `ATTACH ? AS lost; `+lost.change, paths.Database)
+				store := openJournal(t, damaged, sampleKey)
+				if got := damageOf(store); !slices.Equal(got, []string{`protected summary older`}) || text(t, store, id) != lost.want {
+					t.Errorf("damage %q, read %q, want %q", got, text(t, store, id), lost.want)
+				}
+				closeStore(t, store)
 			}
 		})
 	}

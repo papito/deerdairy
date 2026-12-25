@@ -30,6 +30,15 @@ func text(t *testing.T, store *Store, id ID) string {
 	return strings.Trim(string(record.Content()), `"`)
 }
 
+func versionOf(t *testing.T, store *Store, id ID) int64 {
+	t.Helper()
+	record, err := store.Record(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record.Version()
+}
+
 func quoted(text string) []byte { return fmt.Appendf(nil, "%q", text) }
 
 // everything returns everything a journal stores about its records, and when it last changed.
@@ -78,9 +87,9 @@ func TestChangesOfOneSaveAppearTogether(t *testing.T) {
 
 	want := map[ID]string{
 		{}:      "2026-12-25 03:15:00 +0000 UTC",
-		kept:    `2 "2026-12-24" {"text":"Snow."}`,
-		changed: `3 "2026-12-27" {"text":"Ice."}`,
-		added:   `3 "" null`,
+		kept:    fmt.Sprintf(`%d "2026-12-24" {"text":"Snow."}`, versionOf(t, store, kept)),
+		changed: fmt.Sprintf(`%d "2026-12-27" {"text":"Ice."}`, versionOf(t, store, changed)),
+		added:   fmt.Sprintf(`%d "" null`, versionOf(t, store, changed)),
 	}
 	if got := everything(t, store); !maps.Equal(got, want) {
 		t.Errorf("after saving: got %v, want %v", got, want)
@@ -91,7 +100,7 @@ func TestChangesOfOneSaveAppearTogether(t *testing.T) {
 	if got := everything(t, store); !maps.Equal(got, want) {
 		t.Errorf("after reopening: got %v, want %v", got, want)
 	}
-	if record, err := store.Record(changed); err != nil || record.Version() != 3 || record.ID() != changed {
+	if record, err := store.Record(changed); err != nil || record.ID() != changed || record.Version() <= versionOf(t, store, kept) {
 		t.Errorf("one record: %v, %v", record.Version(), err)
 	}
 	if _, err := store.Record(deleted); !errors.Is(err, ErrNotFound) {
@@ -348,6 +357,8 @@ func TestClosedStoreRefusesEverything(t *testing.T) {
 
 	_, recordErr := store.Record(id)
 	_, openErr := store.OpenFile(id)
+	_, keysErr := store.OlderKeyIDs()
+	_, copyErr := OpenCopy(t.Context(), newJournal(t), store)
 	_, writeErr := store.WriteFile(t.Context(), id, "", "", 0, strings.NewReader(""))
 	var filesErr error
 	for _, filesErr = range store.Files() {
@@ -364,6 +375,11 @@ func TestClosedStoreRefusesEverything(t *testing.T) {
 		"Files":             filesErr,
 		"CheckFiles":        store.CheckFiles(t.Context(), ID{}, func(ID, *Damage) { t.Error("checked a file") }),
 		"RemoveUnusedFiles": store.RemoveUnusedFiles(t.Context()),
+		"ChangePassphrase":  store.ChangePassphrase(t.Context(), sampleKey, Passphrase{}),
+		"SetRecoveryKey":    store.SetRecoveryKey(t.Context(), Passphrase{}, sampleKey),
+		"RemoveRecoveryKey": store.RemoveRecoveryKey(t.Context(), Passphrase{}),
+		"OlderKeyIDs":       keysErr,
+		"OpenCopy":          copyErr,
 	} {
 		if !errors.Is(err, ErrClosed) {
 			t.Errorf("%s: %v", name, err)

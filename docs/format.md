@@ -17,7 +17,7 @@ If there is a file `journal.db-journal` next to `journal.db`, a save is running 
 
 | Key | Where it comes from | What it encrypts |
 |---|---|---|
-| Master key | 32 random bytes | Nothing directly |
+| Master key | 32 random bytes. A change of the passphrase or recovery key [replaces it](#keys-of-older-copies) | Nothing directly |
 | Record key, summary key | [Derived from the master key](#keys-made-from-the-master-key) | Records, and the [protected summary](#protected-summary) with the body of the key slots |
 | File keys | 32 random bytes for each file, stored in its [record](#attachments) | One file in `attachments` |
 | Passphrase key | [Argon2id](#passphrase-key) | The master key |
@@ -125,7 +125,7 @@ CREATE TABLE records (id BLOB PRIMARY KEY, data BLOB NOT NULL) STRICT, WITHOUT R
 
 Every `data` column is an encrypted piece that contains one JSON object. The app opens only a database with exactly these tables and nothing else.
 
-All the examples below belong to one journal. It uses the keys above, has no recovery key, and contains one record and one attachment.
+All the examples below belong to one journal. It uses the keys above, has no recovery key, and contains one record, one attachment and the key of one older copy.
 
 ## Key slots
 
@@ -243,15 +243,15 @@ Each row of `records` has a random 16-byte identifier, and an encrypted piece of
 | Field | Meaning |
 |---|---|
 | `version` | The number of the [save](#versions) that wrote the record |
-| `type` | `record`. The records of files have [other types](#attachments) |
+| `type` | `record`. The records of [files](#attachments) and of [older keys](#keys-of-older-copies) have other types |
 | `description` | A short text that names the record if it is damaged. It can be empty |
 | `content` | Any JSON value. Its structure depends on the content version and is not described here |
 
 ```text
-record = {"version":2,"type":"record","description":"2026-12-24","content":{"text":"A quiet day."}}
-encrypted record = 303132333435363738393a3b07902763bd50b724dbd90f2a7eeeadc33fba6aee4a724dc2cdfd5a80b1c4aa36a190cb57
+record = {"version":3,"type":"record","description":"2026-12-24","content":{"text":"A quiet day."}}
+encrypted record = 303132333435363738393a3b07902763bd50b724dbd90f2b7eeeadc33fba6aee4a724dc2cdfd5a80b1c4aa36a190cb57
   a98966a2c8cbce026ceb32b5de4ce010c1731b61e566e3ceba4b351a49caa5b413e800bd1df6f50f45e5ad6792230d9f
-  d1120b148b4b8a25355d14a647ebb4ad68196da7b6a4
+  d1120b148b4bd24ee7acadca819c30bf869e251fc1de
 ```
 
 ## Attachments
@@ -279,17 +279,17 @@ The original file is split into pieces of 1 MiB (1,048,576 bytes). Only the last
 ```text
 attachment identifier = 20a1a2a3a4a5a6a7a8a9aaabacadaeaf
 content = Not really a photo.
-attachment record = {"version":2,"type":"file","description":"a photo","content":{"name":"lake.jpg","type":"image/jp
+attachment record = {"version":3,"type":"file","description":"a photo","content":{"name":"lake.jpg","type":"image/jp
   eg","size":19,"sha256":"e1e898d3a7a6549b6637ce6106732f1366f81be7e7a09b79128e33706eb83a98","file"
   :"c0c1c2c3c4c5c6c7c8c9cacbcccdcecf","key":"e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9f
   afbfcfdfeff"}}
-encrypted attachment record = b0b1b2b3b4b5b6b7b8b9babbafe3eb3e4c64d0f53546dadd277776d108a95a418c20eb7731ae8ed471d591dc865ba686
+encrypted attachment record = b0b1b2b3b4b5b6b7b8b9babbafe3eb3e4c64d0f53546dadc277776d108a95a418c20eb7731ae8ed471d591dc865ba686
   9d5f1d5ad817717a5920be24fe4c71578041a5c44653a55893f0cbe5c923dd2999e68ed5942af78676d9de9d8917d8bb
   8b49701f1b51e5c135a5bda6c66c7e500acdd8286413f1e41e23946f2cce9c5e96e38ae67ea5537d825e32d62437b844
   e86629ddc9c86bf22b3ed2c9af9ca0f07b4070589a36a1e38525402429487727289bf54a790b9fd4b43449e69e7375f0
   f9e1490b687d33740d165ed4ad73209796bcf6b98b02cd461a5ec5157455b6bfab16805da111d27af888080aa6652819
   b9df9bcd2701562646de7a6e02b7da286941748352fb3c023fca063c59ad22a3ce2a44dc74997236ff5cc8223ee0b60a
-  a805edd5459310177a518485711f0177d3092f684a43cc4d100cd5e9c58dd04ec5b90e8a669c9ca59e8a
+  a805edd5459310177a518485711f0177d3092f684a43cc4d100cf06894bdab76874ce83726fac2997ca6
 associated data of piece 0 of 1 = 000000000000000a66696c65207069656365000000000000001020a1a2a3a4a5a6a7a8a9aaabacadaeaf000000000000
   0008000000000000000000000000000000080000000000000001
 file on disk = d0d1d2d3d4d5d6d7d8d9dadb47a35da1647c357a12233be4709d2190c48d6b7e52b1f3cd7e8c3e3941616eefa5c95f
@@ -298,6 +298,32 @@ file on disk = d0d1d2d3d4d5d6d7d8d9dadb47a35da1647c357a12233be4709d2190c48d6b7e5
 A file in `attachments` never changes. If an attachment is replaced, the new file has another name and another key.
 
 The folder can contain files that no record refers to, for example because a save was interrupted, or because the file was still being read when it was deleted. They are not part of the journal. Neither are files whose name ends in `.tmp`, which can be incomplete.
+
+## Keys of older copies
+
+A change of the passphrase or recovery key makes a new master key. Everything in the database is encrypted again with the keys made from it, but the files in `attachments` stay the same. Copies of the journal from before the change, such as backups, still have the old master key, and open with the passphrase or recovery key from that time.
+
+So that the journal can read its older copies, it keeps the old master keys in one row of `records`. This row is encrypted like the others and has the same fields. Its `type` is `older keys`, and its description is empty. If there are no old master keys, there is no such row. Its `content` has one field:
+
+| Field | Meaning |
+|---|---|
+| `masterKeys` | A list of old master keys in hex, starting with the oldest |
+
+To read an older copy without its passphrase, try each of these keys as its master key. The right one decrypts the body of the copy's key slots. Then continue as with [any journal](#reading-a-journal), from step 3 on.
+
+Other records can say which copy needs which master key. For this, each master key has an identifier: the first 16 bytes of a key [made from it](#keys-made-from-the-master-key) with `deerdairy/v1/key-identifier` as `info`.
+
+```text
+older master key = fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0
+identifier of the older master key = b5870d7bd8db1ad5e1f785252834e1a6
+identifier of the record with older keys = 20f1f2f3f4f5f6f7f8f9fafbfcfdfeff
+record with older keys = {"version":2,"type":"older keys","description":"","content":{"masterKeys":["fffefdfcfbfaf9f8f7f6
+  f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0"]}}
+encrypted record with older keys = f0f1f2f3f4f5f6f7f8f9fafb4a108d8958e8da749aaed40ad3853c6c6df54da05115b842b1789a3d13294e289e2fbaa8
+  71dbfb7238b5a321ef972c5fdaeb862bce618b59b15428361b1ffa02340f22bdd2505e756d28b25ced985d4daa421b87
+  e4b869c4bb2d37dd8ac7996e973a0fed14d2604a1df1c44cb5ae5aa3d40821cace6e32e012b3b41a650bc68695cfec7f
+  b1bfb095a6ac3a550024ca7f663a5e850d08d9677891f1698317f03a
+```
 
 ## Protected summary
 
@@ -315,14 +341,17 @@ The protected summary lists every record. It shows when a record is missing or w
 A repair can rebuild a group from its records. A damaged record that is left in the journal then has `version` 0 in the group. No record has that version itself, so the two never match. Its `type` and `description` are empty if they are unknown.
 
 ```text
-group 32 = {"version":2,"items":[{"id":"202122232425262728292a2b2c2d2e2f","version":2,"type":"record","desc
-  ription":"2026-12-24"},{"id":"20a1a2a3a4a5a6a7a8a9aaabacadaeaf","version":2,"type":"file","descr
-  iption":"a photo"}]}
-encrypted group 32 = 808182838485868788898a8ba32bb136bbac069155ccd2ff02136e053ef409d885b257f34fcb6bff3678e721583847f0
-  6688cc5edf69b55e40074293544536a4dc86d6353955a12a0e44576e767d8f2ff668e9851145056b0ea98fce0946ba48
+group 32 = {"version":3,"items":[{"id":"202122232425262728292a2b2c2d2e2f","version":3,"type":"record","desc
+  ription":"2026-12-24"},{"id":"20a1a2a3a4a5a6a7a8a9aaabacadaeaf","version":3,"type":"file","descr
+  iption":"a photo"},{"id":"20f1f2f3f4f5f6f7f8f9fafbfcfdfeff","version":2,"type":"older keys","des
+  cription":""}]}
+encrypted group 32 = 808182838485868788898a8ba32bb136bbac069155ccd2fe02136e053ef409d885b257f34fcb6bff3678e721583847f0
+  6688cc5edf69b55e40074293544536a4dc86d6353955a12a0e44576e767d8f2ff668e9851144056b0ea98fce0946ba48
   2f9b44b6601e51c856158d180e63936b3196e2b6ce7f2bddfc997c089e9ca94f9b720a5367e443f3a4a30a45f568a308
-  7f8ad356438b327912bc05f24d177a4223c77073d308c8bd6f8fa02db44553aff7dfe61be959b4ff5c27e34d2f50262f
-  dc390c514fe2f521b54c12c688d7fb006eb742dee060acd78e6a56c5060c3bea5330d4733b0965cea57f64a0b8518639
+  7f8ad356438b327912bc05f24d177a4223c77073d308c8bd6f8fa02db44553aff7dfe61be959b5ff5c27e34d2f50262f
+  dc390c514fe2f521b54c12c688d7fb006eb742dee060acd78e6a56c5060c4aecbd54bc313fea79e6748cf57a30d004f2
+  8f53e74a66f09beac782fd64490d5dd9c06ffc03e00f8b4978a9ab734c7f0d9b741a9e156176029a0657c015c671dfdf
+  66fa93538296a9e370b4b1d5e08ec051568227926cb255088440265e4df9dd8792e63fccc8db65df807c65
 ```
 
 ### Top
@@ -337,35 +366,41 @@ encrypted group 32 = 808182838485868788898a8ba32bb136bbac069155ccd2ff02136e053ef
 | `keySlots` | The `checksum` column of the key slots, in hex. It is the same in both |
 
 ```text
-top = {"version":2,"groups":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1
-  ,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
-  ,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
-  ,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
-  ,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
-  ,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"lastChange":"2026-12-24T21:15:00-05:00"
+top = {"version":3,"groups":[2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2
+  ,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+  ,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+  ,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+  ,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+  ,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2],"lastChange":"2026-12-24T21:15:00-05:00"
   ,"keySlots":"f9ec8f9591237d0d146da0e4fa3789977616784c6f75d9d8b4781b124745f625"}
-encrypted top = 909192939495969798999a9b49de1ead89488edbe2e3bbc94123ecd2e8b4e1314ae175c350f963196b855433a0a33f36
-  22bcf699c83c25ca220e4ffe09eaa69f3973c1e56682aaf0291e37843febbba3509336c654d788a9eb5757e78a417f3d
-  34fb82e55b46ea58f522c4f4aab02857b18291d27c6ebf27505e489d709db9558ce063914ebd75078b6c5eeb2f0f7672
-  9ac035c085d1c8bb651eabd910b87a227e9fce260d405720b9097219ba6a9389976db02cbe6998bb1497c79e3c8226f8
-  2e2034df4b6b3fc203095544ea63ae262e6062ed2430871dee220cf85c0b7281d32d703b57f5f8d5f58c58aa7a311fe8
-  7dd667549508dde454a9288e8da191a767f09216b366b1d673df79f288b8fede1b4c85bd6d4c424ab603cc0f8140182f
-  5aea6fd3b58fa951bb8d6637249da73ae64a93b1b73b9c4ba540ed2b0c3a1e0bcdd4023e660b8790ee8f320f5fafa1a6
-  ae2384d7f8f95d5805b4672a5dda3e5964504a4375810c45742a1eca17ba6eb53d0e42b84e890bfa8df7fd87112c58a5
-  cce38c85dca7c4a743ec4eb62e29f4d2a5acdfc0e894d42acc416ead30c849e647f11e7be738a86892f9b76838f6b545
-  27dd4eb911c88c0555b78e6a2719ee3cc6c1fcc9d3ae5160971edb46e6829b5045e9bc71dec218e6abf20178780cc34f
-  5e0658acdebb2884201bce7fb6e034dceeaef5fcf9e5a6f730c8a30b13df655093907c59ec824a319e325239e1fe7b28
-  57d737483bb47dcc7f1838b987d525bb370ac831b9f02256eea8b3ef2fe37e96b933315a26c63a8b73d75fd529e18720
+encrypted top = 909192939495969798999a9b49de1ead89488edbe2e3bbc84123ecd2e8b4e1314ae175c050fa631a6b865430a0a03f35
+  22bff69ac83f25c9220d4ffd09e9a69c3970c1e66681aaf3291d37873fe8bba0509036c554d488aaeb5457e48a427f3e
+  34f882e45b45ea5bf521c4f7aab32854b18191d17c6dbf24505d489e709eb9568ce363924ebe75048b6f5ee82f0c7671
+  9ac335c385d2c8b8651dabda10bb7a217e9cce250d435723b90a721aba69938a976eb02fbe6a98b81494c79d3c8126fb
+  2e2334dc4b683fc1030a5547ea60ae252e6362ee2433871eee210cfb5c087282d32e703857f6f8d6f58f58a97a321feb
+  7dd56757950bdde754aa288d8da291a467f39215b365b1d573dc79f188bbfedd1b4f85be6d4f4249b600cc0c8143182c
+  5ae96fd0b58ca952bb8e6634249ea739e64993b2b7389c48a543ed280c391e08cdd7023d66088793ee8c320c5faca1a5
+  ae2084d4f8fa5d5b05b767295dd93e5a64534a4075820c4674291ec917b96eb63d0d42bb4e8a0bf98df4fd84112f58a6
+  cce08c86dca4c4a443ef4eb52e2af4d1a5afdfc3e897d429cc426eae30cb49e547f21e78e73ba86b92fab76b38f5b546
+  27de4eba11cb8c0655b48e69271aee3fc6c2fccad3ad5163971ddb45e6819b5345eabc72dec118e5abf1017b780fc34c
+  5e0558afdeb828872018ce7cb6e334dfeeadf5fff9e6a6f430cba30813dc655393937c5aec814a329e31523ae1fd7b2b
+  57d4374b3bb77dcf7f1b38ba87d625b83709c831b9f02256eea8b3ef2fe37e96b933315a26c63a8b73d75fd529e18720
   199b9340342c9825896742d6c74c42417ce0423d168978a88f9d3edd822c7a7be02ba58337bc28f2a3697b1d58935f6e
-  010890587d27844038e558b15803977aa646feb41075a8fbe8ff5d6072c254149b5dfa890d13f4179de5f4c93b2b3eda
-  5b0c344fc7c3d3ab51cce6
+  010890587d27844038e558b15803977aa646feb41075a8fbe8ff5d6072c254149b5dfa890d13f4179de5f4c32e67a51d
+  ea74ce272228c79dce1bba
 ```
 
 ### Versions
 
-Creating a journal is save number 1, and every later save adds 1. A save gives its number to `top` and to every record and group it writes. When a save writes or deletes a record, it also writes the record's group and `top`, in the same transaction.
+Every save has a number. Creating a journal is save number 1. Each later save adds a random step between 1 and 2^24 (16,777,216) to the last number. The examples use 1, 2 and 3 to stay short.
 
-If `top` was missing, damaged or older than another piece, nobody knows the number of the last save. The number of the repair is then the highest version in any piece that can be decrypted, plus 2^32 + 1, so that no number is used twice.
+A save gives its number to `top` and to every record and group it writes. When a save writes or deletes a record, it also writes the record's group and `top`, in the same transaction. A change of the passphrase or recovery key writes everything, but gives its number only to `top`, all groups and the record with the [older keys](#keys-of-older-copies). All other records keep their versions, because their content stays the same.
+
+The steps are random because two saves can start from the same number. This happens if a backup is restored while the original is still used somewhere, or if a save fails and is tried again. If every step were 1, both saves would have the same number, and nobody would notice if a piece from one replaced a piece from the other. With random steps, the chance that two such pieces have the same number is at most 1 in 16 million.
+
+All numbers stay below 2^53, because many JSON readers are not exact above that. This is enough for about a billion saves.
+
+If `top` was missing, damaged or older than another piece, nobody knows the number of the last save. A repair then starts from the highest version in any piece that can be decrypted, plus 2^40, and adds its random step to that. Its number is then higher than those of the lost saves, so none of their pieces can look newer.
 
 ## Reading a journal
 
@@ -381,6 +416,7 @@ If all of this is true, nothing except a key slot you ignored was changed, remov
 
 If something does not match, each piece that can be decrypted is still genuine, but it could be an old one. The versions show which pieces are older:
 
+- If the two key slots give different master keys, one of them is from before a change of the passphrase or recovery key. Use the one that decrypts the piece with the highest version.
 - `top` is older if a group or record has a higher version than `top`. If `top` cannot be decrypted, leave out the comparisons with it below.
 - A group is older if its version differs from the one `top` lists for it and is not higher than the version of `top` itself. It is also older if one of its records has a higher version than both the group and `top`.
 - If a group cannot be decrypted, use all of its records that can be. If a group is older, also use its records that were saved later. Their version is higher than that of the group and, if `top` lists the group with exactly the version it has, also higher than that of `top`.

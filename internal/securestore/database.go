@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -36,7 +37,7 @@ const keySlotColumns = `(header TEXT NOT NULL, by_passphrase BLOB NOT NULL, by_r
 // settings are part of the URL because database/sql can replace the connection at any time. The pages are
 // large because records are stored inside the index of their identifiers, which wastes much space with
 // small pages.
-const settings = "mode=rw&_txlock=immediate" +
+const settings = "&_txlock=immediate" +
 	"&_pragma=page_size(32768)" +
 	"&_pragma=journal_mode(DELETE)" +
 	"&_pragma=synchronous(EXTRA)" +
@@ -44,7 +45,29 @@ const settings = "mode=rw&_txlock=immediate" +
 	"&_pragma=secure_delete(ON)" +
 	"&_pragma=temp_store(MEMORY)"
 
-func openDatabase(path string) (*sql.DB, error) {
+func openDatabase(path string) (*sql.DB, error) { return connect(path, "rw") }
+
+// openForReading makes sure that SQLite neither changes the database nor makes files next to it.
+func openForReading(path string) (*sql.DB, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	header := make([]byte, 20)
+	_, err = file.ReadAt(header, 0)
+	_ = file.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	// These two bytes say which features a program needs for writing and for reading. 2 means a write-ahead log, for
+	// which SQLite makes files even if it only reads. If forWriting is above 2, SQLite cannot write to the database.
+	if forWriting, forReading := header[18], header[19]; forWriting > 2 || forReading > 1 {
+		return nil, ErrUnreadable
+	}
+	return connect(path, "ro")
+}
+
+func connect(path, mode string) (*sql.DB, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
@@ -56,7 +79,7 @@ func openDatabase(path string) (*sql.DB, error) {
 	if !strings.HasPrefix(path, "/") { // C:/...
 		path = "/" + path
 	}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: settings}).String())
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + settings}).String())
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +161,7 @@ var atStep = func() {}
 
 // explain makes errors from SQLite and the operating system recognizable, and removes file names
 // because errors are logged.
-func explain(database string, err error) error {
+func explain(database string, readOnly bool, err error) error {
 	var sqliteErr *sqlite.Error
 	if !errors.As(err, &sqliteErr) {
 		return explainFileError(err)
@@ -150,10 +173,16 @@ func explain(database string, err error) error {
 	case sqlite3.SQLITE_FULL:
 		return fmt.Errorf("%w: %w", ErrDiskFull, err)
 	case sqlite3.SQLITE_READONLY:
+		if readOnly { // an interrupted save would have to be undone first
+			return fmt.Errorf("%w: %w", ErrUnreadable, err)
+		}
 		return fmt.Errorf("%w: %w", ErrNoPermission, err)
 	case sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR:
 		// SQLite does not say why it could not open, write or delete a file.
-		cause := explainFileError(tryWriting(database + "-test"))
+		var cause error
+		if !readOnly {
+			cause = explainFileError(tryWriting(database + "-test"))
+		}
 		if cause == nil && sqliteErr.Code()&0xff == sqlite3.SQLITE_CANTOPEN {
 			cause = ErrNoPermission
 		}
