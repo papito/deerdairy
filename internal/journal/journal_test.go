@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,35 +17,57 @@ import (
 )
 
 var (
-	recoveryKey = securestore.NewRecoveryKey()
-	now         = time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	recoveryKey, _ = securestore.ParseRecoveryKey("VT9C-960W-YZZG-D1QQ-NQBC-8KF0-DZ0N")
+	now            = time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 )
 
 func pathsIn(folder string) securestore.Paths {
 	return securestore.Paths{Database: filepath.Join(folder, "journal", "journal.db"), Attachments: filepath.Join(folder, "journal", "attachments")}
 }
 
-func newJournal(t *testing.T) securestore.Paths {
-	t.Helper()
+// empty is the database of a new journal. Making the key from its passphrase takes time, so all tests start with copies of it.
+var empty = sync.OnceValues(func() ([]byte, error) {
+	folder, err := os.MkdirTemp("", "")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(folder) }()
 	passphrase, err := journal.ChoosePassphrase("a quiet passphrase")
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	paths := pathsIn(t.TempDir())
-	j, err := journal.Create(t.Context(), paths, passphrase, &recoveryKey, now)
+	paths := pathsIn(folder)
+	j, err := journal.Create(context.Background(), paths, passphrase, &recoveryKey, now)
+	if err == nil {
+		err = j.Close()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(paths.Database)
+})
+
+func newJournal(t *testing.T) securestore.Paths {
+	t.Helper()
+	database, err := empty()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := j.Settings().LockAfter(); got != 10*time.Minute {
-		t.Errorf("a new journal locks after %v", got)
+	return journalWith(t, t.TempDir(), database)
+}
+
+func journalWith(t *testing.T, folder string, database []byte) securestore.Paths {
+	t.Helper()
+	paths := pathsIn(folder)
+	if err := errors.Join(os.MkdirAll(paths.Attachments, 0o700), os.WriteFile(paths.Database, database, 0o600)); err != nil {
+		t.Fatal(err)
 	}
-	closeJournal(t, j)
 	return paths
 }
 
 func open(t *testing.T, paths securestore.Paths) *journal.Journal {
 	t.Helper()
-	j, err := journal.Open(t.Context(), paths, recoveryKey)
+	j, err := journal.Open(t.Context(), paths, recoveryKey, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +168,6 @@ func TestSettingsThatAreNotOfferedAreRefused(t *testing.T) {
 }
 
 func TestUnusableSettingsDoNotStopTheJournalFromOpening(t *testing.T) {
-	start := newJournal(t)
 	for name, contents := range map[string][]string{
 		"other records":           {`"Only a text"`, `null`, `[]`, `{}`, `{"kind":1}`, `{"kind":"something else","lockAfterMinutes":5}`},
 		"a time that is too long": {`{"kind":"settings","lockAfterMinutes":100000}`},
@@ -153,10 +175,7 @@ func TestUnusableSettingsDoNotStopTheJournalFromOpening(t *testing.T) {
 		"a time of another type":  {`{"kind":"settings","lockAfterMinutes":"5"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			paths := pathsIn(t.TempDir())
-			if err := os.CopyFS(filepath.Dir(paths.Database), os.DirFS(filepath.Dir(start.Database))); err != nil {
-				t.Fatal(err)
-			}
+			paths := newJournal(t)
 			useStore(t, paths, func(store *securestore.Store) error {
 				return store.Update(t.Context(), now, func(tx *securestore.Tx) (err error) {
 					for _, content := range contents {
@@ -216,7 +235,7 @@ func TestFailureToOpenLeavesNothingOpen(t *testing.T) {
 		"wrong recovery key": {t.Context(), securestore.NewRecoveryKey(), securestore.ErrWrongSecret},
 		"stopped":            {stopped, recoveryKey, context.Canceled},
 	} {
-		if _, err := journal.Open(test.ctx, paths, test.secret); !errors.Is(err, test.want) {
+		if _, err := journal.Open(test.ctx, paths, test.secret, now); !errors.Is(err, test.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 		disktest.CheckNothingOpen(t, filepath.Dir(paths.Database))

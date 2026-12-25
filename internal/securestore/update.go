@@ -82,7 +82,7 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 	if err := tx.summary.write(ctx, db, tx.summaryKey); err != nil {
 		return s.explain(err)
 	}
-	err = db.Commit()
+	err = commit(db)
 	if err == nil && target != s.db {
 		err = s.replaceDatabase(target)
 	}
@@ -137,6 +137,9 @@ type Tx struct {
 func (tx *Tx) reader() reader {
 	return reader{tx.db, tx.recordKey, tx.summary}
 }
+
+// Version is the number of this save. Every record that is written in this save gets the same number: see [Record.Version].
+func (tx *Tx) Version() int64 { return tx.summary.Version }
 
 func (tx *Tx) fail(err error) error {
 	if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrDamaged) {

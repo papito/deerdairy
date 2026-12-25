@@ -102,7 +102,7 @@ func (a *App) CreateJournal(ctx context.Context, passphrase journal.ChosenPassph
 // quitting begins meanwhile, it fails with ErrLocked or ErrQuitting.
 func (a *App) Unlock(ctx context.Context, secret securestore.Secret) (*Handle, error) {
 	return a.open(ctx, func(ctx context.Context) (*journal.Journal, error) {
-		return journal.Open(ctx, a.journalPaths(), secret)
+		return journal.Open(ctx, a.journalPaths(), secret, a.now())
 	}, func(ctx context.Context, h *Handle) error {
 		if err := h.Use(ctx, func(ctx context.Context, j *journal.Journal) error { return j.CheckSecret(ctx, secret) }); err != nil {
 			return err

@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
@@ -77,7 +78,7 @@ func (s speed) String() string {
 	round := func(d time.Duration) time.Duration { return d.Round(100 * time.Microsecond) }
 	return fmt.Sprintf(`%d entries and %d past versions on %s/%s with %d processors
 Turn the passphrase into a key: %v
-Check all records:              %v (limit %v)
+Check and read all records:     %v (limit %v)
 Save an entry:                  %v (limit %v), slowest %v
 Flush a new file to the disk:   %v on average (a save needs up to %d flushes)
 Change the passphrase:          %v
@@ -101,7 +102,7 @@ func measure(ctx context.Context, folder string) (found speed, err error) {
 	defer func() { err = errors.Join(err, store.Close()) }()
 	open := func(secret securestore.Secret) func() error {
 		return func() error {
-			opened, err := securestore.Open(ctx, paths, secret)
+			opened, err := journal.Open(ctx, paths, secret, time.Now())
 			if err != nil {
 				return err
 			}
@@ -118,7 +119,11 @@ func measure(ctx context.Context, folder string) (found speed, err error) {
 	if err := store.Update(ctx, time.Now(), func(tx *securestore.Tx) error {
 		for i := range ids {
 			ids[i] = securestore.NewID()
-			if err := tx.Put(ids[i], "2026-12-24", text()); err != nil {
+			content := entry()
+			if i >= entries {
+				content = pastVersion(ids[i-entries])
+			}
+			if err := tx.Put(ids[i], "2026-12-24", content); err != nil {
 				return err
 			}
 		}
@@ -132,7 +137,7 @@ func measure(ctx context.Context, folder string) (found speed, err error) {
 	}
 	save := func() error {
 		return store.Update(ctx, time.Now(), func(tx *securestore.Tx) error {
-			return tx.Put(ids[rand.IntN(len(ids))], "2026-12-24", text())
+			return tx.Put(ids[rand.IntN(entries)], "2026-12-24", entry())
 		})
 	}
 	if err := repeat(100, task{&found.save, save}, task{&found.flush, func() error { return flushNewFile(folder) }}); err != nil {
@@ -180,12 +185,20 @@ func repeat(times int, tasks ...task) error {
 	return nil
 }
 
-func text() []byte {
+func entry() []byte {
+	return fmt.Appendf(nil, `{"kind":"entry","date":"2026-%02d-%02d","created":"2026-12-24T21:15:00-05:00",%s}`, 1+rand.IntN(12), 1+rand.IntN(28), written())
+}
+
+func pastVersion(entry securestore.ID) []byte {
+	return fmt.Appendf(nil, `{"kind":"past version","entry":"%s","kept":%q,%s}`, entry, time.Now().Format(time.RFC3339), written())
+}
+
+func written() []byte {
 	words := strings.Fields("a quiet day at the lake with three herons and rain on the roof while we drink tea and wait for friends from the city")
-	content := []byte(`"`)
+	content := []byte(`"text":"`)
 	for range averageWords/3 + rand.IntN(averageWords*4/3) {
 		content = append(content, words[rand.IntN(len(words))]...)
 		content = append(content, ' ')
 	}
-	return append(content, '"')
+	return append(content, `","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-24T21:15:00-05:00"`...)
 }

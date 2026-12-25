@@ -6,21 +6,44 @@
       "id": "00000000000000000000000000000001",
       "description": "2026-12-23",
       "content": {
-        "text": "A quiet day at the lake.\n\nThree herons."
+        "kind": "entry",
+        "date": "2026-12-23",
+        "created": "2026-12-23T20:05:11.25-05:00",
+        "text": "A *quiet* day at the lake.\n\nThree herons.",
+        "dialect": "commonmark-0.31.2+strikethrough+tasklist",
+        "tags": [],
+        "attachments": [
+          "00000000000000000000000000000002"
+        ],
+        "edited": "2026-12-23T20:05:11.25-05:00"
       }
     },
     {
       "id": "7f010000000000000000000000000000",
       "description": "2026-12-24",
       "content": {
-        "text": "To be continued"
+        "kind": "entry",
+        "date": "2026-12-24",
+        "created": "2026-12-24T21:10:00-05:00",
+        "text": "To be continued",
+        "dialect": "commonmark-0.31.2+strikethrough+tasklist",
+        "tags": [],
+        "attachments": [],
+        "edited": "2026-12-24T21:12:00-05:00"
       }
     },
     {
       "id": "c0010000000000000000000000000000",
       "description": "2026-12-24",
       "content": {
-        "text": "Deleted later"
+        "kind": "entry",
+        "date": "2026-12-24",
+        "created": "2026-12-24T21:15:00-05:00",
+        "text": "Deleted for good later",
+        "dialect": "commonmark-0.31.2+strikethrough+tasklist",
+        "tags": [],
+        "attachments": [],
+        "edited": "2026-12-24T21:15:00-05:00"
       }
     }
   ],

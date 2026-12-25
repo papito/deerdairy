@@ -3,12 +3,15 @@ package main
 import (
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
+	entries "github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
@@ -114,5 +117,44 @@ func TestSampleJournalHasTheExpectedContent(t *testing.T) {
 	}
 	if keys, err := current.OlderKeyIDs(); err != nil || len(keys) != 2 {
 		t.Errorf("got %d keys of older copies, want 2 (%v)", len(keys), err)
+	}
+}
+
+func TestTheAppUnderstandsTheSample(t *testing.T) {
+	copied := t.TempDir()
+	if err := os.CopyFS(copied, os.DirFS(filepath.Join(folder, "journal"))); err != nil {
+		t.Fatal(err)
+	}
+	paths := securestore.Paths{Database: filepath.Join(copied, "journal.db"), Attachments: filepath.Join(copied, "attachments")}
+	opened, err := entries.Open(t.Context(), paths, recoveryKey, journal.LastChange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = opened.Close() }()
+	var found []string
+	for _, day := range []entries.Date{"2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26"} {
+		listed, err := opened.Day(day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range listed.Reveal() {
+			versions, err := opened.PastVersions(entry.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found = append(found, fmt.Sprintf("%s, %d past versions", string(day), len(versions.Reveal())))
+		}
+	}
+	deleted, err := opened.RecentlyDeleted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	notTold, err := opened.NotYetTold()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"2026-12-23, 0 past versions", "2026-12-24, 2 past versions", "2026-12-26, 0 past versions"}
+	if !slices.Equal(found, want) || len(deleted.Reveal()) != 1 || len(notTold) != 1 || opened.Settings().LockAfterMinutes != 30 {
+		t.Errorf("found %q, %d deleted, %d not told yet, %+v", found, len(deleted.Reveal()), len(notTold), opened.Settings())
 	}
 }

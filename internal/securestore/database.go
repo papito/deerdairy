@@ -185,6 +185,9 @@ func tablesOf(ctx context.Context, db querier) (tables []string, err error) {
 // atStep is called after each step of a change on disk. Tests replace it to act at that moment.
 var atStep = func() {}
 
+// commit ends a save. Tests replace it to make a save fail.
+var commit = (*sql.Tx).Commit
+
 // explain makes errors from SQLite and the operating system recognizable, and removes file names
 // because errors are logged.
 func explain(database string, readOnly bool, err error) error {

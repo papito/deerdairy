@@ -300,11 +300,56 @@ encrypted record = 303132333435363738393a3b07902763bd50b724dbd90f2b7eeeadc33fba6
 
 ### Content of the records
 
-This section describes content version 1. The content is an object, and its field `kind` says what it is. The [sample journal](format/sample-journal) has made-up records without a `kind`, which the app ignores.
+This section describes content version 1. The content is an object, and its field `kind` says what it is. The app ignores a record that has no known `kind`, or whose fields make no sense, and never changes it. Only a `settings` record that makes no sense is replaced when a setting is changed. The [sample journal](format/sample-journal) has some of these too.
 
 | `kind` | `description` | What it is |
 |---|---|---|
+| `entry` | The entry date | One piece of the journal, with its text, tags and attachments |
+| `past version` | `past version` | What an entry contained before an editing session, or before an older text was restored. It can also be a text from a browser tab that was out of date |
 | `settings` | `settings` | The settings that are kept in the journal. There is at most one such record, with a random identifier like any other. It does not exist until a setting is changed |
+
+Dates are written as `2026-12-24`. Times are RFC 3339 times with their offset from UTC.
+
+Both an `entry` and a `past version` have these fields:
+
+| Field | Meaning |
+|---|---|
+| `text` | The text, exactly as it was written. Line ends can be of any kind. It can be empty if there are tags or attachments |
+| `dialect` | How to read the text. It is always `commonmark-0.31.2+strikethrough+tasklist`: Markdown as in CommonMark 0.31.2, with strikethrough and task lists as in GitHub Flavored Markdown |
+| `tags` | A list with the identifiers of the tags, in hex |
+| `attachments` | A list with the identifiers of the [attachments](#attachments), in hex |
+| `edited` | When this content was last changed. The offset is that of the place where the writer was |
+| `writerNotTold` | `true` if this text was written in a browser tab that was out of date, and the app has not told the writer yet where it kept the text. Otherwise missing |
+
+An `entry` also has these fields:
+
+| Field | Meaning |
+|---|---|
+| `date` | The entry date: the day that the entry belongs to. The writer chooses it, and it can differ from the day in `created` |
+| `created` | When the entry was created. The offset is that of the place where the writer was. Entries of the same day are shown in this order |
+| `deleted` | When the entry was moved to Recently deleted. Missing if it is not there |
+
+A `past version` also has these fields:
+
+| Field | Meaning |
+|---|---|
+| `entry` | The identifier of the entry, in hex |
+| `kept` | When this became a past version |
+
+The app removes a deleted entry or a past version when it opens the journal at least 30 days after `deleted` or `kept`. A deleted entry stays until all its past versions can be removed too. Nothing is removed while the journal is damaged.
+
+```text
+content of a past version = {"kind":"past version","entry":"202122232425262728292a2b2c2d2e2f","kep
+  t":"2026-12-25T02:16:00Z","text":"A quiet day.","dialect":"commonmark-0.31.2+strikethrough+taskl
+  ist","tags":[],"attachments":[],"edited":"2026-12-24T21:15:00-05:00"}
+content of a past version from an out-of-date tab = {"kind":"past version","entry":"20212223242526
+  2728292a2b2c2d2e2f","kept":"2026-12-25T02:17:00Z","text":"A quiet day at home.","dialect":"commo
+  nmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-24T21:17:00-05
+  :00","writerNotTold":true}
+content of a deleted entry = {"kind":"entry","date":"2026-12-24","created":"2026-12-24T21:15:00-05
+  :00","text":"A quiet day at the lake.","dialect":"commonmark-0.31.2+strikethrough+tasklist","tag
+  s":[],"attachments":[],"edited":"2026-12-24T21:16:00-05:00","deleted":"2026-12-25T02:18:00Z"}
+```
 
 A `settings` record has these fields:
 

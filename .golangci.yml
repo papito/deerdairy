@@ -3,16 +3,10 @@ version: "2"
 linters:
   enable:
     - depguard
-    - err113
     - errorlint
     - nilerr
     - rowserrcheck
     - sqlclosecheck
-  exclusions:
-    rules:
-      # The log shows the text of errors that wrap no other, so err113 makes sure that this text is constant.
-      - linters: [err113]
-        text: 'errors\.New\(\\"[^"\\]*\\"\)"$'
   settings:
     depguard:
       rules:

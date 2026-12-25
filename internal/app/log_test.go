@@ -56,6 +56,8 @@ func TestLogsNeverShowContent(t *testing.T) {
 		"an error with content in it": {contentError{private}, `value=app_test\.contentError`},
 		"an error with a code":        {codeError{contentError{private}}, `value="app_test\.codeError 266"`},
 		"a program that is not found": {exec.Command(private).Start(), `value="executable file not found in`},
+		"an error of the app":         {securestore.ErrDamaged, `value="the journal is damaged"`},
+		"an unknown error":            {fmt.Errorf("no entry about the %s", private), `value=\*errors\.errorString`},
 		"an address in use":           {listenTwice(t), `value="[^"]*(in use|normally permitted)[^"]*"`},
 	} {
 		t.Run(name, func(t *testing.T) {

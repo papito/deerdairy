@@ -1,11 +1,16 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	stdlog "log"
 	"log/slog"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -14,6 +19,9 @@ import (
 	"sync"
 
 	"github.com/papito/deerdairy/internal/disk"
+	"github.com/papito/deerdairy/internal/journal"
+	"github.com/papito/deerdairy/internal/securestore"
+	"github.com/papito/deerdairy/internal/settings"
 )
 
 const (
@@ -34,7 +42,6 @@ type Log struct {
 
 // StartLog makes the top-level functions of slog write to a new Log. Messages wait in memory until it is opened. An
 // error is logged without any text that could quote a path or something the writer typed, so it is safe to log every error.
-// An error made with errors.New must have a constant text.
 func StartLog(level slog.Level) *Log {
 	log := &Log{}
 	slog.SetDefault(slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{
@@ -163,11 +170,29 @@ func logNumbers(folder string) (numbers []int, err error) {
 	return numbers, err
 }
 
+// constant lists the errors whose text is safe to log. errors.New and fmt.Errorf return the same type, so the type of an error
+// does not show whether its text can contain something private.
+var constant = []error{
+	ErrJournalOpen, ErrLocked, ErrQuitting, ErrRunning, errCrashed, errRunningFile,
+	disk.ErrInUse,
+	journal.ErrInvalidSave, journal.ErrInvalidSettings, journal.ErrPassphraseCommon, journal.ErrPassphraseRepeats,
+	journal.ErrPassphraseSequence, journal.ErrPassphraseTooShort,
+	securestore.ErrChangedElsewhere, securestore.ErrClosed, securestore.ErrDamaged, securestore.ErrDiskFull,
+	securestore.ErrJournalExists, securestore.ErrKeySlotsDamaged, securestore.ErrNoPermission, securestore.ErrNotFound,
+	securestore.ErrReadOnly, securestore.ErrUnreadable, securestore.ErrUnsure, securestore.ErrWrongSecret, securestore.ErrWrongSize,
+	settings.ErrUnreadable,
+	context.Canceled, exec.ErrNotFound, fs.ErrClosed, fs.ErrExist, fs.ErrInvalid, fs.ErrNotExist, fs.ErrPermission, io.EOF,
+	io.ErrUnexpectedEOF, net.ErrClosed, strconv.ErrRange, strconv.ErrSyntax,
+}
+
 // describe shows the text of an error only if it is known to be constant.
 func describe(err error) string {
+	if slices.Contains(constant, err) {
+		return err.Error()
+	}
 	kind := fmt.Sprintf("%T", err)
 	switch kind {
-	case "*errors.errorString", "syscall.Errno":
+	case "syscall.Errno":
 		return err.Error()
 	case "*fmt.wrapError", "*fs.PathError", "*os.LinkError", "*os.SyscallError", "*net.OpError", "*strconv.NumError", "*exec.Error":
 		return describe(errors.Unwrap(err))

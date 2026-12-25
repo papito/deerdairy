@@ -65,7 +65,7 @@ func newFile(id securestore.ID, description, name, mediaType string, replaceable
 }
 
 var (
-	firstDay = record{securestore.ID{0x00, 15: 0x01}, "2026-12-23", jsontext.Value(`{"text":"A quiet day at the lake.\n\nThree herons."}`)}
+	firstDay = record{securestore.ID{0x00, 15: 0x01}, "2026-12-23", jsontext.Value(`{"kind":"entry","date":"2026-12-23","created":"2026-12-23T20:05:11.25-05:00","text":"A *quiet* day at the lake.\n\nThree herons.","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":["00000000000000000000000000000002"],"edited":"2026-12-23T20:05:11.25-05:00"}`)}
 	postcard = newFile(securestore.ID{0x00, 15: 0x02}, "a postcard", "Grüße vom See 🏞.txt", "text/plain; charset=utf-8", false, []byte("Wish you were here.\n"))
 
 	olderCopy = contents{
@@ -73,8 +73,8 @@ var (
 		LastChange:     time.Date(2026, 12, 24, 21, 15, 0, 0, time.FixedZone("", -5*60*60)),
 		Records: []record{
 			firstDay,
-			{securestore.ID{0x7f, 1}, "2026-12-24", jsontext.Value(`{"text":"To be continued"}`)},
-			{securestore.ID{0xc0, 1}, "2026-12-24", jsontext.Value(`{"text":"Deleted later"}`)},
+			{securestore.ID{0x7f, 1}, "2026-12-24", jsontext.Value(`{"kind":"entry","date":"2026-12-24","created":"2026-12-24T21:10:00-05:00","text":"To be continued","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-24T21:12:00-05:00"}`)},
+			{securestore.ID{0xc0, 1}, "2026-12-24", jsontext.Value(`{"kind":"entry","date":"2026-12-24","created":"2026-12-24T21:15:00-05:00","text":"Deleted for good later","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-24T21:15:00-05:00"}`)},
 		},
 		Files: []file{
 			postcard,
@@ -88,8 +88,13 @@ var (
 		Records: []record{
 			firstDay,
 			{securestore.ID{0x20, 1}, "", jsontext.Value(`{"":"","numbers":[0,-2.5,9007199254740991],"others":[true,null,{},[]]}`)},
-			{securestore.ID{0x20, 2}, "Fähre → 日記 🦌", jsontext.Value(`{"text":"An accent of its own: e\u0301. A family: 👩‍👩‍👧. Music: 𝄞. Right to left: יום שקט.\r\n\tQuotes: \"' Backslash: \\ HTML: </script>&amp; Invisible: \u0000\u001f\u2028\ufeff"}`)},
-			{securestore.ID{0x7f, 1}, "2026-12-24", jsontext.Value(`{"text":"Continued, and finished."}`)},
+			{securestore.ID{0x20, 2}, "2026-12-26", jsontext.Value(`{"kind":"entry","date":"2026-12-26","created":"2026-12-25T00:30:00+01:00","text":"An accent of its own: e\u0301. A family: 👩‍👩‍👧. Music: 𝄞. Right to left: יום שקט.\r\n\tQuotes: \"' Backslash: \\ HTML: </script>&amp; Invisible: \u0000\u001f\u2028\ufeff","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-25T00:31:00+01:00"}`)},
+			{securestore.ID{0x20, 4}, "Fähre → 日記 🦌", jsontext.Value(`{"text":"A record that the app ignores"}`)},
+			{securestore.ID{0x30, 1}, "past version", jsontext.Value(`{"kind":"past version","entry":"7f010000000000000000000000000000","kept":"2026-12-25T07:20:00Z","text":"To be continued","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-24T21:12:00-05:00"}`)},
+			{securestore.ID{0x30, 2}, "past version", jsontext.Value(`{"kind":"past version","entry":"7f010000000000000000000000000000","kept":"2026-12-25T07:25:00Z","text":"To be continued tomorrow","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-25T08:25:00+01:00","writerNotTold":true}`)},
+			{securestore.ID{0x7f, 1}, "2026-12-24", jsontext.Value(`{"kind":"entry","date":"2026-12-24","created":"2026-12-24T21:10:00-05:00","text":"Continued, and finished.","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-25T08:20:00+01:00"}`)},
+			{securestore.ID{0x7f, 2}, "2026-12-25", jsontext.Value(`{"kind":"entry","date":"2026-12-25","created":"2026-12-25T08:28:00+01:00","text":"In Recently deleted","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-25T08:29:00+01:00","deleted":"2026-12-25T07:30:00Z"}`)},
+			{securestore.ID{0x90, 3}, "settings", jsontext.Value(`{"kind":"settings","lockAfterMinutes":30}`)},
 			{securestore.ID(bytes.Repeat([]byte{0xff}, 16)), "2026-12-25", jsontext.Value(`"Only a text"`)},
 		},
 		Files: []file{
