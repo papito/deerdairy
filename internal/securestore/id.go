@@ -1,6 +1,7 @@
 package securestore
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -17,6 +18,8 @@ func NewID() ID {
 func (id ID) String() string {
 	return hex.EncodeToString(id[:])
 }
+
+func (id ID) compare(other ID) int { return bytes.Compare(id[:], other[:]) }
 
 // ParseID accepts only the form String prints, so equal identifiers always have equal text.
 func ParseID(text string) (ID, error) {

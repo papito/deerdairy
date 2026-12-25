@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"iter"
+	"maps"
 	"slices"
 	"time"
 )
@@ -15,14 +16,19 @@ import (
 type summary struct {
 	top
 	groups [256]group
-	sealed []byte // top as it is in the database
+	sealed [][]byte // the rows of top as they are in the database
+
+	// If anything is damaged, the fields above are what a repair saves. Version 0 marks a group that
+	// was rebuilt, so a repair must write it.
+	damage  []Damage // everything but records
+	damaged map[ID]Damage
 }
 
 type top struct {
 	Version       int64      `json:"version"` // of the last save
 	GroupVersions [256]int64 `json:"groups"`
-	LastChange    time.Time  `json:"lastChange"`
-	KeySlots      hexBytes   `json:"keySlots"` // their checksum
+	LastChange    time.Time  `json:"lastChange,omitzero"` // zero if it is unknown
+	KeySlots      hexBytes   `json:"keySlots"`            // their checksum
 }
 
 // A group lists the records whose identifier has its number as the first byte.
@@ -39,7 +45,7 @@ type item struct {
 }
 
 func (g group) search(id ID) (index int, found bool) {
-	return slices.BinarySearchFunc(g.Items, id, func(i item, id ID) int { return bytes.Compare(i.ID[:], id[:]) })
+	return slices.BinarySearchFunc(g.Items, id, func(i item, id ID) int { return i.ID.compare(id) })
 }
 
 func (s *summary) find(id ID) (item, bool) {
@@ -51,14 +57,30 @@ func (s *summary) find(id ID) (item, bool) {
 	return group.Items[i], true
 }
 
+// count returns how many records can be read.
+func (s *summary) count() (count int) {
+	for _, group := range s.groups {
+		for _, i := range group.Items {
+			if _, damaged := s.damaged[i.ID]; !damaged {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func (s *summary) damageCount() int { return len(s.damage) + len(s.damaged) }
+
 // next returns a summary for the next save. It shares the items with this one, so put and remove copy them.
 func (s *summary) next() *summary {
 	next := *s
 	next.Version++
+	next.damaged = maps.Clone(s.damaged)
 	return &next
 }
 
 func (s *summary) put(i item) {
+	delete(s.damaged, i.ID)
 	index, found := s.groups[i.ID[0]].search(i.ID)
 	items := s.change(i.ID[0])
 	if found {
@@ -69,9 +91,11 @@ func (s *summary) put(i item) {
 }
 
 func (s *summary) remove(id ID) {
-	index, _ := s.groups[id[0]].search(id)
-	items := s.change(id[0])
-	*items = slices.Delete(*items, index, index+1)
+	delete(s.damaged, id)
+	if index, found := s.groups[id[0]].search(id); found {
+		items := s.change(id[0])
+		*items = slices.Delete(*items, index, index+1)
+	}
 }
 
 func (s *summary) change(number byte) *[]item {
@@ -85,6 +109,7 @@ func (s *summary) change(number byte) *[]item {
 // write saves the groups that changed in this save, and top.
 func (s *summary) write(ctx context.Context, tx *sql.Tx, k key) error {
 	for number, group := range s.groups {
+		s.GroupVersions[number] = group.Version
 		if group.Version != s.Version {
 			continue
 		}
@@ -95,44 +120,56 @@ func (s *summary) write(ctx context.Context, tx *sql.Tx, k key) error {
 		if _, err := tx.ExecContext(ctx, `REPLACE INTO groups (number, data) VALUES (?, ?)`, number, sealed); err != nil {
 			return err
 		}
-		s.GroupVersions[number] = group.Version
 	}
 	atStep()
-	var err error
-	if s.sealed, err = k.sealJSON(topPlace(), s.top); err != nil {
+	sealed, err := k.sealJSON(topPlace(), s.top)
+	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `REPLACE INTO top (rowid, data) VALUES (1, ?)`, s.sealed)
+	s.sealed = [][]byte{sealed}
+	_, err = tx.ExecContext(ctx, `DELETE FROM top; INSERT INTO top (data) VALUES (?)`, sealed)
 	atStep()
 	return err
 }
 
-func readTop(ctx context.Context, db querier, k key) (*summary, error) {
-	sealed, err := sealedTop(ctx, db)
+// sealedTop returns all rows of top. An intact journal has one.
+func sealedTop(ctx context.Context, db querier) (found [][]byte, err error) {
+	rows, err := db.QueryContext(ctx, `SELECT data FROM top`)
 	if err != nil {
 		return nil, err
 	}
-	s := &summary{sealed: sealed}
-	if k.openJSON(topPlace(), sealed, &s.top) != nil {
-		return nil, ErrDamaged
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		found = append(found, data)
 	}
-	return s, nil
+	return found, rows.Err()
 }
 
-func sealedTop(ctx context.Context, db querier) ([]byte, error) {
-	return readData(ctx, db, `SELECT data FROM top`)
-}
-
-func (s *summary) readGroup(ctx context.Context, db querier, k key, number byte) error {
-	sealed, err := readData(ctx, db, `SELECT data FROM groups WHERE number = ?`, number)
+// sealedGroups returns the groups by number, and how many rows have a number that no group has.
+func sealedGroups(ctx context.Context, db querier) (found map[int][]byte, strays int, err error) {
+	rows, err := db.QueryContext(ctx, `SELECT number, data FROM groups`)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
-	group := &s.groups[number]
-	if k.openJSON(groupPlace(number), sealed, group) != nil || group.Version != s.GroupVersions[number] {
-		return ErrDamaged
+	defer func() { _ = rows.Close() }()
+	found = make(map[int][]byte)
+	for rows.Next() {
+		var number int
+		var data []byte
+		if err := rows.Scan(&number, &data); err != nil {
+			return nil, 0, err
+		}
+		if number < 0 || number > 255 {
+			strays++
+		} else {
+			found[number] = data
+		}
 	}
-	return nil
+	return found, strays, rows.Err()
 }
 
 const typeRecord = "record"
@@ -162,7 +199,7 @@ func (r Record) Description() string { return r.value().Description }
 // Content is JSON.
 func (r Record) Content() []byte { return r.value().Content }
 
-// A reader returns only records that match the summary.
+// A reader returns only records that match the summary and are not listed as damaged.
 type reader struct {
 	db      querier
 	key     key
@@ -170,37 +207,44 @@ type reader struct {
 }
 
 func (r reader) record(ctx context.Context, id ID) (Record, error) {
+	if _, damaged := r.summary.damaged[id]; damaged {
+		return Record{}, ErrDamaged
+	}
 	item, found := r.summary.find(id)
 	if !found {
 		return Record{}, ErrNotFound
 	}
-	rows, err := r.rows(ctx, id, id)
+	sealed, err := readData(ctx, r.db, `SELECT data FROM records WHERE id = ?`, id[:])
 	if err != nil {
 		return Record{}, err
 	}
-	return r.open(item, rows[id])
+	return r.open(item, sealed)
 }
 
 func (r reader) group(ctx context.Context, number byte) ([]Record, error) {
-	first, last := ID{number}, ID(bytes.Repeat([]byte{0xff}, len(ID{})))
-	last[0] = number
-	rows, err := r.rows(ctx, first, last)
+	rows, err := r.rows(ctx, number)
 	if err != nil {
 		return nil, err
 	}
-	items := r.summary.groups[number].Items
-	records := make([]Record, len(items))
-	for i, item := range items {
-		if records[i], err = r.open(item, rows[item.ID]); err != nil {
+	var records []Record
+	for _, item := range r.summary.groups[number].Items {
+		if _, damaged := r.summary.damaged[item.ID]; damaged {
+			continue
+		}
+		record, err := r.open(item, rows[item.ID])
+		if err != nil {
 			return nil, err
 		}
+		records = append(records, record)
 	}
 	return records, nil
 }
 
-// rows returns encrypted records by identifier.
-func (r reader) rows(ctx context.Context, first, last ID) (map[ID][]byte, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, data FROM records WHERE id BETWEEN ? AND ?`, first[:], last[:])
+// rows returns the encrypted records of a group by identifier.
+func (r reader) rows(ctx context.Context, number byte) (map[ID][]byte, error) {
+	first, last := ID{number}, ID(bytes.Repeat([]byte{0xff}, len(ID{})))
+	last[0] = number
+	rows, err := r.db.QueryContext(ctx, `SELECT id, data FROM records WHERE id BETWEEN ? AND ? AND length(id) = 16`, first[:], last[:])
 	if err != nil {
 		return nil, err
 	}
@@ -210,9 +254,6 @@ func (r reader) rows(ctx context.Context, first, last ID) (map[ID][]byte, error)
 		var id, data []byte
 		if err := rows.Scan(&id, &data); err != nil {
 			return nil, err
-		}
-		if len(id) != len(ID{}) {
-			return nil, ErrDamaged
 		}
 		found[ID(id)] = data
 	}

@@ -12,7 +12,20 @@ import (
 // Update keeps either every change the function makes or none. None are kept if it returns an error or
 // panics, or if the context ends before the commit. The function must use only the Tx, because the Store is locked until
 // it returns. changedAt becomes the time of the writer's last change, unless it is zero.
+//
+// Update returns ErrDamaged while the journal is damaged.
 func (s *Store) Update(ctx context.Context, changedAt time.Time, change func(*Tx) error) error {
+	return s.save(ctx, changedAt, false, change)
+}
+
+// Repair is Update for a damaged journal. A damaged record is repaired by putting or deleting it, and otherwise
+// stays as it is. Any other damage is always repaired. The function can also change intact records, for
+// example if they refer to a deleted one. A repair does not count as a change by the writer.
+func (s *Store) Repair(ctx context.Context, change func(*Tx) error) error {
+	return s.save(ctx, time.Time{}, true, change)
+}
+
+func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, change func(*Tx) error) error {
 	start := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -30,12 +43,21 @@ func (s *Store) Update(ctx context.Context, changedAt time.Time, change func(*Tx
 	if err := s.settle(db); err != nil {
 		return err
 	}
+	before := s.summary.damageCount()
+	if before > 0 && !repair {
+		return ErrDamaged
+	}
 	tx := &Tx{ctx: ctx, store: s, db: db, summary: s.summary.next()}
 	if err := change(tx); err != nil {
 		return err
 	}
 	if tx.err != nil {
 		return tx.err
+	}
+	if len(tx.summary.damage) > 0 {
+		if err := tx.repairAllButRecords(); err != nil {
+			return explain(s.path, err)
+		}
 	}
 	if !tx.changed {
 		return nil
@@ -57,7 +79,27 @@ func (s *Store) Update(ctx context.Context, changedAt time.Time, change func(*Tx
 	}
 	atStep()
 	slog.Debug("saved", "took", time.Since(start))
+	if before > 0 {
+		slog.Info("repaired the journal", "damage before", before, "damage left", s.summary.damageCount())
+	}
 	return nil
+}
+
+func (tx *Tx) repairAllButRecords() error {
+	tx.changed = true
+	tx.summary.damage = nil
+	for number, group := range tx.summary.groups {
+		if group.Version == 0 {
+			tx.summary.change(byte(number))
+		}
+	}
+	if _, err := tx.db.ExecContext(tx.ctx, `DELETE FROM records WHERE length(id) != 16; DELETE FROM groups WHERE number NOT BETWEEN 0 AND 255`); err != nil {
+		return err
+	}
+	atStep()
+	err := tx.store.slot.write(tx.ctx, tx.db)
+	atStep()
+	return err
 }
 
 // Tx reads and changes records in one save. Reading sees the changes made so far.
@@ -77,14 +119,14 @@ func (tx *Tx) reader() reader {
 }
 
 func (tx *Tx) fail(err error) error {
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrDamaged) {
 		tx.err = explain(tx.store.path, err)
 		return tx.err
 	}
 	return err
 }
 
-// Record returns ErrNotFound if there is no such record.
+// Record returns ErrNotFound if there is no such record, and ErrDamaged if it is damaged.
 func (tx *Tx) Record(id ID) (Record, error) {
 	if tx.err != nil {
 		return Record{}, tx.err
@@ -93,8 +135,8 @@ func (tx *Tx) Record(id ID) (Record, error) {
 	return record, tx.fail(err)
 }
 
-// Records goes through all records. Records can be changed meanwhile, and such changes may or may
-// not be seen.
+// Records goes through all records that are not listed as damaged. Records can be changed meanwhile, and such
+// changes may or may not be seen.
 func (tx *Tx) Records() iter.Seq2[Record, error] {
 	return allGroups(func(number byte) ([]Record, error) {
 		if tx.err != nil {
@@ -130,7 +172,8 @@ func (tx *Tx) Delete(id ID) error {
 	if tx.err != nil {
 		return tx.err
 	}
-	if _, found := tx.summary.find(id); !found {
+	_, listed := tx.summary.find(id)
+	if _, damaged := tx.summary.damaged[id]; !listed && !damaged {
 		return ErrNotFound
 	}
 	if _, err := tx.db.ExecContext(tx.ctx, `DELETE FROM records WHERE id = ?`, id[:]); err != nil {

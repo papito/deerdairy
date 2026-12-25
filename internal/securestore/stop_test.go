@@ -264,3 +264,47 @@ func checkCreated(t *testing.T, paths Paths, finished bool) {
 	lastNumber(t, store)
 	closeStore(t, store)
 }
+
+func TestRepairStoppedAtAnyStepIsKeptCompletelyOrNotAtAll(t *testing.T) {
+	stopAtEachStep(t,
+		func(t *testing.T) Paths { return damagedJournal(t, false) },
+		func(t *testing.T, paths Paths) {
+			if err := openJournal(t, paths, sampleKey).Repair(t.Context(), func(tx *Tx) error {
+				return errors.Join(tx.Put(changedRecord, "", largeContent(2)), tx.Delete(missingRecord), tx.Delete(intactRecord))
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		func(t *testing.T, paths Paths, finished bool) {
+			store := openJournal(t, paths, sampleKey)
+			damage := damageOf(store)
+			_, err := store.Record(intactRecord)
+			before := len(damage) == 6 && err == nil
+			after := len(damage) == 2 && errors.Is(err, ErrNotFound)
+			if !after && (finished || !before) {
+				t.Errorf("damage %q, reading a dropped record: %v", damage, err)
+			}
+			closeStore(t, store)
+			checkRepairs(t, paths)
+		})
+}
+
+func TestRestoringAKeySlotStoppedAtAnyStep(t *testing.T) {
+	stopAtEachStep(t,
+		func(t *testing.T) Paths {
+			paths := newJournal(t)
+			save(t, openJournal(t, paths, sampleKey), intactRecord, "a text")
+			changeDatabase(t, paths, `UPDATE keys_a SET body = x''`)
+			return paths
+		},
+		func(t *testing.T, paths Paths) { openJournal(t, paths, sampleKey) },
+		func(t *testing.T, paths Paths, finished bool) {
+			for _, canBeRestored := range []bool{!finished, false} {
+				store := openJournal(t, paths, sampleKey)
+				if got := text(t, store, intactRecord); got != "a text" || store.Damage() != nil || store.KeySlotRestored() && !canBeRestored {
+					t.Errorf("got %q, damage %q, restored: %v", got, damageOf(store), store.KeySlotRestored())
+				}
+				closeStore(t, store)
+			}
+		})
+}

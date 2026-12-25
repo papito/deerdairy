@@ -281,6 +281,24 @@ func TestJournalCanBeUsedWhileReadingAllRecords(t *testing.T) {
 	}
 }
 
+func TestOpeningDuringASaveShowsTheJournalBeforeIt(t *testing.T) {
+	paths := newJournal(t)
+	store, id := openJournal(t, paths, sampleKey), NewID()
+	save(t, store, id, "before")
+	before := everything(t, store)
+	if err := store.Update(t.Context(), testTime.Add(time.Hour), func(tx *Tx) error {
+		if err := tx.Put(id, "", quoted("after")); err != nil {
+			return err
+		}
+		if got := everything(t, openJournal(t, paths, sampleKey)); !maps.Equal(got, before) {
+			t.Errorf("got %v, want %v", got, before)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSeveralGoroutinesCanUseTheStore(t *testing.T) {
 	paths := newJournal(t)
 	store, id := openJournal(t, paths, sampleKey), NewID()

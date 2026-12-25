@@ -65,6 +65,8 @@ type keySlotBody struct {
 }
 
 type keySlot struct {
+	problem Problem // if there is one, the other fields are empty
+
 	header        []byte // its exact bytes are authenticated by the other fields
 	byPassphrase  []byte
 	byRecoveryKey []byte // empty without a recovery key
@@ -152,7 +154,7 @@ func checksumOf(fields [][]byte) []byte {
 
 func (s keySlot) write(ctx context.Context, tx *sql.Tx) error {
 	for _, table := range []string{"keys_a", "keys_b"} {
-		_, err := tx.ExecContext(ctx, `REPLACE INTO `+table+` (rowid, header, by_passphrase, by_recovery_key, body, checksum) VALUES (1, ?, ?, ?, ?, ?)`,
+		_, err := tx.ExecContext(ctx, `DELETE FROM `+table+`; INSERT INTO `+table+` VALUES (?, ?, ?, ?, ?)`,
 			string(s.header), s.byPassphrase, s.byRecoveryKey, s.body, s.checksum())
 		if err != nil {
 			return err
@@ -161,23 +163,23 @@ func (s keySlot) write(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// keySlots are the rows of keys_a and keys_b. A damaged one is nil.
-type keySlots [2]*keySlot
+// keySlots are the rows of keys_a and keys_b.
+type keySlots [2]keySlot
 
-func (s keySlots) first() *keySlot {
-	if s[0] != nil {
+func (s keySlots) first() keySlot {
+	if s[0].problem == "" {
 		return s[0]
 	}
 	return s[1]
 }
 
 func (s keySlots) same() bool {
-	return s[0] != nil && s[1] != nil && bytes.Equal(s[0].checksum(), s[1].checksum())
+	return bytes.Equal(s[0].checksum(), s[1].checksum())
 }
 
-// readKeySlots returns at least one key slot. It refuses a journal with a newer format, whose tables
-// can be different.
-func readKeySlots(ctx context.Context, db *sql.DB, path string) (slots keySlots, err error) {
+// readKeySlots returns at least one key slot without a problem. It refuses a journal with a newer format,
+// whose tables can be different.
+func readKeySlots(ctx context.Context, db querier, path string) (slots keySlots, err error) {
 	tables, err := tablesOf(ctx, db)
 	if err != nil {
 		return slots, err
@@ -195,23 +197,23 @@ func readKeySlots(ctx context.Context, db *sql.DB, path string) (slots keySlots,
 	if !slices.Equal(tables, schema) {
 		return slots, ErrUnreadable
 	}
-	if slots.first() == nil {
+	if slots.first().problem != "" {
 		return slots, ErrKeySlotsDamaged
 	}
 	return slots, nil
 }
 
-// readKeySlot returns nil if the key slot is damaged. In every format, the first column is the header
-// and the last one is the checksum of all the others.
-func readKeySlot(ctx context.Context, db *sql.DB, table string) (*keySlot, error) {
+// readKeySlot relies on what is the same in every format: the first column is the header, and the last one is
+// the checksum of all the others.
+func readKeySlot(ctx context.Context, db querier, table string) (slot keySlot, err error) {
 	rows, err := db.QueryContext(ctx, `SELECT * FROM `+table)
 	if err != nil {
-		return nil, err
+		return slot, err
 	}
 	defer func() { _ = rows.Close() }()
 	columns, err := rows.Columns()
 	if err != nil {
-		return nil, err
+		return slot, err
 	}
 	values, targets := make([][]byte, len(columns)), make([]any, len(columns))
 	for i := range values {
@@ -220,27 +222,30 @@ func readKeySlot(ctx context.Context, db *sql.DB, table string) (*keySlot, error
 	count := 0
 	for ; rows.Next(); count++ {
 		if err := rows.Scan(targets...); err != nil {
-			return nil, err
+			return slot, err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return slot, err
 	}
 
+	if count == 0 {
+		return keySlot{problem: Missing}, nil
+	}
 	last := len(values) - 1
 	if count != 1 || !bytes.Equal(checksumOf(values[:last]), values[last]) {
-		return nil, nil
+		return keySlot{problem: Changed}, nil
 	}
 	var written version
 	if err := json.Unmarshal(values[0], &written); err != nil || !appVersion.MatchString(written.OldestApp) {
-		return nil, nil
+		return keySlot{problem: Changed}, nil
 	}
 	if written.FormatVersion > formatVersion {
-		return nil, &NewerVersionError{written.OldestApp}
+		return slot, &NewerVersionError{written.OldestApp}
 	}
 	var parsed header
 	if err := json.Unmarshal(values[0], &parsed); err != nil || len(values) != 5 || !parsed.valid() {
-		return nil, nil
+		return keySlot{problem: Changed}, nil
 	}
-	return &keySlot{values[0], values[1], values[2], values[3], parsed}, nil
+	return keySlot{"", values[0], values[1], values[2], values[3], parsed}, nil
 }

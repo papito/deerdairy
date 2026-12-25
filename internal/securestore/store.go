@@ -9,8 +9,10 @@ import (
 	"io/fs"
 	"iter"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,21 +35,27 @@ type Paths struct {
 }
 
 // Store is an open journal. Its methods can be called from several goroutines, but not from a
-// function given to Update.
+// function given to Update or Repair.
 type Store struct {
 	mu     sync.Mutex
 	closed bool
 	path   string
 	db     *sql.DB
 
-	header     header
+	opened
+	// unsure is a summary that may have been saved, because SQLite failed while finishing the save.
+	unsure *summary
+
+	keySlotRestored bool
+}
+
+// opened is what a passphrase or recovery key gives access to.
+type opened struct {
+	slot       keySlot
 	body       keySlotBody
 	recordKey  key
 	summaryKey key
-
-	summary *summary
-	// unsure is a summary that may have been saved, because SQLite failed while finishing the save.
-	unsure *summary
+	summary    *summary
 }
 
 // Create makes a new journal and opens it. It never replaces anything. If an earlier try was
@@ -166,89 +174,109 @@ func load(ctx context.Context, paths Paths, unlock func(keySlot) (key, error)) (
 	}()
 
 	s := &Store{path: paths.Database, db: db}
-	slots, err := readKeySlots(ctx, db, paths.Database)
+	onlyKeySlot, err := s.read(ctx, unlock)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.unlock(ctx, slots, unlock); err != nil {
+	if err := checkWriteVersion(ctx, db, paths.Database); err != nil {
 		return nil, err
 	}
-	if !slots.same() {
-		return nil, ErrDamaged
+	slog.Info("opened the journal", "records", s.summary.count(), "took", time.Since(start))
+	if damage := s.Damage(); damage != nil {
+		logDamage(damage)
 	}
-	count, err := s.check(ctx)
-	if err != nil {
-		return nil, err
+	if onlyKeySlot {
+		if err := s.Repair(ctx, func(*Tx) error { return nil }); err == nil {
+			s.keySlotRestored = true
+		} else if ctx.Err() != nil {
+			return nil, err
+		} else {
+			slog.Info("could not restore a key slot", "error", err)
+		}
 	}
-	slog.Info("opened the journal", "records", count, "took", time.Since(start))
 	return s, nil
 }
 
-func (s *Store) unlock(ctx context.Context, slots keySlots, unlock func(keySlot) (key, error)) error {
-	for _, slot := range slots {
-		if slot == nil {
-			continue
-		}
-		master, err := unlock(*slot)
-		if err == nil {
-			err = s.use(ctx, *slot, master)
-		}
-		if !errors.Is(err, ErrWrongSecret) {
-			return err
-		}
+// read reports whether the only damage is one key slot, and the other one is known to be current.
+func (s *Store) read(ctx context.Context, unlock func(keySlot) (key, error)) (onlyKeySlot bool, err error) {
+	// One transaction shows the journal as it is at one moment, even if another program is saving.
+	db, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, err
 	}
-	return ErrWrongSecret
+	defer func() { _ = db.Rollback() }()
+	slots, err := readKeySlots(ctx, db, s.path)
+	if err != nil {
+		return false, err
+	}
+	if err := checkStructure(ctx, db); err != nil {
+		return false, err
+	}
+	if err := s.unlock(ctx, db, slots, unlock); err != nil {
+		return false, err
+	}
+
+	intact := s.summary.damageCount() == 0 && s.slotIsCurrent()
+	s.checkKeySlots(slots)
+	return intact && s.summary.damageCount() > 0, nil
 }
 
-// use returns ErrDamaged if the protected summary does not belong to the key slot. The key slot could be
-// from an older copy of the journal and open with an old passphrase.
-func (s *Store) use(ctx context.Context, slot keySlot, master key) (err error) {
-	s.header = slot.parsed
-	s.recordKey, s.summaryKey = master.derive(forRecords), master.derive(forSummary)
-	if s.body, err = slot.open(s.summaryKey); err != nil {
-		return ErrDamaged
+// unlock tries both key slots if they differ. One could be from an older copy of the journal, and open with an
+// old passphrase.
+func (s *Store) unlock(ctx context.Context, db querier, slots keySlots, unlock func(keySlot) (key, error)) error {
+	failure := ErrKeySlotsDamaged
+	for i, slot := range slots {
+		if slot.problem != "" || i == 1 && slots.same() {
+			continue
+		}
+		master, err := unlock(slot)
+		if errors.Is(err, ErrWrongSecret) {
+			failure = err
+			continue
+		} else if errors.Is(err, ErrDamaged) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		found := opened{slot: slot, recordKey: master.derive(forRecords), summaryKey: master.derive(forSummary)}
+		if found.body, err = slot.open(found.summaryKey); err != nil {
+			continue
+		}
+		if found.summary, err = check(ctx, db, found.recordKey, found.summaryKey); err != nil {
+			return err
+		}
+		// The content version never goes down, so it shows which key slot is newer if the top does not.
+		if found.summary != nil && (s.summary == nil || found.slotIsCurrent() ||
+			!s.slotIsCurrent() && found.body.Number > s.body.Number) {
+			s.opened = found
+		}
 	}
-	if s.summary, err = readTop(ctx, s.db, s.summaryKey); err != nil {
-		return err
-	}
-	if !bytes.Equal(s.summary.KeySlots, slot.checksum()) {
-		return ErrDamaged
+	if s.summary == nil {
+		return failure
 	}
 	return nil
 }
 
-// check reads the whole journal and compares it with the protected summary.
-func (s *Store) check(ctx context.Context) (records int, err error) {
-	var result string
-	if err := s.db.QueryRowContext(ctx, `PRAGMA quick_check(1)`).Scan(&result); err != nil {
-		return 0, err
-	}
-	if result != "ok" {
-		return 0, ErrUnreadable
-	}
+func (o opened) slotIsCurrent() bool {
+	return bytes.Equal(o.summary.KeySlots, o.slot.checksum())
+}
 
-	for number := range s.summary.groups {
-		if err := s.summary.readGroup(ctx, s.db, s.summaryKey, byte(number)); err != nil {
-			return 0, err
+func (s *Store) checkKeySlots(slots keySlots) {
+	if s.summary.KeySlots == nil {
+		s.summary.KeySlots = s.slot.checksum()
+	}
+	for _, slot := range slots {
+		if slot.problem != "" {
+			s.summary.report(PartKeySlot, slot.problem)
+		} else if bytes.Equal(slot.checksum(), s.summary.KeySlots) {
+			continue
+		} else if _, err := slot.open(s.summaryKey); err == nil {
+			s.summary.report(PartKeySlot, Older)
+		} else {
+			s.summary.report(PartKeySlot, Changed)
 		}
-		group, err := s.reader().group(ctx, byte(number))
-		if err != nil {
-			return 0, err
-		}
-		records += len(group)
 	}
-
-	// The checks above do not notice extra rows.
-	var rows, groups, tops int
-	err = s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM records), (SELECT count(*) FROM groups), (SELECT count(*) FROM top)`).
-		Scan(&rows, &groups, &tops)
-	if err != nil {
-		return 0, err
-	}
-	if rows != records || groups != len(s.summary.groups) || tops != 1 {
-		return 0, ErrDamaged
-	}
-	return records, nil
+	s.summary.KeySlots = s.slot.checksum()
 }
 
 func (s *Store) reader() reader {
@@ -262,20 +290,34 @@ func (s *Store) settle(db querier) error {
 		return ErrClosed
 	}
 	sealed, err := sealedTop(context.Background(), db)
-	if err != nil && !errors.Is(err, ErrDamaged) {
+	if err != nil {
 		return explain(s.path, err)
 	}
-	if s.unsure != nil && bytes.Equal(sealed, s.unsure.sealed) {
+	if s.unsure != nil && slices.EqualFunc(sealed, s.unsure.sealed, bytes.Equal) {
 		s.summary = s.unsure
 	}
 	s.unsure = nil
-	if !bytes.Equal(sealed, s.summary.sealed) {
+	if !slices.EqualFunc(sealed, s.summary.sealed, bytes.Equal) {
 		return ErrChangedElsewhere
 	}
 	return nil
 }
 
-// Record returns ErrNotFound if there is no such record.
+// Damage lists what was wrong with the journal when it was opened and has not been repaired since. While there
+// is any, only Repair can change the journal.
+func (s *Store) Damage() []Damage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.settle(s.db) // a repair whose result was unknown may have been saved
+	records := slices.SortedFunc(maps.Values(s.summary.damaged), func(a, b Damage) int { return a.ID.compare(b.ID) })
+	return slices.Concat(s.summary.damage, records)
+}
+
+// KeySlotRestored tells whether one of the two key slots was damaged, and was restored from the other one when
+// the journal was opened.
+func (s *Store) KeySlotRestored() bool { return s.keySlotRestored }
+
+// Record returns ErrNotFound if there is no such record, and ErrDamaged if it is damaged.
 func (s *Store) Record(id ID) (Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -286,8 +328,8 @@ func (s *Store) Record(id ID) (Record, error) {
 	return record, explain(s.path, err)
 }
 
-// Records goes through all records. The journal can be used and changed meanwhile, and such
-// changes may or may not be seen. After an error there are no more records.
+// Records goes through all records that are not listed as damaged. The journal can be used and changed
+// meanwhile, and such changes may or may not be seen. After an error there are no more records.
 func (s *Store) Records() iter.Seq2[Record, error] {
 	return allGroups(s.group)
 }
@@ -302,11 +344,11 @@ func (s *Store) group(number byte) ([]Record, error) {
 	return records, explain(s.path, err)
 }
 
-func (s *Store) JournalID() ID { return s.header.Journal }
+func (s *Store) JournalID() ID { return s.slot.parsed.Journal }
 
 func (s *Store) ContentVersion() ContentVersion { return s.body.ContentVersion }
 
-// LastChange is when the writer last changed something.
+// LastChange is when the writer last changed something. It is zero if that is unknown because of damage.
 func (s *Store) LastChange() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()

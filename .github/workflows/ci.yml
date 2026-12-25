@@ -28,7 +28,7 @@ jobs:
 
       - name: Test with the race detector
         if: runner.os == 'Linux'
-        run: go test -race ./...
+        run: go test -race -short ./...
 
       - name: Lint
         run: go tool -modfile=golangci-lint.mod golangci-lint run

@@ -82,6 +82,25 @@ func TestOpeningWithoutPermission(t *testing.T) {
 	openJournal(t, paths, sampleKey)
 }
 
+func TestJournalInAReadOnlyFileCanBeRead(t *testing.T) {
+	paths := newJournal(t)
+	store, id := openJournal(t, paths, sampleKey), NewID()
+	save(t, store, id, "a text")
+	closeStore(t, store)
+	if err := os.Chmod(paths.Database, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(paths.Database, 0o600) }) // Windows deletes no read-only files
+
+	store = openJournal(t, paths, sampleKey)
+	if got := text(t, store, id); got != "a text" || store.Damage() != nil {
+		t.Errorf("got %q, damage %q", got, damageOf(store))
+	}
+	if err := store.Update(t.Context(), testTime, func(tx *Tx) error { return tx.Delete(id) }); !errors.Is(err, ErrNoPermission) {
+		t.Errorf("saving: %v", err)
+	}
+}
+
 // SQLite can report that a save failed at the end, although the save is in the database.
 func TestSaveThatFailsAtTheEnd(t *testing.T) {
 	for name, test := range map[string]struct {
@@ -126,6 +145,33 @@ func TestSaveThatFailsAtTheEnd(t *testing.T) {
 			checkUnchanged(t, paths, store, before)
 		})
 	}
+}
+
+func TestRepairThatTurnsOutToHaveBeenSaved(t *testing.T) {
+	paths := newJournal(t)
+	changeDatabase(t, paths, `DELETE FROM top`)
+	store := openJournal(t, paths, sampleKey)
+	letRead := func() {}
+	err := store.Repair(t.Context(), func(tx *Tx) error {
+		doAtSteps(t, func(step int) {
+			if step != 4 { // everything is written
+				return
+			}
+			if _, err := tx.db.Exec("COMMIT"); err != nil {
+				t.Error(err)
+			}
+			letRead = keepLocked(t, paths)
+		})
+		return nil
+	})
+	if err == nil || len(store.Damage()) != 1 {
+		t.Errorf("error %v, damage %q", err, damageOf(store))
+	}
+	letRead()
+	if got := damageOf(store); got != nil {
+		t.Errorf("damage %q", got)
+	}
+	save(t, store, NewID(), "still works")
 }
 
 // keepLocked stops the store from reading its database until the returned function is called.

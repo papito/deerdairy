@@ -64,6 +64,38 @@ func openDatabase(path string) (*sql.DB, error) {
 	return db, nil
 }
 
+// checkStructure does not look at the encrypted data. If the structure is broken, a save could overwrite records.
+func checkStructure(ctx context.Context, db querier) error {
+	var result string
+	if err := db.QueryRowContext(ctx, `PRAGMA integrity_check(1)`).Scan(&result); err != nil {
+		return err
+	}
+	if result != "ok" {
+		return ErrUnreadable
+	}
+	return nil
+}
+
+// checkWriteVersion notices a damaged file header that makes SQLite refuse every save, although it can still read
+// everything.
+func checkWriteVersion(ctx context.Context, db *sql.DB, path string) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	return conn.Raw(func(driver any) error {
+		readOnly, err := driver.(interface{ IsReadOnly(string) (bool, error) }).IsReadOnly("main")
+		if err != nil || !readOnly {
+			return err
+		}
+		if file, err := os.OpenFile(path, os.O_RDWR, 0); err == nil {
+			return errors.Join(ErrUnreadable, file.Close())
+		}
+		return nil // the file itself is read-only
+	})
+}
+
 // isEmpty tells whether creating a journal stopped before anything was saved. SQLite must have read the
 // database first, because that is when it undoes an unfinished save.
 func isEmpty(path string) (bool, error) {

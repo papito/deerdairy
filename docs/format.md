@@ -141,6 +141,8 @@ In the checksum and in associated data, `NULL` is written as a field of length 0
 
 The checksum shows whether the key slot is damaged or the passphrase is wrong. It does not show that a key slot is genuine, because anyone can calculate it.
 
+If only one key slot is damaged and nothing else is, the app replaces it with the other one when it opens the journal.
+
 ```text
 key slot checksum = f9ec8f9591237d0d146da0e4fa3789977616784c6f75d9d8b4781b124745f625
 ```
@@ -263,6 +265,8 @@ The protected summary lists every record. It shows when a record is missing or w
 | `version` | The number of the save that last changed the group |
 | `items` | One object for each record, sorted by identifier. `id` is the identifier in hex. `version`, `type` and `description` are the same as in the record |
 
+A repair can rebuild a group from its records. A damaged record that is left in the journal then has `version` 0 in the group. No record has that version itself, so the two never match. Its `type` and `description` are empty if they are unknown.
+
 ```text
 group 32 = {"version":2,"items":[{"id":"202122232425262728292a2b2c2d2e2f","version":2,"type":"record","desc
   ription":"2026-12-24"}]}
@@ -280,7 +284,7 @@ encrypted group 32 = 808182838485868788898a8ba32bb136bbac069155ccd2ff02136e053ef
 |---|---|
 | `version` | The number of the last save |
 | `groups` | The `version` of each group, from group 0 to group 255 |
-| `lastChange` | When the writer last changed something, as an RFC 3339 time with its offset from UTC |
+| `lastChange` | When the writer last changed something, as an RFC 3339 time with its offset from UTC. Missing if a repair could not recover it and the writer has changed nothing since |
 | `keySlots` | The `checksum` column of the key slots, in hex. It is the same in both |
 
 ```text
@@ -312,6 +316,8 @@ encrypted top = 909192939495969798999a9b49de1ead89488edbe2e3bbc94123ecd2e8b4e131
 
 Creating a journal is save number 1, and every later save adds 1. A save gives its number to `top` and to every record and group it writes. When a save writes or deletes a record, it also writes the record's group and `top`, in the same transaction.
 
+If `top` was missing, damaged or older than another piece, nobody knows the number of the last save. The number of the repair is then the highest version in any piece that can be decrypted, plus 2^32 + 1, so that no number is used twice.
+
 ## Reading a journal
 
 1. Read both key slots. Ignore one that does not match its checksum. Stop if `formatVersion` is higher than 1.
@@ -323,4 +329,11 @@ Creating a journal is save number 1, and every later save adds 1. A save gives i
 
 If all of this is true, nothing except a key slot you ignored was changed, removed, added or replaced with an older version since the last save. Only an older copy of the whole journal cannot be noticed, because it was correct at the time.
 
-If something does not match, each piece that can be decrypted is still genuine, but it could be an old one.
+If something does not match, each piece that can be decrypted is still genuine, but it could be an old one. The versions show which pieces are older:
+
+- `top` is older if a group or record has a higher version than `top`. If `top` cannot be decrypted, leave out the comparisons with it below.
+- A group is older if its version differs from the one `top` lists for it and is not higher than the version of `top` itself. It is also older if one of its records has a higher version than both the group and `top`.
+- If a group cannot be decrypted, use all of its records that can be. If a group is older, also use its records that were saved later. Their version is higher than that of the group and, if `top` lists the group with exactly the version it has, also higher than that of `top`.
+- Any other record must have the version that its group lists. If not, it is older. If the group does not list it at all, it was deleted.
+
+If `top` or a group is damaged or older, a record can be missing or older without any sign of it.
