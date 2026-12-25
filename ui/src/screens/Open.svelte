@@ -23,9 +23,15 @@
 	<Screen title={m.open_title()}>
 		{#if damage}<Damage {damage} />{/if}
 		{#if newPassphraseNeeded}<p>{m.damage_passphrase()}</p>{/if}
-		<p>{lastChange ? m.open_last_change({ date: dateAndTime(new Date(lastChange)) }) : m.open_last_change_unknown()}</p>
+		<p class="last-change">{lastChange ? m.open_last_change({ date: dateAndTime(new Date(lastChange)) }) : m.open_last_change_unknown()}</p>
 		<Button look="primary" icon="lock" onclick={() => server.lock()}>{m.lock()}</Button>
 		{#if !newPassphraseNeeded}<Button onclick={() => (inSettings = true)}>{m.settings()}</Button>{/if}
 		<Button look="quiet" onclick={() => server.quit()}>{m.quit()}</Button>
 	</Screen>
 {/if}
+
+<style>
+	.last-change {
+		text-wrap: balance;
+	}
+</style>

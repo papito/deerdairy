@@ -9,6 +9,8 @@
 
 	const { onback }: { onback: () => void } = $props();
 
+	if (server.notice === "aside") server.notice = undefined; // it names the same folder
+
 	let busy = $state(false);
 	let failure = $state("");
 

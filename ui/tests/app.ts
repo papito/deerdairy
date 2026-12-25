@@ -120,11 +120,19 @@ export const test = base.extend<Fixtures>({
 			if (!isFirst) await app.startAgain();
 			isFirst = false;
 			const page = await context.newPage();
-			await page.goto(await app.nextAddress());
+			await openAddress(page, await app.nextAddress());
+			// Earlier, a reload would lose the session, because the token in the address works only once.
+			await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 			return page;
 		});
 	},
 });
+
+/** Under load, WebKit sometimes stays on the old page although the app has answered. The token is then still unused. */
+export async function openAddress(page: Page, address: string) {
+	const open = () => page.goto(address, { waitUntil: "commit", timeout: 10_000 });
+	await open().catch(open);
+}
 
 export const click = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
 export const field = (page: Page, label: string) => page.getByLabel(label, { exact: true });

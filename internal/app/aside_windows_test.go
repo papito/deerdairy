@@ -17,7 +17,9 @@ func TestJournalWithAFileThatAnotherProgramUses(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	a.checkAside()
-	a.checkUnlocks()
+	if got := a.lockTime(); got != 10 {
+		t.Errorf("another journal is in use, which locks after %d minutes", got)
+	}
 
 	closed := make(chan error, 1)
 	go func() {

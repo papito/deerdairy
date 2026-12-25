@@ -34,6 +34,7 @@
 		box-shadow: var(--shadow);
 		font-weight: 500;
 		line-height: 1.2;
+		text-wrap: balance;
 		cursor: pointer;
 	}
 

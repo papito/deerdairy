@@ -73,13 +73,16 @@
 	}
 </script>
 
+{#snippet groups(recoveryKey: string)}
+	<!-- Without the strong element, Firefox does not balance the lines. -->
+	<strong>{#each recoveryKey.split("-") as group, i}<span>{group}{i < 6 ? "-" : ""}</span>{/each}</strong>
+{/snippet}
+
 {#if step === "show"}
 	<Screen title={m.key_title()} focusTitle>
 		<p>{m.key_text()}</p>
 		{#await suggestion then recoveryKey}
-			<p class="key" translate="no">
-				{#each recoveryKey.split("-") as group, i}<span>{group}{i < 6 ? "-" : ""}</span>{/each}
-			</p>
+			<p class="key" translate="no">{@render groups(recoveryKey)}</p>
 			<div class="actions">
 				<Button onclick={() => copy(recoveryKey)}>{m.key_copy()}</Button>
 				<Button onclick={() => print()}>{m.key_print()}</Button>
@@ -89,7 +92,7 @@
 			<Button look="primary" onclick={() => ((step = "type"), (message = ""))}>{m.continue()}</Button>
 			<div class="paper">
 				<h2>{m.key_file()}</h2>
-				<p translate="no"><strong>{recoveryKey}</strong></p>
+				<p class="paper-key" translate="no">{@render groups(recoveryKey)}</p>
 				<p>{m.key_paper_text()}</p>
 				<p>{made}</p>
 			</div>
@@ -118,9 +121,16 @@
 {/if}
 
 <style>
+	.key,
+	.paper-key {
+		text-wrap: balance;
+	}
+
+	span {
+		display: inline-block;
+	}
+
 	.key {
-		display: flex;
-		flex-wrap: wrap;
 		padding: calc(var(--unit) * 4);
 		border-radius: var(--corner);
 		background: var(--accent-soft);
@@ -147,7 +157,7 @@
 			gap: 1em;
 		}
 
-		.paper strong {
+		.paper-key {
 			font: 700 1.4em ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 		}
 	}

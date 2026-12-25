@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
-import { choosePassphrase, click, createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, field, test, unlock } from "./app.ts";
+import { choosePassphrase, click, createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, field, openAddress, test, unlock } from "./app.ts";
 
 /** Browsers under test treat every tab as visible, so this only tells the page that it is hidden. */
 async function setVisibility(page: Page, state: DocumentVisibilityState) {
@@ -68,10 +68,10 @@ test("another tab has created the journal in the meantime", async ({ openTab }) 
 test("a new address in a tab without a session starts one", async ({ app, openTab, context }) => {
 	await openTab();
 	const page = await context.newPage();
-	await page.goto(app.lastAddress);
+	await openAddress(page, app.lastAddress);
 	await expectScreen(page, m.no_session_title());
 	await app.startAgain();
-	await page.goto(await app.nextAddress());
+	await openAddress(page, await app.nextAddress());
 	await expectScreen(page, m.setup_title());
 	expect(new URL(page.url()).hash).toBe("");
 });

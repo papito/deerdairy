@@ -251,6 +251,7 @@ test("setup offers journals that were set aside, and says why switching fails", 
 	await click(page, m.new_journal());
 	await click(page, m.new_journal_confirm());
 	await click(page, m.setup_aside());
+	await expect(page.getByText("set-aside")).toHaveCount(1); // the notice before named the same folder
 	const other = page.getByRole("button").filter({ hasNotText: m.back() });
 	await page.route("**/api/switch", (route) => route.fulfill({ status: 409, json: { error: "in_use" } }));
 	await other.click();
@@ -265,6 +266,7 @@ test("setup offers journals that were set aside, and says why switching fails", 
 const lockInAnotherTab = async (page: Page, other: Page) => {
 	await click(other, m.lock());
 	await expectLocked(page);
+	await page.bringToFront(); // WebKit on Windows can stop drawing a tab behind another one, and then clicks wait forever
 };
 
 for (const [name, answer, notice] of [

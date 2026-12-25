@@ -1,5 +1,5 @@
 import { m } from "../src/paraglide/messages.js";
-import { checkScreen, click, createJournal, expect, expectError, expectGone, expectLocked, expectOpen, expectScreen, field, looks, test, unlock } from "./app.ts";
+import { checkScreen, click, createJournal, expect, expectError, expectGone, expectLocked, expectOpen, expectScreen, field, looks, openAddress, test, unlock } from "./app.ts";
 
 for (const look of looks) {
 	test.describe(`${look.language}, ${look.theme}`, () => {
@@ -29,7 +29,7 @@ for (const look of looks) {
 		test("explains a tab without a session", async ({ app, openTab, context }) => {
 			await openTab();
 			const page = await context.newPage();
-			await page.goto(app.lastAddress);
+			await openAddress(page, app.lastAddress);
 			await expectScreen(page, m.no_session_title());
 			await checkScreen(page);
 		});

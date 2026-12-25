@@ -154,7 +154,7 @@ test("the recovery key can be copied and saved", async ({ openTab }) => {
 	const downloading = page.waitForEvent("download");
 	await click(page, m.key_save());
 	const download = await downloading;
-	expect(download.suggestedFilename()).toBe(`${m.key_file()}.txt`);
+	expect(download.suggestedFilename().replaceAll("_", " ")).toBe(`${m.key_file()}.txt`); // WebKit on Linux replaces spaces
 	expect((await readFile(await download.path(), "utf8")).split("\n")).toContain(key);
 	await expect(page.getByRole("status").filter({ hasText: m.key_saved() })).toBeVisible();
 });
