@@ -56,6 +56,7 @@ test("an open tab stays open after a reload and in a copy, and locking it locks 
 test("another tab has created the journal in the meantime", async ({ openTab }) => {
 	const first = await openTab();
 	const second = await openTab();
+	await expectScreen(second, m.setup_title());
 	await createJournal(first);
 	await second.getByLabel(m.passphrase()).fill("another passphrase");
 	await second.getByRole("button", { name: m.setup_create() }).click();
