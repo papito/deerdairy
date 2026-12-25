@@ -1,52 +1,110 @@
 package web
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
-func receivePassphrase(w http.ResponseWriter, r *http.Request) (securestore.Passphrase, error) {
-	var body struct {
-		Passphrase secret `json:"passphrase"`
+// givenSecret is the passphrase or the recovery key.
+type givenSecret struct {
+	Passphrase  secret `json:"passphrase"`
+	RecoveryKey secret `json:"recoveryKey"`
+}
+
+func (g givenSecret) parse() (securestore.Secret, error) {
+	passphrase, recoveryKey := g.Passphrase.Reveal(), g.RecoveryKey.Reveal()
+	switch {
+	case (passphrase == "") == (recoveryKey == ""):
+		return nil, errBadRequest
+	case passphrase != "":
+		return securestore.NewPassphrase(passphrase)
+	default:
+		return securestore.ParseRecoveryKey(recoveryKey)
 	}
-	if err := receive(w, r, &body); err != nil {
-		return securestore.Passphrase{}, err
-	}
-	passphrase, err := securestore.NewPassphrase(body.Passphrase.Reveal())
-	if err != nil {
-		return passphrase, errBadRequest
-	}
-	return passphrase, nil
 }
 
 func (s *Server) createJournal(w http.ResponseWriter, r *http.Request, _ *app.Handle) error {
-	passphrase, err := receivePassphrase(w, r)
+	var body givenSecret
+	if err := receive(w, r, &body); err != nil {
+		return err
+	}
+	passphrase, err := journal.ChoosePassphrase(body.Passphrase.Reveal())
 	if err != nil {
 		return err
 	}
-	handle, err := s.app.CreateJournal(r.Context(), passphrase, nil)
+	var recoveryKey *securestore.RecoveryKey
+	if text := body.RecoveryKey.Reveal(); text != "" {
+		parsed, err := securestore.ParseRecoveryKey(text)
+		if err != nil {
+			return err
+		}
+		recoveryKey = &parsed
+	}
+	handle, err := s.app.CreateJournal(r.Context(), passphrase, recoveryKey)
 	if err != nil {
 		return err
 	}
-	return sendSecret(w, s.sessions.unlock(handle))
+	return sendSecret(w, s.sessions.unlock(handle, nil))
 }
 
 func (s *Server) unlock(w http.ResponseWriter, r *http.Request, _ *app.Handle) error {
-	passphrase, err := receivePassphrase(w, r)
+	var body givenSecret
+	if err := receive(w, r, &body); err != nil {
+		return err
+	}
+	given, err := body.parse()
 	if err != nil {
 		return err
 	}
 	var handle *app.Handle
-	if err := s.tries.try(r.Context(), func() (err error) {
-		handle, err = s.app.Unlock(r.Context(), passphrase)
+	if err := s.trySecret(r.Context(), given, func() (err error) {
+		handle, err = s.app.Unlock(r.Context(), given)
 		return err
 	}); err != nil {
 		return err
 	}
-	return sendSecret(w, s.sessions.unlock(handle))
+	var usedKey *securestore.RecoveryKey
+	if key, isKey := given.(securestore.RecoveryKey); isKey {
+		usedKey = &key
+	}
+	return sendSecret(w, s.sessions.unlock(handle, usedKey))
+}
+
+// trySecret must be used for everything that shows whether a secret is right.
+func (s *Server) trySecret(ctx context.Context, given securestore.Secret, use func() error) error {
+	err := s.tries.try(ctx, use)
+	if !errors.Is(err, securestore.ErrWrongSecret) {
+		return err
+	}
+	answer := &problem{status: http.StatusForbidden, Code: "wrong_passphrase"}
+	if _, isKey := given.(securestore.RecoveryKey); isKey {
+		answer.Code = "wrong_recovery_key"
+	}
+	var wrong *wrongTry
+	if errors.As(err, &wrong) {
+		answer.Seconds = wholeSeconds(wrong.wait)
+	}
+	return answer
+}
+
+func (s *Server) setAside(w http.ResponseWriter, r *http.Request, _ *app.Handle) error {
+	return done(w, s.app.SetAside(r.Context()))
+}
+
+func (s *Server) switchJournal(w http.ResponseWriter, r *http.Request, _ *app.Handle) error {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := receive(w, r, &body); err != nil {
+		return err
+	}
+	return done(w, s.app.SwitchTo(r.Context(), body.Name))
 }
 
 // lock answers only after the journal is closed.

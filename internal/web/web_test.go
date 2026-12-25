@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -403,12 +404,14 @@ func TestPageExplainsEveryKnownProblem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	problems := []error{&securestore.NewerVersionError{}, tooEarly(time.Second)}
+	codes := []string{"newer", "too_early", "wrong_passphrase", "wrong_recovery_key", "recovery_key_typo"}
 	for _, k := range known {
-		problems = append(problems, k.err)
+		if k.answer != errBadRequest {
+			codes = append(codes, k.answer.Code)
+		}
 	}
-	for _, problem := range problems {
-		if code := answerTo(problem).Code; !strings.Contains(string(texts), "\t"+code+": m.") {
+	for _, code := range codes {
+		if !regexp.MustCompile(`\t` + code + `: (m\.|typoText)`).Match(texts) {
 			t.Errorf("the page has no text for %s", code)
 		}
 	}
@@ -448,11 +451,12 @@ func TestEveryRouteAcceptsOnlyTheRightSecret(t *testing.T) {
 			route{"PUT /test/launch/{id}", withLaunchToken(nil)},
 			route{"PUT /test/tab", withTabToken(nil)},
 			route{"GET /test/session", inSession(nil)},
+			route{"GET /test/limited", withLimitedJournal(nil)},
 			route{"GET /test/journal/{id}", withOpenJournal(nil)},
 		)
 		for i := range routes {
 			routes[i].guard.handle = func(w http.ResponseWriter, _ *http.Request, handle *app.Handle) error {
-				if needed := routes[i].guard.access; needed == openJournal && (handle == nil || handle.Ended()) {
+				if needed := routes[i].guard.access; needed >= limitedJournal && (handle == nil || handle.Ended()) {
 					t.Errorf("%s has no open journal", routes[i].pattern)
 				}
 				w.WriteHeader(reached)
@@ -462,9 +466,10 @@ func TestEveryRouteAcceptsOnlyTheRightSecret(t *testing.T) {
 		s.setRoutes(routes)
 	})
 	first := s.sessions.start()
-	ended := s.sessions.unlock(s.createJournal())
+	ended := s.sessions.unlock(s.createJournal(), nil)
 	s.app.Lock(app.ReasonLock)
-	open := s.sessions.unlock(s.unlock())
+	handle := s.unlock()
+	open, limited := s.sessions.unlock(handle, nil), s.sessions.unlock(handle, &recoveryKey)
 
 	secrets := map[string]struct {
 		get    func() secret
@@ -479,7 +484,8 @@ func TestEveryRouteAcceptsOnlyTheRightSecret(t *testing.T) {
 		"launch token at the last moment": {func() secret { token := s.openTab(); s.wait(time.Minute - 1); return token }, []access{launchToken}},
 		"token of the running file":       {func() secret { return s.tab }, []access{tabToken}},
 		"first secret":                    {func() secret { return first }, []access{session}},
-		"second secret":                   {func() secret { return open }, []access{session, openJournal}},
+		"second secret":                   {func() secret { return open }, []access{session, limitedJournal, openJournal}},
+		"second secret by recovery key":   {func() secret { return limited }, []access{session, limitedJournal}},
 		"second secret after locking":     {func() secret { return ended }, nil},
 	}
 	for _, route := range routes {
@@ -489,8 +495,10 @@ func TestEveryRouteAcceptsOnlyTheRightSecret(t *testing.T) {
 			want, wantBody := http.StatusUnauthorized, `{"error":"unauthorized"}`
 			if slices.Contains(test.access, route.guard.access) {
 				want, wantBody = reached, ""
-			} else if route.guard.access == openJournal && name == "first secret" {
+			} else if route.guard.access >= limitedJournal && name == "first secret" {
 				wantBody = `{"error":"locked"}`
+			} else if route.guard.access == openJournal && name == "second secret by recovery key" {
+				want, wantBody = http.StatusForbidden, `{"error":"new_passphrase_needed"}`
 			}
 			if status, body := s.send(method, path, test.get(), ""); status != want || body != wantBody && method != "HEAD" {
 				t.Errorf("%s with %s: status %d, %q", route.pattern, name, status, body)
@@ -499,20 +507,28 @@ func TestEveryRouteAcceptsOnlyTheRightSecret(t *testing.T) {
 	}
 }
 
-// Add a new route here only if a locked session may use it.
-func TestWhatALockedSessionCanDo(t *testing.T) {
-	want := []string{
-		"GET /api/state", "POST /api/contact", "POST /api/events", "POST /api/goodbye",
-		"POST /api/journal", "POST /api/quit", "POST /api/unlock",
-	}
-	var got []string
-	for _, route := range newServer(t, nil).routes() {
-		if route.guard.access == session {
-			got = append(got, route.pattern)
+// Add a new route here only if a session with these limits may use it.
+func TestWhatASessionWithLimitsCanDo(t *testing.T) {
+	routes := newServer(t, nil).routes()
+	for needed, want := range map[access][]string{
+		// A locked session, or one that has used the recovery key and needs a new passphrase
+		session: {
+			"GET /api/state", "POST /api/contact", "POST /api/events", "POST /api/goodbye", "POST /api/journal",
+			"POST /api/passphrase/check", "POST /api/passphrase/suggestion", "POST /api/quit",
+			"POST /api/recovery-key/read", "POST /api/recovery-key/suggestion", "POST /api/set-aside", "POST /api/switch", "POST /api/unlock",
+		},
+		// Only a session that needs a new passphrase
+		limitedJournal: {"POST /api/activity", "POST /api/lock", "POST /api/passphrase"},
+	} {
+		var got []string
+		for _, route := range routes {
+			if route.guard.access == needed {
+				got = append(got, route.pattern)
+			}
 		}
-	}
-	if slices.Sort(got); !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
 	}
 }
 
@@ -536,7 +552,7 @@ func TestLockingEndsOnlyTheSecondSecrets(t *testing.T) {
 	}
 	before := s.createJournal()
 	// A duplicated tab has the same first secret, and is unlocked on its own.
-	tab, duplicate := s.sessions.unlock(before), s.sessions.unlock(before)
+	tab, duplicate := s.sessions.unlock(before, nil), s.sessions.unlock(before, nil)
 	check(tab, http.StatusOK)
 	check(duplicate, http.StatusOK)
 
@@ -545,7 +561,7 @@ func TestLockingEndsOnlyTheSecondSecrets(t *testing.T) {
 	check(duplicate, http.StatusUnauthorized)
 	check(first, http.StatusOK)
 
-	after := s.sessions.unlock(s.unlock())
+	after := s.sessions.unlock(s.unlock(), nil)
 	check(after, http.StatusOK)
 	check(tab, http.StatusUnauthorized)
 	check(duplicate, http.StatusUnauthorized)

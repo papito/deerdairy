@@ -26,7 +26,7 @@ func pathsIn(folder string) securestore.Paths {
 
 func newJournal(t *testing.T) securestore.Paths {
 	t.Helper()
-	passphrase, err := securestore.NewPassphrase("a quiet passphrase")
+	passphrase, err := journal.ChoosePassphrase("a quiet passphrase")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +66,18 @@ func useStore(t *testing.T, paths securestore.Paths, use func(store *securestore
 		t.Fatal(err)
 	}
 	if err := errors.Join(use(store), store.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func change(t *testing.T, paths securestore.Paths, statement string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", paths.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(statement)
+	if err := errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -177,18 +189,14 @@ func TestDamagedSettingsRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	closeJournal(t, j)
-	db, err := sql.Open("sqlite", paths.Database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`UPDATE records SET data = x'00'`)
-	if err := errors.Join(err, db.Close()); err != nil {
-		t.Fatal(err)
-	}
+	change(t, paths, `UPDATE records SET data = x'00'`)
 
 	j = open(t, paths)
 	if got := j.Settings().LockAfter(); got != 10*time.Minute {
 		t.Errorf("locks after %v", got)
+	}
+	if got, want := j.Damage(), (journal.Damage{Items: 1}); got != want || !j.LastChange().Equal(now) {
+		t.Errorf("the damage is %+v, and the last change at %v", got, j.LastChange())
 	}
 	if err := j.ChangeSettings(t.Context(), setLockTime(5)); !errors.Is(err, securestore.ErrDamaged) {
 		t.Errorf("changing the damaged journal: %v", err)
@@ -212,5 +220,48 @@ func TestFailureToOpenLeavesNothingOpen(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 		disktest.CheckNothingOpen(t, filepath.Dir(paths.Database))
+	}
+}
+
+func TestDamagedSummaryIsReported(t *testing.T) {
+	paths := newJournal(t)
+	change(t, paths, `UPDATE top SET data = x'00'`)
+	j := open(t, paths)
+	defer closeJournal(t, j)
+	if got, want := j.Damage(), (journal.Damage{Structure: true}); got != want || !j.LastChange().IsZero() {
+		t.Errorf("the damage is %+v, and the last change at %v", got, j.LastChange())
+	}
+}
+
+func TestSecretsCanBeChanged(t *testing.T) {
+	paths := newJournal(t)
+	j := open(t, paths)
+	defer func() { closeJournal(t, j) }()
+	if !j.HasRecoveryKey() || j.Damage() != (journal.Damage{}) || !j.LastChange().Equal(now) {
+		t.Errorf("recovery key: %v, damage: %+v, last change: %v", j.HasRecoveryKey(), j.Damage(), j.LastChange())
+	}
+	chosen, err := journal.ChoosePassphrase("another quiet passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.ChangePassphrase(t.Context(), recoveryKey, chosen); err != nil {
+		t.Fatal(err)
+	}
+	passphrase, err := securestore.NewPassphrase("another quiet passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := securestore.NewRecoveryKey()
+	if err := j.SetRecoveryKey(t.Context(), passphrase, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(j.CheckSecret(t.Context(), next), j.CheckSecret(t.Context(), passphrase)); err != nil {
+		t.Error(err)
+	}
+	if err := j.CheckSecret(t.Context(), recoveryKey); !errors.Is(err, securestore.ErrWrongSecret) {
+		t.Errorf("the replaced recovery key: %v", err)
+	}
+	if err := j.RemoveRecoveryKey(t.Context(), passphrase); err != nil || j.HasRecoveryKey() {
+		t.Errorf("removing the recovery key: %v", err)
 	}
 }

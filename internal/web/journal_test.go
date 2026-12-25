@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ var recoveryKey = securestore.NewRecoveryKey()
 
 func (s *server) createJournal() *app.Handle {
 	s.t.Helper()
-	passphrase, err := securestore.NewPassphrase("a quiet passphrase")
+	passphrase, err := journal.ChoosePassphrase("a quiet passphrase")
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -56,8 +57,16 @@ func (s *server) expect(method, path string, secret secret, body string, wantSta
 const (
 	unauthorized = `{"error":"unauthorized"}`
 	stateLocked  = `{"journal":"locked"}`
-	stateOpen    = `{"journal":"open"}`
 )
+
+// expectOpen makes sure that this secret belongs to an open journal that has no damage.
+func (s *server) expectOpen(secret secret) {
+	s.t.Helper()
+	status, got := s.send("GET", "/api/state", secret, "")
+	if !regexp.MustCompile(`^{"journal":"open","lastChange":"[^"]+"}$`).MatchString(got) || status != http.StatusOK {
+		s.t.Errorf("status %d, %s", status, got)
+	}
+}
 
 // stream is an answer with events. The page stays visible until it is closed.
 type stream struct {
@@ -121,7 +130,7 @@ func TestLifeOfAJournal(t *testing.T) {
 	s.expect("POST", "/api/journal", first, wrongPassphrase, 409, `{"error":"journal_exists"}`)
 
 	for range 2 {
-		s.expect("GET", "/api/state", second, "", 200, stateOpen)
+		s.expectOpen(second)
 		s.expect("GET", "/api/state", first, "", 200, stateLocked)
 		s.expect("POST", "/api/activity", second, "", 204, "")
 		s.expect("POST", "/api/activity", first, "", 401, `{"error":"locked"}`)
@@ -131,8 +140,8 @@ func TestLifeOfAJournal(t *testing.T) {
 		s.expect("POST", "/api/goodbye", first, newPage(), 204, "")
 
 		third := s.getSecret("/api/unlock", first, rightPassphrase)
-		s.expect("POST", "/api/unlock", second, wrongPassphrase, 403, `{"error":"wrong_secret"}`)
-		s.expect("GET", "/api/state", third, "", 200, stateOpen)
+		s.expect("POST", "/api/unlock", second, wrongPassphrase, 403, `{"error":"wrong_passphrase"}`)
+		s.expectOpen(third)
 
 		s.expect("POST", "/api/lock", third, "", 204, "")
 		for _, secret := range []secret{second, third} {
@@ -151,9 +160,10 @@ func TestWrongPassphrasesInSeveralSessionsHaveToWait(t *testing.T) {
 	s.createJournal()
 	s.app.Lock(app.ReasonLock)
 	sessions := []secret{s.startSession(), s.startSession()}
-	for number := range freeTries {
-		s.expect("POST", "/api/unlock", sessions[number%2], wrongPassphrase, 403, `{"error":"wrong_secret"}`)
+	for number := range freeTries - 1 {
+		s.expect("POST", "/api/unlock", sessions[number%2], wrongPassphrase, 403, `{"error":"wrong_passphrase"}`)
 	}
+	s.expect("POST", "/api/unlock", sessions[0], wrongPassphrase, 403, `{"error":"wrong_passphrase","seconds":1}`)
 	for _, session := range sessions {
 		s.expect("POST", "/api/unlock", session, rightPassphrase, 429, `{"error":"too_early","seconds":1}`)
 	}
@@ -165,8 +175,9 @@ func TestRequestsWithAWrongBodyAreRefused(t *testing.T) {
 	s := newServer(t, nil)
 	first := s.startSession()
 	for path, bodies := range map[string][]string{
-		"/api/journal": {`{}`, `{"passphrase":""}`, `{"passphrase":1}`, `{"passphrase":"a quiet passphrase","other":1}`},
-		"/api/unlock":  {`{}`, `{"passphrase":""}`, `null`},
+		"/api/journal": {`{"passphrase":1}`, `{"passphrase":"a quiet passphrase","other":1}`},
+		"/api/unlock":  {`{}`, `{"passphrase":""}`, `null`, `{"passphrase":"a quiet passphrase","recoveryKey":"VT9C-960W-YZZG-D1QQ-NQBC-8KF0-DZ0N"}`},
+		"/api/switch":  {`{"name":1}`, `{"path":"../journal"}`},
 		"/api/events":  {`{}`, `{"page":""}`, `{"page":"1"}`, `{"page":"00000000000000000000000000000000"}`},
 		"/api/contact": {`{}`, `{"page":"ABCDEFABCDEFABCDEFABCDEFABCDEFAB"}`},
 		"/api/goodbye": {`{}`, `{"page":7}`},
@@ -182,7 +193,7 @@ func TestRequestsWithAWrongBodyAreRefused(t *testing.T) {
 func TestLockingInOneTabReachesTheOthersRightAway(t *testing.T) {
 	s := newServer(t, nil)
 	first, handle := s.startSession(), s.createJournal()
-	tab, other := s.sessions.unlock(handle), s.sessions.unlock(handle)
+	tab, other := s.sessions.unlock(handle, nil), s.sessions.unlock(handle, nil)
 	visible, otherVisible, locked := s.follow(tab), s.follow(other), s.follow(first)
 	answered := make(chan time.Duration, 1)
 	go func() {
@@ -212,7 +223,7 @@ func TestLockingInOneTabReachesTheOthersRightAway(t *testing.T) {
 
 func TestPageThatDoesNotAnswerLosesItsStream(t *testing.T) {
 	s := newServer(t, nil)
-	tab := s.sessions.unlock(s.createJournal())
+	tab := s.sessions.unlock(s.createJournal(), nil)
 	page := s.follow(tab)
 	s.expect("POST", "/api/lock", tab, "", 204, "")
 	if first, second := page.next(t), page.next(t); first != `{"event":"lock"}` || second != "" {
@@ -222,7 +233,7 @@ func TestPageThatDoesNotAnswerLosesItsStream(t *testing.T) {
 
 func TestFirstRequestAfterASleepFindsTheJournalLocked(t *testing.T) {
 	s := newServer(t, nil)
-	tab := s.sessions.unlock(s.createJournal())
+	tab := s.sessions.unlock(s.createJournal(), nil)
 	page := s.follow(tab)
 	s.mu.Lock()
 	s.slept = 8 * time.Hour
@@ -269,7 +280,7 @@ func TestRequestToQuitGetsItsAnswer(t *testing.T) {
 					})
 				})}))
 			})
-			first, second := s.startSession(), s.sessions.unlock(s.createJournal())
+			first, second := s.startSession(), s.sessions.unlock(s.createJournal(), nil)
 			test.prepare(s, second)
 			start := time.Now()
 			answered := make(chan bool, 2)
@@ -310,7 +321,7 @@ func TestRequestToQuitGetsItsAnswer(t *testing.T) {
 
 func TestNoTabIsOpenedWhileTheAppIsQuitting(t *testing.T) {
 	s := newServer(t, nil)
-	page := s.follow(s.sessions.unlock(s.createJournal()))
+	page := s.follow(s.sessions.unlock(s.createJournal(), nil))
 	first := s.startSession()
 	opened := len(s.opened)
 	s.app.Quit(app.ReasonQuit)
@@ -321,22 +332,27 @@ func TestNoTabIsOpenedWhileTheAppIsQuitting(t *testing.T) {
 	page.close()
 }
 
+// sendAndLeave sends a request and closes the connection before the answer.
+func (s *server) sendAndLeave(path string, secret secret, body string) {
+	s.t.Helper()
+	connection, err := net.Dial("tcp4", fmt.Sprint("127.0.0.1:", s.port))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(connection, "POST %s HTTP/1.1\r\n%s\r\n%s\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
+		path, s.hostHeader(), sameOrigin, secret.Reveal(), len(body), body); err != nil {
+		s.t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	_ = connection.Close()
+}
+
 func TestPageThatIsClosedDuringUnlockingLeavesTheJournalLocked(t *testing.T) {
 	s := newServer(t, nil)
 	s.createJournal()
 	s.app.Lock(app.ReasonLock)
 	log := captureLog(t)
-	connection, err := net.Dial("tcp4", fmt.Sprint("127.0.0.1:", s.port))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = fmt.Fprintf(connection, "POST /api/unlock HTTP/1.1\r\n%s\r\n%s\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
-		s.hostHeader(), sameOrigin, s.startSession().Reveal(), len(rightPassphrase), rightPassphrase)
-	if err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(20 * time.Millisecond)
-	_ = connection.Close()
+	s.sendAndLeave("/api/unlock", s.startSession(), rightPassphrase)
 	for deadline := time.Now().Add(20 * time.Second); !strings.Contains(log(), `route="POST /api/unlock"`); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the request did not end")

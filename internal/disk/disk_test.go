@@ -1,6 +1,8 @@
 package disk_test
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,6 +67,48 @@ func TestReplaceFailsWithoutATrace(t *testing.T) {
 			}
 			checkNames(t, folder, test.names...)
 		})
+	}
+}
+
+func TestTryWriting(t *testing.T) {
+	folder := t.TempDir()
+	if err := disk.TryWriting(folder); err != nil {
+		t.Error(err)
+	}
+	disktest.SetRights(t, folder, disktest.ReadingOnly)
+	err := disk.TryWriting(folder)
+	disktest.SetRights(t, folder, disktest.AllRights)
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("in a read-only folder: %v", err)
+	}
+	checkNames(t, folder)
+}
+
+func TestMovedFolderReplacesNothing(t *testing.T) {
+	folder := t.TempDir()
+	path := func(name string) string { return filepath.Join(folder, name) }
+	for _, name := range []string{"from", "empty", "parent"} {
+		if err := os.Mkdir(path(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path("from/file.txt"), []byte("text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, taken := range []string{"empty", "from/file.txt", "from"} {
+		if err := disk.MoveFolder(path("from"), path(taken)); !errors.Is(err, fs.ErrExist) {
+			t.Errorf("to %s: %v", taken, err)
+		}
+	}
+	if err := disk.MoveFolder(path("from"), path("parent/to")); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, path("parent/to/file.txt")); got != "text" {
+		t.Errorf("got %q", got)
+	}
+	checkNames(t, folder, "empty", "parent")
+	if err := disk.MoveFolder(path("from"), path("other")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing folder: %v", err)
 	}
 }
 

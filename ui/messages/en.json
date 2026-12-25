@@ -1,5 +1,12 @@
 {
 	"app_name": "Deer Dairy",
+	"back": "Back",
+	"continue": "Continue",
+	"done": "Done",
+	"lock": "Lock",
+	"quit": "Quit",
+	"settings": "Settings",
+	"try_again": "Try again",
 
 	"no_session_title": "Open Deer Dairy from its icon",
 	"no_session_text": "This tab cannot reach your journal.",
@@ -7,39 +14,186 @@
 	"gone_text": "Open it from its icon to continue. You can close this tab.",
 
 	"passphrase": "Passphrase",
+	"passphrase_show": "Show",
+	"passphrase_hide": "Hide",
+	"passphrase_current": "Current passphrase",
+	"passphrase_new": "New passphrase",
+	"passphrase_new_hint": "At least 15 characters. A few unrelated words are easy to remember and hard to guess.",
+	"passphrase_repeat": "Repeat the new passphrase",
+	"passphrase_suggest": "Suggest a passphrase",
+	"passphrase_suggested": "These words were picked at random. Write them down or learn them, then type them again below.",
+	"passphrase_use_key": "Use the recovery key instead",
+	"passphrase_change": "Change passphrase",
+	"passphrase_changing": "Encrypting your journal again. This can take a few seconds.",
+	"passphrase_changed_title": "Your passphrase was changed",
+	"passphrase_changed_text": "Older copies of your journal, such as backups, still open with the old one.",
+
 	"setup_title": "Create your journal",
-	"setup_passphrase_hint": "Only this passphrase opens your journal. If you forget it, nobody can reset it for you.",
+	"setup_only": "Only your passphrase or a recovery key can open your journal.",
+	"setup_no_reset": "Nobody can reset your passphrase for you.",
+	"setup_backups": "A backup needs the same passphrase or recovery key.",
 	"setup_create": "Create journal",
+	"setup_aside": "Use a journal that was set aside",
+	"setup_ready_title": "Your journal is ready",
+
+	"key": "Recovery key",
+	"key_hint": "28 characters in seven groups. Capitals, spaces and dashes do not matter.",
+	"key_title": "Your recovery key",
+	"key_text": "It opens your journal if you forget your passphrase. Keep it on paper or in another safe place, but not on this computer. Deer Dairy cannot show it again.",
+	"key_copy": "Copy",
+	"key_print": "Print",
+	"key_save": "Save",
+	"key_copied": "The clipboard now holds your recovery key. After you have pasted it, copy something else.",
+	"key_not_copied": "Your browser did not copy the key. Select it and copy it yourself.",
+	"key_saved": "Your browser has saved the key, usually in your downloads folder. Move the file to a place that is not on this computer.",
+	"key_file": "Deer Dairy recovery key",
+	"key_paper_text": "This key opens your Deer Dairy journal if you forget your passphrase. Keep it in a safe place, but not on the computer with the journal. Anyone who has this key and the files of your journal can read it.",
+	"key_paper_date": "Made on {date}",
+	"key_type_title": "Do you have your recovery key?",
+	"key_type_text": "To make sure, type one group of it.",
+	"key_type_group": "Group {number} of 7",
+	"key_type_wrong": "This is not group {number} of your recovery key.",
+	"key_show_again": "Show the key again",
+	"key_skip": "Skip",
+	"key_skip_title": "Continue without a recovery key?",
+	"key_skip_text": "You can still make one later in the settings.",
+	"key_skip_back": "Make a recovery key",
+	"key_skip_confirm": "If I forget my passphrase, my journal is lost for good.",
+	"key_use_passphrase": "Use the passphrase instead",
+	"key_typo_unusable": "A recovery key never contains: {characters}",
+	"key_typo_group": [
+		{
+			"declarations": ["input group", "input characters", "local count = characters: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "Group {group} has {characters} character instead of 4.",
+				"count=other": "Group {group} has {characters} characters instead of 4."
+			}
+		}
+	],
+	"key_typo_length": "A recovery key has 28 characters, but this one has {characters}.",
+	"key_typo_other": "At least one character is wrong. Compare every group with your recovery key.",
+
 	"locked_title": "Your journal is locked",
 	"locked_unlock": "Unlock",
+	"locked_forgot": "Forgot your passphrase?",
+	"wait": [
+		{
+			"declarations": ["input seconds", "local count = seconds: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "Wait {seconds} second before the next try.",
+				"count=other": "Wait {seconds} seconds before the next try."
+			}
+		}
+	],
+	"wait_over": "You can try again now.",
+
+	"forgot_lost_title": "If you do not have your recovery key",
+	"forgot_lost_text": "Nobody can open your journal without its passphrase or recovery key. You can keep it and start a new one.",
+	"new_journal": "Start a new journal",
+	"new_journal_title": "Start a new journal?",
+	"new_journal_text": "Your current journal is set aside, not deleted. You can switch back to it at any time. It still needs its own passphrase or recovery key.",
+	"new_journal_confirm": "Set it aside and start a new one",
+	"aside_title": "Journals that were set aside",
+	"aside_text": "They are in this folder:",
+	"aside_switch_text": "If you switch, your current journal is set aside too. Nothing is deleted.",
+	"aside_switch": "Switch to the journal set aside on {date}",
+	"aside_switch_number": "Switch to the journal set aside on {date} ({number})",
+	"aside_switch_name": "Switch to “{name}”",
+
+	"new_passphrase_title": "Choose a new passphrase",
+	"new_passphrase_text": "You used your recovery key, so your journal needs a new passphrase before you continue.",
+	"new_passphrase_key_text": "Your recovery key still works. If someone else may have seen it, replace it now.",
+	"new_passphrase_keep_key": "Keep the recovery key",
+
 	"open_title": "Your journal is open",
+	"open_last_change": "Last changed on {date}",
+	"open_last_change_unknown": "The date of the last change is unknown.",
+	"damage_title": "Part of your journal is damaged",
+	"damage_items": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} item is damaged.",
+				"count=other": "{number} items are damaged."
+			}
+		}
+	],
+	"damage_attachments": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} attachment is damaged.",
+				"count=other": "{number} attachments are damaged."
+			}
+		}
+	],
+	"damage_structure": "Some internal information of your journal is damaged.",
+	"damage_read_only": "You can read your journal, but not change it.",
+	"damage_passphrase": "You used your recovery key. You can choose a new passphrase after the damage is repaired.",
+
 	"problem_title": "Your journal cannot be opened",
 	"problem_needs_app": "It needs Deer Dairy {version} or later.",
-	"lock": "Lock",
-	"quit": "Quit",
+
+	"settings_damage": "Part of your journal is damaged, so its passphrase, recovery key and settings cannot be changed.",
+	"settings_key_exists": "Your journal has a recovery key.",
+	"settings_key_missing": "Your journal has no recovery key. If you forget your passphrase, your journal is lost for good.",
+	"settings_key_make": "Make a recovery key",
+	"settings_key_check": "Check the recovery key",
+	"settings_key_replace": "Replace the recovery key",
+	"settings_key_remove": "Remove the recovery key",
+	"settings_lock_title": "Locking",
+	"settings_lock": "Lock if I do nothing for",
+	"settings_lock_choice": "{minutes} minutes",
+	"settings_saved": "Saved",
+	"settings_privacy_title": "Privacy",
+	"settings_privacy_text": "Browser extensions can read every page you open, including your journal. To be safe, use Deer Dairy in a separate browser profile without extensions.",
+
+	"key_check_title": "Check your recovery key",
+	"key_check": "Check",
+	"key_checked_title": "This recovery key works",
+	"key_checked_text": "It opens your journal if you forget your passphrase.",
+	"key_made_title": "Your journal has a new recovery key",
+	"key_made_text": "Older copies of your journal, such as backups, do not open with it.",
+	"key_replaced_text": "The old one no longer opens this journal, but still opens older copies of it, such as backups.",
+	"key_remove_title": "Remove your recovery key?",
+	"key_remove_text": "Only your passphrase will open your journal then. If you forget it, your journal is lost for good.",
+	"key_removed_title": "Your recovery key was removed",
+	"key_removed_text": "It no longer opens this journal, but still opens older copies of it, such as backups.",
+
+	"notice_passphrase_changed": "Your passphrase was changed before your journal was locked. Use the new one.",
+	"notice_passphrase_kept": "Your passphrase was not changed, because your journal was locked first. Use the old one.",
+	"notice_passphrase_unsure": "Your passphrase may or may not have been changed. Try the new one first, then the old one.",
+	"notice_key_changed": "Your recovery key was changed before your journal was locked.",
+	"notice_key_kept": "Your recovery key was not changed, because your journal was locked first.",
+	"notice_key_unsure": "Your recovery key may or may not have been changed. Keep every recovery key you have, and check them in the settings.",
+	"notice_aside": "Your journal was set aside. It is now in this folder:",
 
 	"settings_damaged": "Some settings were damaged, so they were reset to their defaults. The old file was kept as settings.damaged.json.",
 	"settings_unreadable": "The settings could not be read. Deer Dairy is using the defaults and cannot save any changes to the settings.",
 
+	"error_damaged": "Part of your journal is damaged, so it cannot be changed.",
 	"error_disk_full": "The disk is full. Free up some space and try again.",
+	"error_in_use": "Another program is using the files of your journal. Close that program or wait a moment, then try again.",
 	"error_journal_exists": "There is already a journal.",
+	"error_journal_open": "Your journal is open in another tab. Lock it first.",
 	"error_key_slots_damaged": "The part of the journal that checks your passphrase is damaged.",
 	"error_locked": "Your journal was locked before this could finish. Please try again.",
 	"error_newer": "The journal was last used with a newer version of Deer Dairy.",
 	"error_no_permission": "Deer Dairy is not allowed to read or change the files of your journal.",
 	"error_not_found": "There is no journal.",
+	"error_passphrase_common": "Many people use this passphrase, so it is easy to guess.",
+	"error_passphrase_mismatch": "The two passphrases are not the same.",
+	"error_passphrase_repeats": "This passphrase repeats itself, so it is easy to guess.",
+	"error_passphrase_sequence": "This passphrase follows a simple order, such as abcd or 1234, so it is easy to guess.",
+	"error_passphrase_too_short": "This passphrase is too short. Use at least 15 characters.",
 	"error_quitting": "Deer Dairy is quitting.",
-	"error_too_early": [
-		{
-			"declarations": ["input seconds", "local count = seconds: plural"],
-			"selectors": ["count"],
-			"match": {
-				"count=one": "Too many wrong tries. Wait {seconds} second before the next one.",
-				"count=other": "Too many wrong tries. Wait {seconds} seconds before the next one."
-			}
-		}
-	],
+	"error_too_early": "There were too many wrong tries.",
 	"error_unknown": "Something went wrong. Please try again.",
 	"error_unreadable": "The files of your journal cannot be read.",
-	"error_wrong_secret": "This passphrase is wrong."
+	"error_wrong_passphrase": "This passphrase is wrong.",
+	"error_wrong_recovery_key": "This recovery key does not open your journal."
 }

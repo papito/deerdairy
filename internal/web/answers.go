@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/disk"
+	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
@@ -16,6 +18,11 @@ type problem struct {
 	status  int
 	Code    string `json:"error"`
 	Seconds int    `json:"seconds,omitzero"` // to wait before the next try
+
+	// These describe a typo: see [securestore.RecoveryKeyTypoError].
+	Unusable   string `json:"unusable,omitzero"`
+	Group      int    `json:"group,omitzero"`
+	Characters int    `json:"characters,omitzero"`
 }
 
 func (p *problem) Error() string { return p.Code }
@@ -23,6 +30,8 @@ func (p *problem) Error() string { return p.Code }
 var (
 	errRefused      = &problem{status: http.StatusForbidden, Code: "refused"}
 	errUnauthorized = &problem{status: http.StatusUnauthorized, Code: "unauthorized"}
+	// errNoPassphrase is for a session that has used the recovery key, and has to set a new passphrase first.
+	errNoPassphrase = &problem{status: http.StatusForbidden, Code: "new_passphrase_needed"}
 	errLocked       = &problem{status: http.StatusUnauthorized, Code: "locked"}
 	errNotFound     = &problem{status: http.StatusNotFound, Code: "not_found"}
 	errWrongMethod  = &problem{status: http.StatusMethodNotAllowed, Code: "wrong_method"}
@@ -39,7 +48,14 @@ var known = []struct {
 }{
 	{app.ErrLocked, errLocked},
 	{app.ErrQuitting, &problem{status: http.StatusServiceUnavailable, Code: "quitting"}},
-	{securestore.ErrWrongSecret, &problem{status: http.StatusForbidden, Code: "wrong_secret"}},
+	{app.ErrJournalOpen, &problem{status: http.StatusConflict, Code: "journal_open"}},
+	{disk.ErrInUse, &problem{status: http.StatusConflict, Code: "in_use"}},
+	{journal.ErrPassphraseTooShort, &problem{status: http.StatusBadRequest, Code: "passphrase_too_short"}},
+	{journal.ErrPassphraseCommon, &problem{status: http.StatusBadRequest, Code: "passphrase_common"}},
+	{journal.ErrPassphraseRepeats, &problem{status: http.StatusBadRequest, Code: "passphrase_repeats"}},
+	{journal.ErrPassphraseSequence, &problem{status: http.StatusBadRequest, Code: "passphrase_sequence"}},
+	{journal.ErrInvalidSettings, errBadRequest},
+	{securestore.ErrDamaged, &problem{status: http.StatusConflict, Code: "damaged"}},
 	{securestore.ErrNotFound, errNotFound},
 	{securestore.ErrJournalExists, &problem{status: http.StatusConflict, Code: "journal_exists"}},
 	{securestore.ErrKeySlotsDamaged, &problem{status: http.StatusConflict, Code: "key_slots_damaged"}},
@@ -57,6 +73,10 @@ func answerTo(err error) *problem {
 	if errors.As(err, &newer) {
 		return &problem{status: http.StatusConflict, Code: "newer"}
 	}
+	var typo *securestore.RecoveryKeyTypoError
+	if errors.As(err, &typo) {
+		return &problem{status: http.StatusBadRequest, Code: "recovery_key_typo", Unusable: typo.Unusable, Group: typo.Group, Characters: typo.Characters}
+	}
 	for _, k := range known {
 		if errors.Is(err, k.err) {
 			return k.answer
@@ -66,8 +86,10 @@ func answerTo(err error) *problem {
 }
 
 func tooEarly(wait time.Duration) error {
-	return &problem{status: http.StatusTooManyRequests, Code: "too_early", Seconds: int((wait + time.Second - 1) / time.Second)}
+	return &problem{status: http.StatusTooManyRequests, Code: "too_early", Seconds: wholeSeconds(wait)}
 }
+
+func wholeSeconds(wait time.Duration) int { return int((wait + time.Second - 1) / time.Second) }
 
 // response remembers the status for the log.
 type response struct {

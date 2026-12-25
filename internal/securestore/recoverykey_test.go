@@ -76,22 +76,34 @@ func TestRecoveryKeyCanBeTypedInDifferentWays(t *testing.T) {
 	}
 }
 
-func TestMistypedRecoveryKeyIsReportedAsATypo(t *testing.T) {
-	code := example(t, "recovery key")
-	for name, typed := range map[string]string{
-		"empty":                     "",
-		"only dashes":               "------",
-		"one character missing":     code[1:],
-		"one character too many":    code + "0",
-		"a group missing":           code[5:],
-		"the code twice":            code + code,
-		"a letter that is not used": "U" + code[1:],
-		"punctuation":               "!" + code[1:],
-		"another alphabet":          "Я" + code[1:],
-		"a zero byte":               "\x00" + code[1:],
+func TestMistypedRecoveryKeyIsExplained(t *testing.T) {
+	code := example(t, "recovery key") // VT9C-960W-YZZG-D1QQ-NQBC-8KF0-DZ0N
+	plain := strings.ReplaceAll(code, "-", "")
+	for name, test := range map[string]struct {
+		typed string
+		want  RecoveryKeyTypoError
+	}{
+		"empty":                          {"", RecoveryKeyTypoError{}},
+		"only dashes":                    {"------", RecoveryKeyTypoError{}},
+		"a letter that is not used":      {"u" + code[1:] + "uU", RecoveryKeyTypoError{Unusable: "uU"}},
+		"punctuation":                    {"!" + code[1:18] + "?" + code[19:], RecoveryKeyTypoError{Unusable: "!?"}},
+		"another alphabet":               {"Я" + code[1:], RecoveryKeyTypoError{Unusable: "Я"}},
+		"a zero byte":                    {"\x00" + code[1:], RecoveryKeyTypoError{Unusable: "\x00"}},
+		"first group too short":          {code[1:], RecoveryKeyTypoError{Group: 1, Characters: 3}},
+		"third group too long":           {code[:12] + "Z" + code[12:], RecoveryKeyTypoError{Group: 3, Characters: 5}},
+		"two groups wrong":               {code[:8] + code[9:14] + "7" + code[14:], RecoveryKeyTypoError{Group: 2, Characters: 3}},
+		"without dashes, one missing":    {plain[1:], RecoveryKeyTypoError{Characters: 27}},
+		"without dashes, one too many":   {plain + "0", RecoveryKeyTypoError{Characters: 29}},
+		"a group missing":                {code[5:], RecoveryKeyTypoError{Characters: 24}},
+		"the code twice":                 {code + code, RecoveryKeyTypoError{Characters: 56}},
+		"one wrong character":            {"W" + code[1:], RecoveryKeyTypoError{}},
+		"two swapped characters":         {"TV" + code[2:], RecoveryKeyTypoError{}},
+		"two swapped groups":             {code[5:10] + code[:5] + code[10:], RecoveryKeyTypoError{}},
+		"right length, but wrong groups": {code[:3] + "-" + code[3:4] + code[5:], RecoveryKeyTypoError{Group: 1, Characters: 3}},
 	} {
-		if _, err := ParseRecoveryKey(typed); !errors.Is(err, ErrRecoveryKeyTypo) {
-			t.Errorf("%s: %v", name, err)
+		_, err := ParseRecoveryKey(test.typed)
+		if got := new(RecoveryKeyTypoError); !errors.As(err, &got) || *got != test.want {
+			t.Errorf("%s: %#v", name, err)
 		}
 	}
 }
@@ -103,7 +115,7 @@ func TestEveryMistakeInOneOrTwoCharactersIsNoticed(t *testing.T) {
 	code := []byte(strings.ReplaceAll(example(t, "recovery key"), "-", ""))
 
 	noticed := func(typed []byte) {
-		if _, err := ParseRecoveryKey(string(typed)); !errors.Is(err, ErrRecoveryKeyTypo) {
+		if _, err := ParseRecoveryKey(string(typed)); err == nil {
 			t.Fatalf("accepted %s, but the code is %s", typed, code)
 		}
 	}

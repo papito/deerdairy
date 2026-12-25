@@ -33,6 +33,8 @@
 	--danger: light-dark(#b3261e, #f28b82);
 	--danger-soft: light-dark(#f6e3e2, #342728);
 	--hover: light-dark(#e9e9eb, #242427);
+	--button: light-dark(#ffffff, #2e2e34);
+	--button-hover: light-dark(#e9e9eb, #3a3a41);
 	--found: light-dark(#ffe9a3, #5d4a00);
 	--scrim: light-dark(rgb(20 20 30 / 0.3), rgb(0 0 0 / 0.55));
 
@@ -81,12 +83,23 @@ body {
 
 h1,
 h2,
-p {
+p,
+ul {
 	margin: 0;
 }
 
+ul {
+	padding-inline-start: 1.2em;
+}
+
+h2 {
+	font-size: var(--text-size);
+	font-weight: 650;
+}
+
 button,
-input {
+input,
+select {
 	font: inherit;
 	color: inherit;
 }
@@ -96,6 +109,10 @@ input {
 	outline-offset: 2px;
 }
 
+.soft {
+	color: var(--ink-soft);
+}
+
 .screen-reader-only {
 	position: absolute;
 	width: 1px;
@@ -103,4 +120,20 @@ input {
 	overflow: hidden;
 	clip-path: inset(50%);
 	white-space: nowrap;
+}
+
+/* If the page has a .paper element, only that is printed. */
+@media print {
+	:root,
+	:root[data-theme] {
+		color-scheme: light;
+	}
+
+	body {
+		background: none;
+	}
+
+	body:has(.paper) :not(:has(.paper), .paper, .paper *) {
+		display: none;
+	}
 }

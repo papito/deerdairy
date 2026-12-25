@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import axe from "axe-core";
 import { m } from "../src/paraglide/messages.js";
 import { overwriteGetLocale, type Locale } from "../src/paraglide/runtime.js";
@@ -58,6 +58,11 @@ class App {
 		return readFile(path.join(this.#folder, "logs", "000001.log"), "utf8");
 	}
 
+	/** The names of the files and folders directly in the data folder. */
+	files() {
+		return readdir(this.#folder);
+	}
+
 	#run(stderr: "inherit" | "ignore") {
 		return spawn(program, ["--no-browser", "--log-level", "debug", "--data-dir", this.#folder], { stdio: ["ignore", "pipe", stderr] });
 	}
@@ -66,7 +71,7 @@ class App {
 type Fixtures = {
 	settings: Settings;
 	/** Files to put in the data folder before the app starts, by path. */
-	files: Record<string, string>;
+	files: Record<string, string | Buffer>;
 	app: App;
 	/** Opens a tab as the app would, with a new session. */
 	openTab: () => Promise<Page>;
@@ -121,15 +126,77 @@ export const test = base.extend<Fixtures>({
 	},
 });
 
+export const click = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
+export const field = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+
+export async function choosePassphrase(page: Page, text = passphrase, repeated = text) {
+	await field(page, m.passphrase_new()).fill(text);
+	await field(page, m.passphrase_repeat()).fill(repeated);
+}
+
 export async function createJournal(page: Page) {
-	await page.getByLabel(m.passphrase()).fill(passphrase);
-	await page.getByRole("button", { name: m.setup_create() }).click();
+	await choosePassphrase(page);
+	await click(page, m.continue());
+	await click(page, m.key_skip());
+	await click(page, m.key_skip_confirm());
+	await click(page, m.continue());
 	await expectOpen(page);
 }
 
+/** Returns the recovery key. */
+export async function createJournalWithKey(page: Page): Promise<string> {
+	await choosePassphrase(page);
+	await click(page, m.continue());
+	const key = await shownKey(page);
+	await click(page, m.continue());
+	await typeGroup(page, key);
+	await click(page, m.setup_create());
+	await click(page, m.continue());
+	await expectOpen(page);
+	return key;
+}
+
+export async function shownKey(page: Page): Promise<string> {
+	const key = page.locator(".key");
+	await expect(key).toHaveText(/^\s*(\w{4}-){6}\w{4}\s*$/);
+	return (await key.textContent())!.trim();
+}
+
+const groupField = (page: Page) => page.getByRole("textbox").first();
+
+/** Types the group that the screen asks for. */
+export async function typeGroup(page: Page, key: string, change = (group: string) => group) {
+	const label = await groupField(page).evaluate((input: HTMLInputElement) => input.labels![0]!.textContent);
+	const number = key.split("-").findIndex((_, i) => label === m.key_type_group({ number: i + 1 }));
+	await groupField(page).fill(change(key.split("-")[number]!));
+}
+
 export async function unlock(page: Page, text = passphrase) {
-	await page.getByLabel(m.passphrase()).fill(text);
-	await page.getByRole("button", { name: m.locked_unlock() }).click();
+	await field(page, m.passphrase()).fill(text);
+	await click(page, m.locked_unlock());
+}
+
+export async function unlockWithKey(page: Page, key: string) {
+	await field(page, m.key()).fill(key);
+	await click(page, m.locked_unlock());
+}
+
+/** An error is attached to its field, which then has the focus. */
+export async function expectError(page: Page, label: string, error: string) {
+	await expect(field(page, label)).toHaveAccessibleDescription(new RegExp(`${error.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+	await expect(field(page, label)).toHaveAttribute("aria-invalid", "true");
+	await expect(field(page, label)).toBeFocused();
+}
+
+/** Moves the focus with the keyboard. */
+export async function tabTo(page: Page, target: Locator) {
+	// On macOS, Safari reaches buttons only with the Option key.
+	const isSafari = page.context().browser()!.browserType().name() === "webkit" && process.platform === "darwin";
+	for (let count = 0; count < 30; count++) {
+		if (await target.evaluate((element) => element === document.activeElement)) return;
+		await page.keyboard.press(isSafari ? "Alt+Tab" : "Tab");
+	}
+	throw new Error("the keyboard does not reach this");
 }
 
 export const expectOpen = (page: Page) => expectScreen(page, m.open_title());
@@ -166,7 +233,9 @@ function findProblems(): string[] {
 	}
 	if (document.documentElement.lang === "en-XA") {
 		// In the test language, all texts from the message file are in brackets.
-		const texts = [document.body.textContent];
+		const body = document.body.cloneNode(true) as HTMLElement;
+		for (const element of body.querySelectorAll("[translate=no]")) element.remove();
+		const texts = [body.textContent];
 		for (const name of ["alt", "aria-label", "placeholder", "title"]) {
 			for (const element of document.querySelectorAll(`body [${name}]`)) texts.push(element.getAttribute(name)!);
 		}

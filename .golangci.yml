@@ -75,6 +75,7 @@ linters:
             - "!**/internal/securestore/**"
             - "!**/internal/journal/**"
             - "!**/internal/backup/**"
+            - "!**/internal/web/*_test.go" # these tests damage a journal on purpose
           deny:
             # The driver registers itself for the whole program, so importing database/sql alone is enough to open a journal.
             - pkg: database/sql

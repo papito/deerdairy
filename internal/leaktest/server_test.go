@@ -63,12 +63,12 @@ func useServer(t *testing.T, folder string) {
 		if status != want {
 			t.Fatalf("%s: status %d, %s", path, status, answer)
 		}
-		var found struct {
-			Secret string `json:"secret"`
-		}
 		if status == http.StatusOK {
+			var found map[string]string // a secret of the session, or a suggested passphrase or recovery key
 			must(json.Unmarshal([]byte(answer), &found))
-			secrets = append(secrets, found.Secret)
+			for _, value := range found {
+				secrets = append(secrets, value)
+			}
 		}
 	}
 	newest := func() string { return secrets[len(secrets)-1] }
@@ -81,23 +81,54 @@ func useServer(t *testing.T, folder string) {
 
 	const (
 		page       = `{"page":"0123456789abcdef0123456789abcdef"}`
-		passphrase = `{"passphrase":"the ` + recognizable + `"}`
+		passphrase = `{"passphrase":"the quiet ` + recognizable + `"}`
 		wrong      = `{"passphrase":"not the ` + recognizable + `"}`
+		firstKey   = `{"recoveryKey":"` + firstRecoveryKey + `"}`
+		secondKey  = `{"recoveryKey":"` + secondRecoveryKey + `"}`
+		typo       = `{"recoveryKey":"` + recognizable + `"}`
 	)
+	for _, path := range []string{"/api/passphrase/suggestion", "/api/recovery-key/suggestion"} {
+		post(path, first, "", http.StatusOK)
+	}
+	post("/api/passphrase/check", first, passphrase, http.StatusNoContent)
+	post("/api/passphrase/check", first, `{"passphrase":"`+recognizable+`"}`, http.StatusBadRequest)
+	post("/api/recovery-key/read", first, typo, http.StatusBadRequest)
 	post("/api/unlock", first, passphrase, http.StatusNotFound)
-	post("/api/journal", first, passphrase, http.StatusOK)
+	post("/api/switch", first, `{"name":"../`+recognizable+`"}`, http.StatusNotFound)
+	post("/api/journal", first, `{"passphrase":"the quiet `+recognizable+`","recoveryKey":"`+firstRecoveryKey+`"}`, http.StatusOK)
 	second := newest()
 	events := request("POST", "/api/events", second, "same-origin", jsonType, page)
 	for _, path := range []string{"/api/activity", "/api/contact"} {
 		post(path, second, page, http.StatusNoContent)
 	}
 	post("/api/journal", first, passphrase, http.StatusConflict)
+	post("/api/set-aside", first, "", http.StatusConflict)
 	post("/api/unlock", first, wrong, http.StatusForbidden)
+	post("/api/unlock", first, typo, http.StatusBadRequest)
 	post("/api/unlock", first, passphrase, http.StatusOK)
+
+	post("/api/settings", second, `{"lockAfterMinutes":30}`, http.StatusNoContent)
+	post("/api/recovery-key/check", second, firstKey, http.StatusNoContent)
+	post("/api/recovery-key/check", second, secondKey, http.StatusForbidden)
+	post("/api/recovery-key", second, `{"passphrase":"the quiet `+recognizable+`","recoveryKey":"`+secondRecoveryKey+`"}`, http.StatusNoContent)
+	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"`+recognizable+`"}`, http.StatusBadRequest)
+	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"another `+recognizable+`"}`, http.StatusNoContent)
 	awaitSearch(t, folder)
 	post("/api/goodbye", second, page, http.StatusNoContent)
 	must(events.Body.Close())
 	post("/api/lock", second, "", http.StatusNoContent)
+
+	post("/api/unlock", first, firstKey, http.StatusForbidden)
+	post("/api/unlock", first, secondKey, http.StatusOK)
+	post("/api/passphrase", newest(), `{"newPassphrase":"the quiet `+recognizable+`"}`, http.StatusNoContent)
+	post("/api/recovery-key/remove", newest(), passphrase, http.StatusNoContent)
+	post("/api/lock", newest(), "", http.StatusNoContent)
+	post("/api/set-aside", first, "", http.StatusNoContent)
+	aside, err := a.JournalsAside()
+	must(err)
+	post("/api/journal", first, `{"passphrase":"a new `+recognizable+`"}`, http.StatusOK)
+	post("/api/lock", newest(), "", http.StatusNoContent)
+	post("/api/switch", first, `{"name":"`+aside[0]+`"}`, http.StatusNoContent)
 	post("/api/unlock", first, passphrase, http.StatusOK)
 
 	for _, secret := range []string{first, newest(), launchToken, recognizable} {
@@ -113,8 +144,8 @@ func useServer(t *testing.T, folder string) {
 	}
 	awaitSearch(t, folder)
 
-	// Tokens and secrets are random, so the search for recognizable text does not find them.
-	random := regexp.MustCompile(strings.Join(secrets, "|"))
+	// Tokens, secrets and suggestions are random, so the search for recognizable text does not find them.
+	random := regexp.MustCompile(strings.Join(secrets, "|")) // none has special characters
 	must(filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err

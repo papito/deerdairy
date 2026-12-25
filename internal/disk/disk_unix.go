@@ -38,6 +38,8 @@ func PrivateFolder(path string) error {
 // Move renames a file. It replaces a file that already has the new name.
 func Move(from, to string) error { return os.Rename(from, to) }
 
+func moveFolder(from, to string) error { return Move(from, to) }
+
 // FlushFolder makes sure that a power cut cannot undo what was created, renamed or removed in a folder before. On
 // macOS, Sync also empties the drive's own cache.
 func FlushFolder(path string) error {

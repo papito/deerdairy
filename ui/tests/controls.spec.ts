@@ -45,12 +45,12 @@ for (const look of looks) {
 
 		test("colors have enough contrast", async ({ controls }) => {
 			const text = {
-				"--ink": ["--page", "--paper", "--hover", "--accent-soft", "--danger-soft", "--found"],
+				"--ink": ["--page", "--paper", "--hover", "--button", "--button-hover", "--accent-soft", "--danger-soft", "--found"],
 				"--ink-soft": ["--page", "--paper"],
 				"--ink-faint": ["--page", "--paper"],
 				"--accent": ["--page", "--paper"],
 				"--accent-ink": ["--accent", "--accent-hover"],
-				"--danger": ["--page", "--paper", "--hover"],
+				"--danger": ["--page", "--paper", "--button", "--button-hover"],
 			};
 			const shapes = {
 				"--field": ["--page", "--paper"],
@@ -114,7 +114,7 @@ test("a dialog takes the focus, keeps it and gives it back", async ({ controls }
 });
 
 test("the focus is always visible", async ({ controls }) => {
-	const all = controls.locator("button, input");
+	const all = controls.locator("button, input, select");
 	await controls.keyboard.press("Tab");
 	for (const element of await all.all()) {
 		await element.focus();
@@ -126,7 +126,7 @@ test("controls have edges when the system replaces all colors", async ({ control
 	test.skip(browserName === "webkit", "Safari does not know forced colors");
 	await controls.emulateMedia({ forcedColors: "active" });
 	await quit(controls).click();
-	for (const element of await controls.locator("button, input, dialog, [role=status], [role=alert]:not(:empty)").all()) {
+	for (const element of await controls.locator("button, input, select, dialog, [role=status], [role=alert]:not(:empty)").all()) {
 		expect(await element.evaluate((element) => getComputedStyle(element).borderColor)).not.toContain("rgba");
 	}
 });

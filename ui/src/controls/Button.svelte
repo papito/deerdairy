@@ -30,7 +30,7 @@
 		/* Forced colors make this border visible. */
 		border: 1px solid transparent;
 		border-radius: var(--corner);
-		background: var(--paper);
+		background: var(--button);
 		box-shadow: var(--shadow);
 		font-weight: 500;
 		line-height: 1.2;
@@ -38,7 +38,7 @@
 	}
 
 	button:hover {
-		background: var(--hover);
+		background: var(--button-hover);
 	}
 
 	.alone {
@@ -60,7 +60,16 @@
 		box-shadow: none;
 	}
 
+	.quiet:hover {
+		background: var(--hover);
+	}
+
 	.danger {
 		color: var(--danger);
+	}
+
+	[aria-disabled="true"] {
+		opacity: 0.6;
+		cursor: default;
 	}
 </style>

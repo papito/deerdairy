@@ -46,6 +46,9 @@ func newHandle(app *App, j *journal.Journal) *Handle {
 
 func (h *Handle) Ended() bool { return isClosed(h.ended) }
 
+// End returns a channel that is closed when the handle ends.
+func (h *Handle) End() <-chan struct{} { return h.ended }
+
 // Open tells whether the journal is open and is not being locked.
 func (h *Handle) Open() bool {
 	h.app.mu.Lock()

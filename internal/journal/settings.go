@@ -26,6 +26,9 @@ var (
 	lockChoices     = []int{5, 10, 30, 60}
 )
 
+// LockChoices are the values that LockAfterMinutes can have.
+func LockChoices() []int { return slices.Clone(lockChoices) }
+
 func (s Settings) valid() bool { return slices.Contains(lockChoices, s.LockAfterMinutes) }
 
 const settingsKind = "settings"

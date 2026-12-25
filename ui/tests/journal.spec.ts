@@ -1,5 +1,5 @@
 import { m } from "../src/paraglide/messages.js";
-import { checkScreen, createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, looks, test, unlock } from "./app.ts";
+import { checkScreen, click, createJournal, expect, expectError, expectGone, expectLocked, expectOpen, expectScreen, field, looks, test, unlock } from "./app.ts";
 
 for (const look of looks) {
 	test.describe(`${look.language}, ${look.theme}`, () => {
@@ -8,22 +8,20 @@ for (const look of looks) {
 		test("creates a journal, locks it, unlocks it and quits", async ({ openTab }) => {
 			const page = await openTab();
 			await expectScreen(page, m.setup_title());
-			await expect(page.getByLabel(m.passphrase())).toBeFocused();
-			await checkScreen(page);
 			await createJournal(page);
 			await checkScreen(page);
 
-			await page.getByRole("button", { name: m.lock() }).click();
+			await click(page, m.lock());
 			await expectLocked(page);
-			await expect(page.getByLabel(m.passphrase())).toBeFocused();
-			await expect(page.getByRole("status")).toHaveText(m.locked_title());
+			await expect(field(page, m.passphrase())).toBeFocused();
+			await expect(page.getByRole("status").first()).toHaveText(m.locked_title());
 			await unlock(page, "not the right passphrase");
-			await expect(page.getByRole("alert")).toHaveText(m.error_wrong_secret());
+			await expectError(page, m.passphrase(), m.error_wrong_passphrase());
 			await checkScreen(page);
 			await unlock(page);
 			await expectOpen(page);
 
-			await page.getByRole("button", { name: m.quit() }).click();
+			await click(page, m.quit());
 			await expectGone(page);
 			await checkScreen(page);
 		});

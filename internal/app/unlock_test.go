@@ -25,6 +25,7 @@ import (
 // Making a key from a passphrase is slow, so most tests use copies of one journal and open it with this recovery key.
 var (
 	recoveryKey   = securestore.NewRecoveryKey()
+	chosen        = must(journal.ChoosePassphrase("a quiet passphrase"))
 	passphrase    = must(securestore.NewPassphrase("a quiet passphrase"))
 	sampleJournal = sync.OnceValues(func() ([]byte, error) {
 		folder, err := os.MkdirTemp("", "")
@@ -33,7 +34,7 @@ var (
 		}
 		defer func() { _ = os.RemoveAll(folder) }()
 		paths := securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
-		j, err := journal.Create(context.Background(), paths, passphrase, &recoveryKey, time.Now())
+		j, err := journal.Create(context.Background(), paths, chosen, &recoveryKey, time.Now())
 		if err != nil {
 			return nil, err
 		}
@@ -153,7 +154,7 @@ func TestCreatedJournalIsOpen(t *testing.T) {
 	log := captureLog(t)
 	data := t.TempDir()
 	a := &testApp{must(app.Start(data, time.Now)), nil, t, filepath.Join(data, "journal")}
-	h, err := a.CreateJournal(t.Context(), passphrase, &recoveryKey)
+	h, err := a.CreateJournal(t.Context(), chosen, &recoveryKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestCreatedJournalIsOpen(t *testing.T) {
 		t.Error(err)
 	}
 	for range 2 {
-		if _, err := a.CreateJournal(t.Context(), passphrase, nil); !errors.Is(err, securestore.ErrJournalExists) {
+		if _, err := a.CreateJournal(t.Context(), chosen, nil); !errors.Is(err, securestore.ErrJournalExists) {
 			t.Errorf("creating another journal: %v", err)
 		}
 		a.Lock(app.ReasonLock)
@@ -388,7 +389,7 @@ func (a *testApp) checkUnlocksUnlessQuitting() {
 	select {
 	case <-a.Quitting():
 		_, unlockErr := a.Unlock(a.t.Context(), recoveryKey)
-		_, createErr := a.CreateJournal(a.t.Context(), passphrase, nil)
+		_, createErr := a.CreateJournal(a.t.Context(), chosen, nil)
 		if !errors.Is(unlockErr, app.ErrQuitting) || !errors.Is(createErr, app.ErrQuitting) || !errors.Is(a.ExpectTab(), app.ErrQuitting) {
 			a.t.Errorf("unlocking: %v, creating: %v", unlockErr, createErr)
 		}
@@ -583,10 +584,10 @@ func TestPassphraseChangeDuringLockingIsFinishedOrRefused(t *testing.T) {
 	if testing.Short() {
 		t.Skip("makes many keys from passphrases")
 	}
-	right, other := passphrase, must(securestore.NewPassphrase("another passphrase"))
+	right, other := "a quiet passphrase", "another passphrase"
 	a := appWithJournal(t)
 	h, start := a.unlock(), time.Now()
-	if err := h.Use(t.Context(), func(ctx context.Context, j *journal.Journal) error { return j.CheckSecret(ctx, right) }); err != nil {
+	if err := h.Use(t.Context(), func(ctx context.Context, j *journal.Journal) error { return j.CheckSecret(ctx, passphrase) }); err != nil {
 		t.Fatal(err)
 	}
 	oneKey := time.Since(start) // the change needs two
@@ -602,7 +603,7 @@ func TestPassphraseChangeDuringLockingIsFinishedOrRefused(t *testing.T) {
 			result <- h.Job(t.Context(), func(ctx context.Context, j *journal.Journal) error {
 				close(started)
 				time.Sleep(grace - stopAfter)
-				return j.ChangePassphrase(ctx, right, other)
+				return j.ChangePassphrase(ctx, must(securestore.NewPassphrase(right)), must(journal.ChoosePassphrase(other)))
 			})
 		}()
 		<-started
@@ -615,8 +616,8 @@ func TestPassphraseChangeDuringLockingIsFinishedOrRefused(t *testing.T) {
 			t.Error(err)
 		}
 		counts[err == nil]++
-		_, otherErr := a.Unlock(t.Context(), other)
-		if _, err := a.Unlock(t.Context(), right); err != nil || !errors.Is(otherErr, securestore.ErrWrongSecret) {
+		_, otherErr := a.Unlock(t.Context(), must(securestore.NewPassphrase(other)))
+		if _, err := a.Unlock(t.Context(), must(securestore.NewPassphrase(right))); err != nil || !errors.Is(otherErr, securestore.ErrWrongSecret) {
 			t.Fatalf("the right passphrase: %v, the other one: %v", err, otherErr)
 		}
 		a.Lock(app.ReasonLock)

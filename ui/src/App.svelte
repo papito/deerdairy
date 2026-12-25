@@ -2,6 +2,7 @@
 	import { m } from "./paraglide/messages.js";
 	import Gone from "./screens/Gone.svelte";
 	import Locked from "./screens/Locked.svelte";
+	import NewPassphrase from "./screens/NewPassphrase.svelte";
 	import NoSession from "./screens/NoSession.svelte";
 	import Open from "./screens/Open.svelte";
 	import Problem from "./screens/Problem.svelte";
@@ -14,6 +15,7 @@
 		none: Setup,
 		locked: Locked,
 		open: Open,
+		new_passphrase: NewPassphrase,
 		problem: Problem,
 		gone: Gone,
 	};
@@ -21,7 +23,7 @@
 </script>
 
 <p class="screen-reader-only" role="status">{server.view === "locked" ? m.locked_title() : ""}</p>
-<div class={{ covered: server.view === "open" && server.covered }}>
+<div class={{ covered: server.isOpen && server.covered }}>
 	<Current />
 </div>
 

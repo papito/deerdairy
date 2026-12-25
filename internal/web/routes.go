@@ -1,11 +1,14 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 	"github.com/papito/deerdairy/internal/settings"
 )
@@ -39,6 +42,11 @@ func withOpenJournal(handle func(http.ResponseWriter, *http.Request, *app.Handle
 	return guard{openJournal, handle}
 }
 
+// withLimitedJournal is for what a session that has used the recovery key may do before it sets a new passphrase.
+func withLimitedJournal(handle func(http.ResponseWriter, *http.Request, *app.Handle) error) guard {
+	return guard{limitedJournal, handle}
+}
+
 const tabPath = "/api/tab"
 
 func (s *Server) routes() []route {
@@ -48,12 +56,26 @@ func (s *Server) routes() []route {
 		{"GET /api/state", inSession(s.state)},
 		{"POST /api/journal", inSession(s.createJournal)},
 		{"POST /api/unlock", inSession(s.unlock)},
-		{"POST /api/lock", withOpenJournal(s.lock)},
+		{"POST /api/set-aside", inSession(s.setAside)},
+		{"POST /api/switch", inSession(s.switchJournal)},
+		{"POST /api/lock", withLimitedJournal(s.lock)},
 		{"POST /api/quit", inSession(s.quit)},
+
 		{"POST /api/events", inSession(s.sendEvents)},
 		{"POST /api/contact", inSession(s.noteContact)},
 		{"POST /api/goodbye", inSession(s.noteGoodbye)},
-		{"POST /api/activity", withOpenJournal(s.noteActivity)},
+		{"POST /api/activity", withLimitedJournal(s.noteActivity)},
+
+		{"POST /api/passphrase/suggestion", inSession(s.suggestPassphrase)},
+		{"POST /api/passphrase/check", inSession(s.checkNewPassphrase)},
+		{"POST /api/passphrase", withLimitedJournal(s.changePassphrase)},
+		{"POST /api/recovery-key/suggestion", inSession(s.suggestRecoveryKey)},
+		{"POST /api/recovery-key/read", inSession(s.readRecoveryKey)},
+		{"POST /api/recovery-key", withOpenJournal(s.setRecoveryKey)},
+		{"POST /api/recovery-key/check", withOpenJournal(s.checkRecoveryKey)},
+		{"POST /api/recovery-key/remove", withOpenJournal(s.removeRecoveryKey)},
+		{"GET /api/settings", withOpenJournal(s.settings)},
+		{"POST /api/settings", withOpenJournal(s.changeSettings)},
 	}
 }
 
@@ -89,19 +111,46 @@ const (
 	journalProblem journalState = "problem"
 )
 
+type setAside struct {
+	Folder string   `json:"folder"`
+	Names  []string `json:"names"` // the latest day first
+}
+
+type damage struct {
+	Items       int  `json:"items,omitzero"`
+	Attachments int  `json:"attachments,omitzero"`
+	Structure   bool `json:"structure,omitzero"`
+}
+
 func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
 	var state struct {
 		Journal journalState `json:"journal"`
-		Problem string       `json:"problem,omitzero"`
+
+		// These are for an unlocked session.
+		NewPassphraseNeeded bool      `json:"newPassphraseNeeded,omitzero"`
+		LastChange          time.Time `json:"lastChange,omitzero"` // missing if it is unknown
+		Damage              damage    `json:"damage,omitzero"`
+
+		// These are for a locked one.
+		Problem string `json:"problem,omitzero"`
 		// NeedsApp is the oldest app version that can open the journal, if this one is too old.
 		NeedsApp string           `json:"needsApp,omitzero"`
 		Settings settings.Problem `json:"settings,omitzero"`
+		SetAside setAside         `json:"setAside,omitzero"`
+	}
+	if handle != nil && handle.Open() {
+		err := handle.Use(r.Context(), func(_ context.Context, j *journal.Journal) error {
+			state.LastChange, state.Damage = j.LastChange(), damage(j.Damage())
+			return nil
+		})
+		if err == nil {
+			state.Journal, state.NewPassphraseNeeded = openedJournal, s.sessions.usedKey(r) != nil
+			return send(w, http.StatusOK, state)
+		} else if !errors.Is(err, app.ErrLocked) {
+			return err
+		}
 	}
 	state.Settings = s.app.Settings().Problem()
-	if handle != nil && handle.Open() {
-		state.Journal = openedJournal
-		return send(w, http.StatusOK, state)
-	}
 	exists, err := s.app.InspectJournal(r.Context())
 	switch {
 	case err != nil && !exists:
@@ -117,6 +166,11 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 		state.Journal = lockedJournal
 	default:
 		state.Journal = noJournal
+	}
+	if names, err := s.app.JournalsAside(); err != nil {
+		slog.Error("cannot look for journals that were set aside", "error", err)
+	} else if names != nil {
+		state.SetAside = setAside{s.app.AsideFolder(), names}
 	}
 	return send(w, http.StatusOK, state)
 }

@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
-import { createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, test, unlock } from "./app.ts";
+import { choosePassphrase, click, createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, field, test, unlock } from "./app.ts";
 
 /** Browsers under test treat every tab as visible, so this only tells the page that it is hidden. */
 async function setVisibility(page: Page, state: DocumentVisibilityState) {
@@ -19,8 +19,8 @@ function recordRequests(page: Page, path: string) {
 	return bodies;
 }
 
-const lock = (page: Page) => page.getByRole("button", { name: m.lock() }).click();
-const quit = (page: Page) => page.getByRole("button", { name: m.quit() }).click();
+const lock = (page: Page) => click(page, m.lock());
+const quit = (page: Page) => click(page, m.quit());
 
 const isCovered = (page: Page) =>
 	page.getByRole("main").evaluate((main) => getComputedStyle(main.parentElement!).opacity === "0");
@@ -58,8 +58,10 @@ test("another tab has created the journal in the meantime", async ({ openTab }) 
 	const second = await openTab();
 	await expectScreen(second, m.setup_title());
 	await createJournal(first);
-	await second.getByLabel(m.passphrase()).fill("another passphrase");
-	await second.getByRole("button", { name: m.setup_create() }).click();
+	await choosePassphrase(second, "another passphrase");
+	await click(second, m.continue());
+	await click(second, m.key_skip());
+	await click(second, m.key_skip_confirm());
 	await expectLocked(second);
 });
 
@@ -148,6 +150,61 @@ test("a tab that has lost its server never contacts its address again", async ({
 	stranger.close();
 });
 
+/** Lets the test break the connections of a page, as the browser does when the computer changes its network. */
+async function makeBreakable(page: Page) {
+	await page.addInitScript(() => {
+		const original = window.fetch;
+		const running = new Set<AbortController>();
+		let failing = 0;
+		window.fetch = async (path, options) => {
+			if (failing > 0) {
+				failing--;
+				throw new TypeError("broken by the test");
+			}
+			const controller = new AbortController();
+			running.add(controller);
+			options?.signal?.addEventListener("abort", () => controller.abort());
+			return original(path, { ...options, signal: controller.signal });
+		};
+		Object.assign(window, {
+			breakConnections(more: number) {
+				failing = more;
+				for (const controller of running) controller.abort();
+				running.clear();
+			},
+		});
+	});
+	await page.reload();
+}
+
+const breakConnections = (page: Page, more: number) => page.evaluate((more) => (window as any).breakConnections(more), more);
+
+test("a page survives a brief loss of all connections, and hides its content meanwhile", async ({ openTab }) => {
+	const page = await openTab();
+	await makeBreakable(page);
+	await createJournal(page);
+	await expect.poll(() => isCovered(page)).toBe(false);
+	await click(page, m.settings());
+	await click(page, m.passphrase_change());
+	await field(page, m.passphrase_current()).fill("something typed");
+	for (const more of [0, 1, 4]) {
+		const covering = page.evaluate(() => new Promise<void>((resolve) => {
+			const observer = new MutationObserver(() => {
+				if (!document.querySelector(".covered")) return;
+				observer.disconnect();
+				resolve();
+			});
+			observer.observe(document.body, { subtree: true, attributeFilter: ["class"] });
+		}));
+		await breakConnections(page, more);
+		await covering;
+		await expect.poll(() => isCovered(page)).toBe(false);
+		await expect(field(page, m.passphrase_current())).toHaveValue("something typed");
+	}
+	await breakConnections(page, 100);
+	await expectGone(page);
+});
+
 test("a page that was left is empty, and comes back as a new one", async ({ openTab }) => {
 	const page = await openTab();
 	await createJournal(page);
@@ -180,6 +237,9 @@ test("activity is reported at once, and then at most every 30 seconds", async ({
 	await page.clock.install();
 	await page.reload();
 	await createJournal(page);
+	await page.reload();
+	await expectOpen(page);
+	reports.length = 0;
 	await page.clock.pauseAt(Date.now() + 60_000);
 	expect(reports).toHaveLength(0);
 	await page.keyboard.press("a");

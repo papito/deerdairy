@@ -190,7 +190,7 @@ var atStep = func() {}
 func explain(database string, readOnly bool, err error) error {
 	var sqliteErr *sqlite.Error
 	if !errors.As(err, &sqliteErr) {
-		return explainFileError(err)
+		return ExplainFileError(err)
 	}
 	if sqliteErr.Code() == sqlite3.SQLITE_READONLY_DBMOVED {
 		return fmt.Errorf("%w: %w", ErrChangedElsewhere, err)
@@ -210,7 +210,7 @@ func explain(database string, readOnly bool, err error) error {
 		// SQLite does not say why it could not open, write or delete a file.
 		var cause error
 		if !readOnly {
-			cause = explainFileError(tryWriting(database + "-test"))
+			cause = ExplainFileError(disk.TryWriting(filepath.Dir(database)))
 		}
 		if cause == nil && sqliteErr.Code()&0xff == sqlite3.SQLITE_CANTOPEN {
 			cause = ErrNoPermission
@@ -222,7 +222,9 @@ func explain(database string, readOnly bool, err error) error {
 	return err
 }
 
-func explainFileError(err error) error {
+// ExplainFileError makes an error from the operating system recognizable as ErrNotFound, ErrNoPermission or ErrDiskFull, and
+// removes the file name, because errors are logged.
+func ExplainFileError(err error) error {
 	var pathErr *fs.PathError
 	var linkErr *os.LinkError
 	if errors.As(err, &pathErr) {
@@ -239,9 +241,4 @@ func explainFileError(err error) error {
 		return fmt.Errorf("%w: %w", ErrDiskFull, err)
 	}
 	return err
-}
-
-func tryWriting(path string) error {
-	defer func() { _ = os.Remove(path) }()
-	return os.WriteFile(path, make([]byte, 4096), 0o600)
 }

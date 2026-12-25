@@ -2,19 +2,41 @@ import { flushSync } from "svelte";
 import { ServerError } from "./errors.ts";
 
 type JournalState = "none" | "locked" | "open" | "problem";
-type View = "starting" | "no_session" | JournalState | "gone";
+type View = "starting" | "no_session" | JournalState | "new_passphrase" | "gone";
+
+export type State = {
+	journal: JournalState;
+	newPassphraseNeeded?: boolean;
+	lastChange?: string;
+	damage?: { items?: number; attachments?: number; structure?: boolean };
+	problem?: string;
+	needsApp?: string;
+	settings?: "damaged" | "unreadable";
+	setAside?: { folder: string; names: string[] };
+};
+
+export type Secret = { passphrase: string } | { recoveryKey: string };
+export type Settings = { lockAfterMinutes: number; lockChoices: number[]; hasRecoveryKey: boolean };
+
+/** What the next screen must say about something that ended after its own screen was gone. */
+export type Notice = `${"passphrase" | "key"}_${"changed" | "kept" | "unsure"}` | "aside";
 
 const contactEvery = 60_000;
 const activityEvery = 30_000;
+/** Pauses between the tries to reach the server, before the page gives up. Together, they take two seconds. */
+const contactPauses = [100, 300, 600, 1000];
 
 /** Server is the only part of the page that talks to the server, and it decides what the page shows. */
 class Server {
 	view = $state<View>("starting");
+	state = $state.raw<State>({ journal: "none" });
 	/** An open journal must be invisible until the server has confirmed that it is still open. */
 	covered = $state(true);
-	problem = $state("");
-	needsApp = $state("");
-	settingsProblem = $state<"damaged" | "unreadable">();
+	/** The journal was created in this tab a moment ago. */
+	isNew = $state(false);
+	notice = $state<Notice>();
+	/** How many seconds are left before a passphrase or recovery key can be tried again. */
+	wait = $state(0);
 
 	#page = crypto.randomUUID().replaceAll("-", ""); // for this load of the page. A duplicated tab is another page.
 	#first = sessionStorage.getItem("session");
@@ -22,8 +44,10 @@ class Server {
 	#left = false; // the page was closed, or the browser keeps it for the Back button
 	#stream?: AbortController;
 	#contactTimer?: number;
+	#contacting?: Promise<void>;
 	#activityTimer?: number;
 	#moreActivity = false;
+	#waitTimer?: number;
 
 	async start() {
 		const token = location.hash.slice(1);
@@ -44,18 +68,76 @@ class Server {
 		if (token) await this.#startSession(token);
 		if (this.#first) {
 			this.#attend();
-			await this.#refresh();
+			await this.refresh();
 		} else if (this.view !== "gone") {
 			this.#show("no_session");
 		}
 	}
 
-	async createJournal(passphrase: string) {
-		await this.#open("/api/journal", passphrase);
+	/** An unlocked journal, which can also be one that needs a new passphrase first. */
+	get isOpen() {
+		return this.view === "open" || this.view === "new_passphrase";
 	}
 
-	async unlock(passphrase: string) {
-		await this.#open("/api/unlock", passphrase);
+	async createJournal(passphrase: string, recoveryKey?: string) {
+		await this.#open("/api/journal", { passphrase, recoveryKey }, true);
+	}
+
+	async unlock(secret: Secret) {
+		await this.#open("/api/unlock", secret);
+	}
+
+	async setAside() {
+		await this.#move("/api/set-aside");
+		this.notice = "aside";
+	}
+
+	async switchTo(name: string) {
+		await this.#move("/api/switch", { name });
+	}
+
+	async suggestPassphrase(): Promise<string> {
+		return (await this.#ask("/api/passphrase/suggestion")).passphrase;
+	}
+
+	/** Fails if the passphrase is not good enough, or the two do not match. */
+	async checkNewPassphrase(passphrase: string, repeated: string) {
+		await this.#send("/api/passphrase/check", { body: { passphrase } });
+		if (passphrase.normalize() !== repeated.normalize()) throw new ServerError("passphrase_mismatch");
+	}
+
+	/** The current secret is needed unless the recovery key was used to unlock the journal. */
+	async changePassphrase(newPassphrase: string, current?: Secret) {
+		await this.#change("passphrase", "/api/passphrase", { ...current, newPassphrase });
+	}
+
+	async suggestRecoveryKey(): Promise<string> {
+		return (await this.#ask("/api/recovery-key/suggestion")).recoveryKey;
+	}
+
+	/** Returns the key as the app writes it, or fails if it has a typo. */
+	async readRecoveryKey(recoveryKey: string): Promise<string> {
+		return (await this.#ask("/api/recovery-key/read", { recoveryKey })).recoveryKey;
+	}
+
+	async checkRecoveryKey(recoveryKey: string) {
+		await this.#send("/api/recovery-key/check", { body: { recoveryKey } });
+	}
+
+	async setRecoveryKey(passphrase: string, recoveryKey: string) {
+		await this.#change("key", "/api/recovery-key", { passphrase, recoveryKey });
+	}
+
+	async removeRecoveryKey(passphrase: string) {
+		await this.#change("key", "/api/recovery-key/remove", { passphrase });
+	}
+
+	async settings(): Promise<Settings> {
+		return await (await this.#send("/api/settings", { method: "GET" })).json();
+	}
+
+	async changeSettings(changed: Pick<Settings, "lockAfterMinutes">) {
+		await this.#send("/api/settings", { body: changed });
 	}
 
 	/** Like quit, this never fails: when the server does not do it, the page either shows why or stays as it was. */
@@ -80,36 +162,69 @@ class Server {
 		}
 	}
 
-	async #open(path: string, passphrase: string) {
+	async #ask(path: string, body?: object): Promise<any> {
+		return await (await this.#send(path, { body })).json();
+	}
+
+	async #open(path: string, body: object, isNew = false) {
 		try {
-			const response = await this.#send(path, { body: { passphrase } });
-			this.#keep(this.#first, (await response.json()).secret);
+			const { secret } = await this.#ask(path, body);
+			this.#keep(this.#first, secret);
+			this.notice = undefined;
+			this.isNew = isNew;
 			this.#attend();
-			this.#show("open");
+			await this.refresh();
 		} catch (error) {
 			// Another tab may have created the journal, or set it aside.
-			if (error instanceof ServerError && ["journal_exists", "not_found"].includes(error.code)) await this.#refresh();
+			if (error instanceof ServerError && ["journal_exists", "not_found"].includes(error.code)) await this.refresh();
 			throw error;
 		}
 	}
 
-	async #refresh() {
-		const secret = this.#secret;
-		let state: { journal: JournalState; problem?: string; needsApp?: string; settings?: "damaged" | "unreadable" };
+	async #move(path: string, body?: object) {
 		try {
-			state = await (await this.#send("/api/state")).json();
+			await this.#send(path, { body });
+			this.notice = undefined;
+			this.#show("starting"); // the next screen can be the same one, but belongs to another journal
+		} finally {
+			await this.refresh();
+		}
+	}
+
+	/** If the journal is locked meanwhile, the next screen says how the change ended. */
+	async #change(what: "passphrase" | "key", path: string, body: object) {
+		let end: "changed" | "kept" | "unsure" = "changed";
+		try {
+			await this.#send(path, { body });
 		} catch (error) {
-			state = { journal: "problem", problem: error instanceof ServerError ? error.code : undefined };
+			const isKnown = error instanceof ServerError && !["gone", "internal", "interrupted"].includes(error.code);
+			end = isKnown ? "kept" : "unsure";
+			throw isKnown ? error : new ServerError(`${what}_unsure`);
+		} finally {
+			if (!this.isOpen) this.notice = `${what}_${end}`;
+		}
+	}
+
+	/** Asks the server which screen is right. */
+	async refresh(): Promise<void> {
+		const secret = this.#secret;
+		if (!secret) return;
+		let state: State;
+		try {
+			state = await (await this.#send("/api/state", { method: "GET" })).json();
+		} catch (error) {
+			const code = error instanceof ServerError ? error.code : undefined;
+			if (code === "interrupted") return this.#left ? undefined : this.refresh(); // the server is still there
+			state = { journal: "problem", problem: code };
 		}
 		if (secret !== this.#secret) return;
 		if (this.#second && state.journal !== "open") {
 			this.#keep(this.#first, null);
 			this.#attend();
 		}
-		this.problem = state.problem ?? "";
-		this.needsApp = state.needsApp ?? "";
-		this.settingsProblem = state.settings;
-		this.#show(state.journal);
+		this.state = state;
+		// A damaged journal cannot get a new passphrase before it is repaired.
+		this.#show(state.newPassphraseNeeded && !state.damage ? "new_passphrase" : state.journal);
 	}
 
 	/** Only a visible page keeps a stream open, because browsers limit the connections to one server. */
@@ -137,22 +252,45 @@ class Server {
 				if (event === "lock") return this.#closeJournal();
 				if (event === "quit") return this.#endSession("gone");
 			}
-			if (!signal.aborted) await this.#contact();
+			if (signal.aborted) return;
+			this.covered = true;
+			await this.#contact();
 		} catch (error) {
 			if (!signal.aborted && !(error instanceof ServerError && error.code === "interrupted")) this.#endSession("gone");
 		}
 		if (!signal.aborted) this.#attend();
 	}
 
-	#contact() {
-		return this.#send("/api/contact", { body: { page: this.#page }, keepalive: true });
+	/**
+	 * Fails if the server cannot be reached. A single failed request does not prove that: browsers end all requests when
+	 * the computer changes its network, also those that never leave the computer.
+	 */
+	#contact(): Promise<void> {
+		this.#contacting ??= this.#tryContact().finally(() => (this.#contacting = undefined));
+		return this.#contacting;
+	}
+
+	async #tryContact() {
+		for (const pause of [...contactPauses, 0]) {
+			try {
+				await this.#send("/api/contact", { body: { page: this.#page }, keepalive: true });
+				return;
+			} catch (error) {
+				if (this.#left || !(error instanceof ServerError && error.code === "interrupted")) throw error;
+			}
+			await new Promise((resolve) => setTimeout(resolve, pause));
+		}
+		this.#endSession("gone");
+		throw new ServerError("gone");
 	}
 
 	/** The server still accepts changes until this page ends its stream, but waits at most two seconds for that. */
 	#closeJournal() {
+		this.state = { journal: "locked" };
 		this.#show("locked");
 		this.#keep(this.#first, null);
 		this.#attend();
+		void this.refresh(); // for the journals that were set aside
 	}
 
 	/** After "gone", another program could be answering at this address, so the page never uses it again. */
@@ -172,7 +310,7 @@ class Server {
 	}
 
 	#noteActivity() {
-		if (this.view !== "open") return;
+		if (!this.isOpen) return;
 		if (this.#activityTimer) {
 			this.#moreActivity = true;
 			return;
@@ -185,6 +323,16 @@ class Server {
 				this.#noteActivity();
 			}
 		}, activityEvery);
+	}
+
+	#startWaiting(seconds: number) {
+		clearInterval(this.#waitTimer);
+		const end = performance.now() + seconds * 1000;
+		this.wait = seconds;
+		this.#waitTimer = window.setInterval(() => {
+			this.wait = Math.max(0, Math.ceil((end - performance.now()) / 1000));
+			if (this.wait === 0) clearInterval(this.#waitTimer);
+		}, 200);
 	}
 
 	get #secret() {
@@ -215,29 +363,34 @@ class Server {
 		let response: Response;
 		try {
 			response = await fetch(path, {
-				method: path === "/api/state" ? "GET" : "POST",
+				method: "POST",
 				headers: { Authorization: `Bearer ${secret}`, ...(body && { "Content-Type": "application/json" }) },
 				body: body && JSON.stringify(body),
 				...options,
 			});
 		} catch {
-			// Browsers also end requests for other reasons, for example when the page is reloaded.
-			if (path === "/api/contact") this.#endSession("gone");
-			else if (!this.#left && !options.signal?.aborted) await this.#contact();
+			if (!this.#left && !options.signal?.aborted) {
+				this.covered = true;
+				if (path !== "/api/contact") {
+					await this.#contact();
+					this.#attend(); // the new stream confirms that the journal is still open
+				}
+			}
 			throw new ServerError("interrupted");
 		}
 		this.#refuseIfGone();
 		if (response.ok) return response;
-		const { error, seconds } = await response.json();
+		const { error, ...details } = await response.json();
+		if (details.seconds) this.#startWaiting(details.seconds);
 		if (response.status === 401 && secret && secret === this.#second) {
 			this.#keep(this.#first, null);
 			this.#show("starting");
 			this.#attend();
-			await this.#refresh();
+			await this.refresh();
 		} else if (error === "unauthorized" && secret === this.#first) {
 			this.#endSession("no_session");
 		}
-		throw new ServerError(error, seconds);
+		throw new ServerError(error, details);
 	}
 }
 

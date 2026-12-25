@@ -32,8 +32,10 @@ const (
 	strayLimit = time.Second     // for work that was stopped to return
 )
 
+func (a *App) journalFolder() string { return filepath.Join(a.folder, "journal") }
+
 func (a *App) journalPaths() securestore.Paths {
-	folder := filepath.Join(a.folder, "journal")
+	folder := a.journalFolder()
 	return securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
 }
 
@@ -94,7 +96,7 @@ func (a *App) settle() {
 }
 
 // CreateJournal makes a new journal and unlocks it. The recovery key can be nil.
-func (a *App) CreateJournal(ctx context.Context, passphrase securestore.Passphrase, recoveryKey *securestore.RecoveryKey) (*Handle, error) {
+func (a *App) CreateJournal(ctx context.Context, passphrase journal.ChosenPassphrase, recoveryKey *securestore.RecoveryKey) (*Handle, error) {
 	return a.open(ctx, func(ctx context.Context) (*journal.Journal, error) {
 		return journal.Create(ctx, a.journalPaths(), passphrase, recoveryKey, a.now())
 	}, func(context.Context, *Handle) error { return securestore.ErrJournalExists })

@@ -35,7 +35,10 @@ const (
 	launchToken        // from the address of a new tab. It can be tried only once
 	tabToken           // from the running file
 	session            // either secret of a session
-	openJournal        // the second secret, which a session gets by unlocking the journal
+	// limitedJournal is the second secret, which a session gets by unlocking the journal. It is also accepted if the journal
+	// was unlocked with the recovery key and the new passphrase is not set yet.
+	limitedJournal
+	openJournal // the second secret, but only if no new passphrase is needed
 )
 
 const launchTime = time.Minute
@@ -50,12 +53,18 @@ type sessions struct {
 	started  map[hash]bool
 	// The second secrets are independent of the first ones, because a duplicated tab shares only the first one. Each
 	// belongs to one unlocking of the journal, and stops working for good when the journal is locked.
-	unlocked map[hash]*app.Handle
+	unlocked map[hash]*unlocking
+}
+
+type unlocking struct {
+	*app.Handle
+	// usedKey is the recovery key that unlocked the journal, until a new passphrase is set.
+	usedKey *securestore.RecoveryKey
 }
 
 func newSessions(now func() time.Time) (_ *sessions, tab secret) {
 	tab = newSecret()
-	return &sessions{now: now, tab: hashOf(tab), launches: make(map[hash]time.Time), started: make(map[hash]bool), unlocked: make(map[hash]*app.Handle)}, tab
+	return &sessions{now: now, tab: hashOf(tab), launches: make(map[hash]time.Time), started: make(map[hash]bool), unlocked: make(map[hash]*unlocking)}, tab
 }
 
 func (s *sessions) newLaunch() secret {
@@ -77,31 +86,67 @@ func (s *sessions) start() secret {
 	return first
 }
 
-// unlock returns a second secret. It works until the handle has ended.
-func (s *sessions) unlock(handle *app.Handle) secret {
+// unlock returns a second secret. It works until the handle has ended. If usedKey is not nil, the session must set a new
+// passphrase before it can do anything else.
+func (s *sessions) unlock(handle *app.Handle, usedKey *securestore.RecoveryKey) secret {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	maps.DeleteFunc(s.unlocked, func(_ hash, handle *app.Handle) bool { return handle.Ended() })
+	maps.DeleteFunc(s.unlocked, func(_ hash, u *unlocking) bool { return u.Ended() })
 	second := newSecret()
-	s.unlocked[hashOf(second)] = handle
+	s.unlocked[hashOf(second)] = &unlocking{handle, usedKey}
+	if usedKey != nil {
+		go func() {
+			<-handle.End()
+			s.forgetUsedKeys(handle)
+		}()
+	}
 	return second
+}
+
+// usedKey returns nil if the session of an accepted request needs no new passphrase.
+func (s *sessions) usedKey(r *http.Request) *securestore.RecoveryKey {
+	hash, _ := givenHash(r)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u := s.unlocked[hash]; u != nil {
+		return u.usedKey
+	}
+	return nil
+}
+
+// forgetUsedKeys must be called when a new passphrase was set, no matter in which session.
+func (s *sessions) forgetUsedKeys(handle *app.Handle) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.unlocked {
+		if u.Handle == handle {
+			u.usedKey = nil
+		}
+	}
+}
+
+func givenHash(r *http.Request) (_ hash, found bool) {
+	given := r.Header["Authorization"]
+	if len(given) != 1 {
+		return hash{}, false
+	}
+	text, isBearer := strings.CutPrefix(given[0], "Bearer ")
+	return hashOf(securestore.Hide(text)), isBearer
 }
 
 // check returns the handle that belongs to a second secret.
 func (s *sessions) check(r *http.Request, needed access) (*app.Handle, error) {
-	given := r.Header["Authorization"]
-	if len(given) != 1 {
+	hash, found := givenHash(r)
+	if !found {
 		return nil, errUnauthorized
 	}
-	text, isBearer := strings.CutPrefix(given[0], "Bearer ")
-	if !isBearer {
-		return nil, errUnauthorized
-	}
-	hash := hashOf(securestore.Hide(text))
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	handle := s.unlocked[hash]
+	var handle *app.Handle
+	needsPassphrase := false
+	if u := s.unlocked[hash]; u != nil {
+		handle, needsPassphrase = u.Handle, u.usedKey != nil
+	}
 	isOpen := handle != nil && !handle.Ended()
 	switch needed {
 	case launchToken:
@@ -118,8 +163,10 @@ func (s *sessions) check(r *http.Request, needed access) (*app.Handle, error) {
 		if s.started[hash] || isOpen {
 			return handle, nil
 		}
-	case openJournal:
-		if isOpen {
+	case limitedJournal, openJournal:
+		if isOpen && needsPassphrase && needed == openJournal {
+			return nil, errNoPassphrase
+		} else if isOpen {
 			return handle, nil
 		} else if s.started[hash] {
 			return nil, errLocked

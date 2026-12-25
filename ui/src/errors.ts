@@ -1,32 +1,68 @@
 import { m } from "./paraglide/messages.js";
 
-/** A failed request, with the error code from the server. */
+type Details = { seconds?: number; unusable?: string; group?: number; characters?: number };
+
+/** A failed request, with the server's error code, or a mistake that the page found itself. */
 export class ServerError extends Error {
 	readonly code: string;
-	readonly seconds: number;
+	readonly details: Details;
+	/** The name of the field that the error is about, or "" if it is not about one. */
+	readonly field: string;
 
-	constructor(code: string, seconds = 0) {
+	constructor(code: string, details: Details = {}, field = fields[code] ?? "") {
 		super(code);
 		this.code = code;
-		this.seconds = seconds;
+		this.details = details;
+		this.field = field;
 	}
 }
 
-const texts: Record<string, (details: { seconds: number }) => string> = {
+const fields: Record<string, string> = {
+	passphrase_common: "new",
+	passphrase_mismatch: "repeated",
+	passphrase_repeats: "new",
+	passphrase_sequence: "new",
+	passphrase_too_short: "new",
+	recovery_key_typo: "secret",
+	too_early: "secret",
+	wrong_passphrase: "secret",
+	wrong_recovery_key: "secret",
+};
+
+const texts: Record<string, (details: Details) => string> = {
+	damaged: m.error_damaged,
 	disk_full: m.error_disk_full,
+	in_use: m.error_in_use,
 	journal_exists: m.error_journal_exists,
+	journal_open: m.error_journal_open,
 	key_slots_damaged: m.error_key_slots_damaged,
+	key_unsure: m.notice_key_unsure,
 	locked: m.error_locked,
 	newer: m.error_newer,
 	no_permission: m.error_no_permission,
 	not_found: m.error_not_found,
+	passphrase_common: m.error_passphrase_common,
+	passphrase_mismatch: m.error_passphrase_mismatch,
+	passphrase_repeats: m.error_passphrase_repeats,
+	passphrase_sequence: m.error_passphrase_sequence,
+	passphrase_too_short: m.error_passphrase_too_short,
+	passphrase_unsure: m.notice_passphrase_unsure,
 	quitting: m.error_quitting,
+	recovery_key_typo: typoText,
 	too_early: m.error_too_early,
 	unreadable: m.error_unreadable,
-	wrong_secret: m.error_wrong_secret,
+	wrong_group: ({ group = 0 }) => m.key_type_wrong({ number: group }),
+	wrong_passphrase: m.error_wrong_passphrase,
+	wrong_recovery_key: m.error_wrong_recovery_key,
 };
 
+function typoText({ unusable, group, characters }: Details) {
+	if (unusable) return m.key_typo_unusable({ characters: [...unusable].join(" ") });
+	if (group && characters) return m.key_typo_group({ group, characters });
+	return characters ? m.key_typo_length({ characters }) : m.key_typo_other();
+}
+
 export function errorText(error: unknown): string {
-	const { code, seconds } = error instanceof ServerError ? error : new ServerError("");
-	return (texts[code] ?? m.error_unknown)({ seconds });
+	const { code, details } = error instanceof ServerError ? error : new ServerError("");
+	return (texts[code] ?? m.error_unknown)(details);
 }

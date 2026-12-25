@@ -47,8 +47,13 @@ function notice({ name, folder }: Package) {
 	return `${"=".repeat(80)}\n${name}\n${"=".repeat(80)}\n\n${texts.join("\n\n")}\n`;
 }
 
+const wordLists: Package[] = [
+	{ name: "EFF's Long Wordlist", folder: "../internal/journal/words/eff" },
+	{ name: "Common passwords from SecLists 2026.2", folder: "../internal/journal/words/common" },
+];
+
 const { output } = (await build()) as Rolldown.RolldownOutput;
-const packages = [...goModules(), ...npmPackages(output.filter((file) => file.type === "chunk"))];
+const packages = [...goModules(), ...wordLists, ...npmPackages(output.filter((file) => file.type === "chunk"))];
 packages.sort((a, b) => (a.name < b.name ? -1 : 1));
 writeFileSync(
 	"../THIRD-PARTY-NOTICES.txt",

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -46,6 +47,20 @@ func Move(from, to string) error {
 		return err
 	}
 	return windows.MoveFileEx(old, new, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+}
+
+// moveFolder tries for up to two seconds, because a virus scanner can keep a file open for a moment. Windows then refuses to
+// move the folders above it, and often says that access is denied.
+func moveFolder(from, to string) error {
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		err := Move(from, to)
+		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return ErrInUse
+		}
+	}
 }
 
 // FlushFolder does nothing, because Windows has no way to flush a folder. The order of changes is safe

@@ -7,6 +7,9 @@ export default defineConfig({
 	fullyParallel: true,
 	forbidOnly: !!process.env.CI,
 	reporter: "list",
+	// Making keys from passphrases takes seconds on a busy computer.
+	timeout: 120_000,
+	expect: { timeout: 20_000 },
 	use: {
 		locale: "en-US",
 		timezoneId: "UTC",

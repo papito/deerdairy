@@ -1,0 +1,154 @@
+<script lang="ts">
+	import Button from "../controls/Button.svelte";
+	import Field from "../controls/Field.svelte";
+	import Message from "../controls/Message.svelte";
+	import { today } from "../dates.ts";
+	import { errorText, ServerError } from "../errors.ts";
+	import { m } from "../paraglide/messages.js";
+	import { server } from "../server.svelte.ts";
+	import Form from "./Form.svelte";
+	import Screen from "./Screen.svelte";
+
+	type Props = {
+		action: string;
+		/** Called when the writer has typed a part of the key, with the passphrase if that was asked for. */
+		onfinish: (recoveryKey: string, passphrase: string) => Promise<void>;
+		asksPassphrase?: boolean;
+		working?: string;
+		onback: () => void;
+		onskip?: () => void;
+	};
+
+	const { action, onfinish, asksPassphrase, working, onback, onskip }: Props = $props();
+
+	let step = $state<"show" | "type">("show");
+	let suggestion = $state.raw(server.suggestRecoveryKey());
+	let message = $state("");
+	let typed = $state("");
+	let passphrase = $state("");
+	let file = "";
+
+	const number = 1 + (crypto.getRandomValues(new Uint8Array(1))[0]! % 7);
+	const made = m.key_paper_date({ date: today() });
+
+	$effect(() => () => URL.revokeObjectURL(file));
+
+	async function copy(recoveryKey: string) {
+		message = "";
+		try {
+			await navigator.clipboard.writeText(recoveryKey);
+			message = m.key_copied();
+		} catch {
+			message = m.key_not_copied();
+		}
+	}
+
+	function save(recoveryKey: string) {
+		URL.revokeObjectURL(file);
+		const text = [m.key_file(), recoveryKey, m.key_paper_text(), made].join("\n\n") + "\n";
+		file = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+		const link = document.createElement("a");
+		link.href = file;
+		link.download = `${m.key_file()}.txt`;
+		link.click();
+		message = m.key_saved();
+	}
+
+	/** The server reads the whole key with the typed group in it, because it knows how a key can be typed. */
+	async function checkGroup(recoveryKey: string) {
+		const groups = recoveryKey.split("-");
+		groups[number - 1] = typed;
+		try {
+			if ((await server.readRecoveryKey(groups.join("-"))) === recoveryKey) return;
+		} catch (error) {
+			if (!(error instanceof ServerError) || error.code !== "recovery_key_typo") throw error;
+			if (error.details.unusable) throw new ServerError(error.code, error.details, "group");
+		}
+		throw new ServerError("wrong_group", { group: number }, "group");
+	}
+
+	async function finish(recoveryKey: string) {
+		await checkGroup(recoveryKey);
+		await onfinish(recoveryKey, passphrase);
+	}
+</script>
+
+{#if step === "show"}
+	<Screen title={m.key_title()} focusTitle>
+		<p>{m.key_text()}</p>
+		{#await suggestion then recoveryKey}
+			<p class="key" translate="no">
+				{#each recoveryKey.split("-") as group, i}<span>{group}{i < 6 ? "-" : ""}</span>{/each}
+			</p>
+			<div class="actions">
+				<Button onclick={() => copy(recoveryKey)}>{m.key_copy()}</Button>
+				<Button onclick={() => print()}>{m.key_print()}</Button>
+				<Button onclick={() => save(recoveryKey)}>{m.key_save()}</Button>
+			</div>
+			<div role="status">{message}</div>
+			<Button look="primary" onclick={() => ((step = "type"), (message = ""))}>{m.continue()}</Button>
+			<div class="paper">
+				<h2>{m.key_file()}</h2>
+				<p translate="no"><strong>{recoveryKey}</strong></p>
+				<p>{m.key_paper_text()}</p>
+				<p>{made}</p>
+			</div>
+		{:catch error}
+			<Message kind="warning">{errorText(error)}</Message>
+			<Button look="primary" onclick={() => (suggestion = server.suggestRecoveryKey())}>{m.try_again()}</Button>
+		{/await}
+		{#if onskip}<Button look="quiet" onclick={onskip}>{m.key_skip()}</Button>{/if}
+		<Button look="quiet" onclick={onback}>{m.back()}</Button>
+	</Screen>
+{:else}
+	{#await suggestion then recoveryKey}
+		<Screen title={m.key_type_title()}>
+			<p>{m.key_type_text()}</p>
+			<Form {action} {working} tries={asksPassphrase} onsubmit={() => finish(recoveryKey)}>
+				{#snippet fields(errorOf)}
+					<Field label={m.key_type_group({ number })} required error={errorOf("group")} bind:value={typed} />
+					{#if asksPassphrase}
+						<Field label={m.passphrase_current()} type="password" required error={errorOf("secret")} bind:value={passphrase} />
+					{/if}
+				{/snippet}
+			</Form>
+			<Button look="quiet" onclick={() => (step = "show")}>{m.key_show_again()}</Button>
+		</Screen>
+	{/await}
+{/if}
+
+<style>
+	.key {
+		display: flex;
+		flex-wrap: wrap;
+		padding: calc(var(--unit) * 4);
+		border-radius: var(--corner);
+		background: var(--accent-soft);
+		font: 600 var(--heading-3-size) / 1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: calc(var(--unit) * 2);
+	}
+
+	[role="status"]:empty {
+		display: none;
+	}
+
+	.paper {
+		display: none;
+	}
+
+	@media print {
+		.paper {
+			display: grid;
+			gap: 1em;
+		}
+
+		.paper strong {
+			font: 700 1.4em ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+		}
+	}
+</style>

@@ -9,3 +9,10 @@ func (a *App) Opening() bool {
 	defer a.mu.Unlock()
 	return a.handle == nil && a.busy != nil
 }
+
+// ReplaceMoveFolder lets a test decide what happens when the folder of a journal is moved.
+func ReplaceMoveFolder(move func(from, to string) error) (restore func()) {
+	before := moveFolder
+	moveFolder = move
+	return func() { moveFolder = before }
+}

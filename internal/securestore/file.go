@@ -133,11 +133,11 @@ func (s *Store) WriteFile(ctx context.Context, id ID, name, mediaType string, si
 		return nil, err
 	}
 	if err := disk.Move(path+temporarySuffix, path); err != nil {
-		return nil, explainFileError(err)
+		return nil, ExplainFileError(err)
 	}
 	atStep()
 	if err := disk.FlushFolder(s.folder); err != nil {
-		return nil, explainFileError(err)
+		return nil, ExplainFileError(err)
 	}
 	atStep()
 	if err := s.stopped(ctx); err != nil {
@@ -167,14 +167,14 @@ func (s *Store) stopped(ctx context.Context) error {
 func (s *Store) writeTemporaryFile(ctx context.Context, path string, id ID, stored storedFile, content io.Reader) (checksum []byte, err error) {
 	file, err := createFile(path)
 	if err != nil {
-		return nil, explainFileError(err)
+		return nil, ExplainFileError(err)
 	}
-	defer func() { err = errors.Join(err, explainFileError(file.Close())) }()
+	defer func() { err = errors.Join(err, ExplainFileError(file.Close())) }()
 	atStep()
 	if checksum, err = s.writePieces(ctx, file, id, stored, content); err != nil {
 		return nil, err
 	}
-	err = explainFileError(file.Sync())
+	err = ExplainFileError(file.Sync())
 	atStep()
 	return checksum, err
 }
@@ -211,7 +211,7 @@ func (s *Store) writePieces(ctx context.Context, file *os.File, id ID, stored st
 			return nil, err
 		}
 		if err := writePiece(file, sealed); err != nil {
-			return nil, explainFileError(err)
+			return nil, ExplainFileError(err)
 		}
 		atStep()
 	}
@@ -250,7 +250,7 @@ func (s *Store) removeLeftFiles(files map[ID]bool) {
 		return
 	}
 	if err := disk.FlushFolder(filepath.Dir(s.path)); err != nil {
-		slog.Debug("kept unused files", "error", explainFileError(err))
+		slog.Debug("kept unused files", "error", ExplainFileError(err))
 		return
 	}
 	for name := range files {
@@ -264,7 +264,7 @@ func removeFile(path string) {
 	if err := os.Remove(path); errors.Is(err, fs.ErrNotExist) {
 		return
 	} else if err != nil {
-		slog.Debug("could not remove a file", "error", explainFileError(err))
+		slog.Debug("could not remove a file", "error", ExplainFileError(err))
 	}
 	atStep()
 }
@@ -280,7 +280,7 @@ func (s *Store) RemoveUnusedFiles(ctx context.Context) error {
 	}
 	names, err := ownFiles(s.folder, "")
 	if err != nil {
-		return explainFileError(err)
+		return ExplainFileError(err)
 	}
 	used := make(map[ID]bool)
 	for _, name := range names {
@@ -303,7 +303,7 @@ func (s *Store) RemoveUnusedFiles(ctx context.Context) error {
 func removeTemporaryFiles(folder string) {
 	names, err := ownFiles(folder, temporarySuffix)
 	if err != nil {
-		slog.Debug("could not look for temporary files", "error", explainFileError(err))
+		slog.Debug("could not look for temporary files", "error", ExplainFileError(err))
 	}
 	for _, name := range names {
 		removeFile(storedFile{File: name}.path(folder) + temporarySuffix)
@@ -362,11 +362,11 @@ func (s *Store) openFile(id ID) (*FileReader, Problem, error) {
 	stored := file.value().stored
 	problem, err := stored.problemIn(s.folder)
 	if problem != "" || err != nil {
-		return nil, problem, explainFileError(err)
+		return nil, problem, ExplainFileError(err)
 	}
 	opened, err := os.Open(stored.path(s.folder))
 	if err != nil {
-		return nil, "", explainFileError(err)
+		return nil, "", ExplainFileError(err)
 	}
 	return &FileReader{File: file, store: s, opened: opened, sum: sha256.New()}, "", nil
 }
@@ -398,7 +398,7 @@ func (r *FileReader) nextPiece() error {
 	if _, err := r.opened.ReadAt(sealed, r.position*(pieceSize+pieceOverhead)); errors.Is(err, io.EOF) {
 		return ErrDamaged
 	} else if err != nil {
-		return explainFileError(err)
+		return ExplainFileError(err)
 	}
 	piece, err := stored.key().open(piecePlace(fields.id, r.position, count), sealed)
 	if err != nil {
@@ -410,7 +410,7 @@ func (r *FileReader) nextPiece() error {
 	return nil
 }
 
-func (r *FileReader) Close() error { return explainFileError(r.opened.Close()) }
+func (r *FileReader) Close() error { return ExplainFileError(r.opened.Close()) }
 
 // CheckFiles reads all files completely, in the order of their identifiers. It starts after the given one, or with
 // the first file if that is ID{}. The journal can be used meanwhile. After each file, it calls checked with the

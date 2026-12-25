@@ -25,6 +25,12 @@ type tries struct {
 
 func newTries(now func() time.Time) *tries { return &tries{now: now, turn: make(chan struct{}, 1)} }
 
+// wrongTry is ErrWrongSecret with the time until the next try is allowed.
+type wrongTry struct{ wait time.Duration }
+
+func (*wrongTry) Error() string { return "a wrong try" }
+func (*wrongTry) Unwrap() error { return securestore.ErrWrongSecret }
+
 // try calls check, one call at a time, unless it is too early for another try. Only ErrWrongSecret counts as a wrong try.
 func (t *tries) try(ctx context.Context, check func() error) error {
 	select {
@@ -42,7 +48,9 @@ func (t *tries) try(ctx context.Context, check func() error) error {
 		t.wrong, t.next = 0, time.Time{}
 	} else if errors.Is(err, securestore.ErrWrongSecret) {
 		if t.wrong++; t.wrong >= freeTries {
-			t.next = t.now().Add(min(time.Second<<min(t.wrong-freeTries, 5), longestWait))
+			wait := min(time.Second<<min(t.wrong-freeTries, 5), longestWait)
+			t.next = t.now().Add(wait)
+			return &wrongTry{wait}
 		}
 	}
 	return err

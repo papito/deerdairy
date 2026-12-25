@@ -6,13 +6,21 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/binary"
-	"errors"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
-var ErrRecoveryKeyTypo = errors.New("the recovery key was mistyped")
+// RecoveryKeyTypoError says what is wrong with a mistyped recovery key. It reports only one problem. If every field is
+// empty, at least one character is wrong.
+type RecoveryKeyTypoError struct {
+	Unusable   string // the characters that no recovery key has, as they were typed
+	Group      int    // the first group that is too short or too long, counted from 1
+	Characters int    // how many there are in that group, or in the whole key if Group is 0
+}
+
+func (*RecoveryKeyTypoError) Error() string { return "the recovery key was mistyped" }
 
 // RecoveryKey is the code that unlocks a journal when the passphrase is forgotten. It prints as
 // "[hidden]", and only Reveal shows it.
@@ -26,8 +34,10 @@ func NewRecoveryKey() RecoveryKey {
 
 const recoveryKeyLength = 28
 
+const recoveryCharacters = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
 // Crockford's Base32.
-var recoveryAlphabet = base32.NewEncoding("0123456789ABCDEFGHJKMNPQRSTVWXYZ").WithPadding(base32.NoPadding)
+var recoveryAlphabet = base32.NewEncoding(recoveryCharacters).WithPadding(base32.NoPadding)
 
 // Reveal returns the code as the writer should keep it, in seven groups of four characters.
 func (k RecoveryKey) Reveal() string {
@@ -39,22 +49,40 @@ func (k RecoveryKey) Reveal() string {
 	return string(bytes.Join(slices.Collect(slices.Chunk(code, 4)), []byte("-")))
 }
 
-// ParseRecoveryKey ignores case, spaces and dashes, and accepts O for 0, and I and L for 1.
+// ParseRecoveryKey ignores case, spaces and dashes, and accepts O for 0, and I and L for 1. If the text cannot be a recovery
+// key, it returns a RecoveryKeyTypoError.
 func ParseRecoveryKey(text string) (RecoveryKey, error) {
-	code := strings.Map(func(r rune) rune {
-		switch r = unicode.ToUpper(r); {
-		case unicode.IsSpace(r), unicode.Is(unicode.Dash, r):
-			return -1
-		case r == 'O':
+	groups := strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Dash, r) })
+	unusable := ""
+	code := strings.Map(func(typed rune) rune {
+		r := unicode.ToUpper(typed)
+		switch r {
+		case 'O':
 			return '0'
-		case r == 'I', r == 'L':
+		case 'I', 'L':
 			return '1'
 		}
+		if !strings.ContainsRune(recoveryCharacters, r) && !strings.ContainsRune(unusable, typed) {
+			unusable += string(typed)
+		}
 		return r
-	}, text)
+	}, strings.Join(groups, ""))
+	if unusable != "" {
+		return RecoveryKey{}, &RecoveryKeyTypoError{Unusable: unusable}
+	}
+	if len(groups) == recoveryKeyLength/4 {
+		for i, group := range groups {
+			if count := utf8.RuneCountInString(group); count != 4 {
+				return RecoveryKey{}, &RecoveryKeyTypoError{Group: i + 1, Characters: count}
+			}
+		}
+	}
+	if len(code) != recoveryKeyLength {
+		return RecoveryKey{}, &RecoveryKeyTypoError{Characters: len(code)}
+	}
 	padded, err := recoveryAlphabet.DecodeString(code + "0")
-	if err != nil || len(code) != recoveryKeyLength || binary.BigEndian.Uint16(padded[16:]) != crc12(padded[:16])<<4 {
-		return RecoveryKey{}, ErrRecoveryKeyTypo
+	if err != nil || binary.BigEndian.Uint16(padded[16:]) != crc12(padded[:16])<<4 {
+		return RecoveryKey{}, &RecoveryKeyTypoError{}
 	}
 	return RecoveryKey{hide([16]byte(padded))}, nil
 }

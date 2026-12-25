@@ -3,6 +3,7 @@ package disk
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -28,4 +29,30 @@ func Replace(path string, content []byte) (err error) {
 		return err
 	}
 	return FlushFolder(filepath.Dir(path))
+}
+
+// TryWriting fails if no file can be written to the folder. It leaves nothing behind.
+func TryWriting(folder string) error {
+	file, err := os.CreateTemp(folder, "test-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(file.Name()) }()
+	_, err = file.Write(make([]byte, 4096))
+	return errors.Join(err, file.Close())
+}
+
+// ErrInUse means that Windows refuses to move a file because another program is using it.
+var ErrInUse = errors.New("another program uses the files")
+
+// MoveFolder renames a folder, and makes sure that a power cut cannot undo that. The new path must be free. It can have
+// another parent, but must be on the same disk.
+func MoveFolder(from, to string) error {
+	if _, err := os.Lstat(to); !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(fs.ErrExist, err)
+	}
+	if err := moveFolder(from, to); err != nil {
+		return err
+	}
+	return errors.Join(FlushFolder(filepath.Dir(to)), FlushFolder(filepath.Dir(from)))
 }
