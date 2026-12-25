@@ -1,22 +1,28 @@
 # Journal format
 
-This document describes the exact bytes of a Deer Dairy journal, so that anyone can write a program that reads one with its passphrase or recovery key.
+This document describes the exact bytes of a Deer Dairy journal, so that anyone can write a program that reads one with its passphrase or recovery key. It describes format version 1.
 
 All the cryptography is standard. Python's `cryptography` package, version 51 or later, has everything you need. The values in the examples were made with it, not with Deer Dairy, and the app is tested against them.
 
-- ‖ joins bytes. Text is UTF-8. Numbers are written with the most significant byte first.
-- Examples show bytes in hex. Indented lines continue the line above.
+- ‖ joins bytes. Text is UTF-8. Binary numbers are written with the most significant byte first.
+- Examples show bytes in hex. Long values continue on indented lines. To join them, remove the line breaks and the two spaces after them.
+
+## Files
+
+A journal is an SQLite database, `journal.db`. Its [tables](#database) hold encrypted pieces.
+
+If there is a file `journal.db-journal` next to it, a save is running or was interrupted. After an interruption, SQLite needs that file to undo the save, and does so when it opens the database. Close the app first, always copy the two together, and let SQLite write to the copy.
 
 ## Keys
 
 | Key | Where it comes from | What it encrypts |
 |---|---|---|
 | Master key | 32 random bytes | Nothing directly |
-| Record key, summary key | [Derived from the master key](#keys-made-from-the-master-key) | Records, and the summary of them |
+| Record key, summary key | [Derived from the master key](#keys-made-from-the-master-key) | Records, and the [protected summary](#protected-summary) with the body of the key slots |
 | Passphrase key | [Argon2id](#passphrase-key) | The master key |
 | Recovery key pair | [The recovery key](#recovery-key) | The master key |
 
-To open a journal, use the passphrase or the recovery key to [unlock the master key](#locked-master-key), then derive the other keys from it.
+To open a journal, use the passphrase or the recovery key to [unlock the master key](#master-key), then derive the other keys from it. [Reading a journal](#reading-a-journal) lists all the steps.
 
 ## Encrypted pieces
 
@@ -31,22 +37,15 @@ The associated data of a piece says what it is and where it belongs, so that a p
 | `record` | The record's 16-byte identifier |
 | `group` | The group's number, one byte |
 | `top` | None |
-| `master key by passphrase` | The header |
-| `master key by recovery key` | The header |
-
-For a record, for group 7 and for `top`:
+| `key slot` | The columns `header`, `by_passphrase` and `by_recovery_key` of the [key slot](#key-slots) |
+| `master key by passphrase` | The `header` column |
+| `master key by recovery key` | The `header` column |
 
 ```text
 record identifier = 202122232425262728292a2b2c2d2e2f
-record = 00000000000000067265636f72640000000000000010202122232425262728292a2b2c2d2e2f
-group = 000000000000000567726f7570000000000000000107
-top = 0000000000000003746f70
-```
-
-The text "A quiet day.", stored as the record above and encrypted with the record key from the [next section](#keys-made-from-the-master-key):
-
-```text
-encrypted piece = 303132333435363738393a3b3d922073a646aa6bd19a4c36f9b1109c4398de15bbd27e5bc24e682c
+associated data of the record = 00000000000000067265636f72640000000000000010202122232425262728292a2b2c2d2e2f
+associated data of group 32 = 000000000000000567726f7570000000000000000120
+associated data of top = 0000000000000003746f70
 ```
 
 ## Keys made from the master key
@@ -56,7 +55,7 @@ Each key is 32 bytes of HKDF-SHA-256 output, with the master key as input, no sa
 | Key | `info` |
 |---|---|
 | Record key | `deerdairy/v1/records` |
-| Summary key, for groups and `top` | `deerdairy/v1/summary` |
+| Summary key, for groups, `top` and the body of the key slots | `deerdairy/v1/summary` |
 
 ```text
 master key = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
@@ -67,7 +66,7 @@ summary key = 6e2664e71af0fc03eedb66114307f1f3c84bab87173e5b30e7b435791e9db6ba
 ## Passphrase key
 
 1. Normalize the passphrase to Unicode NFC, because the same letter can be typed in different forms.
-2. Run Argon2id version 1.3 (0x13) on it with the salt and settings from the [header](#locked-master-key), and without a secret or associated data, to get 32 bytes.
+2. Run Argon2id version 1.3 (0x13) on it with the salt and settings from the [header](#header), and without a secret or associated data, to get 32 bytes.
 
 | Setting | New journals | Accepted |
 |---|---|---|
@@ -76,7 +75,7 @@ summary key = 6e2664e71af0fc03eedb66114307f1f3c84bab87173e5b30e7b435791e9db6ba
 | Passes | 3 | 3 to 12 |
 | Threads (lanes) | 4 | 4 to 16 |
 
-Deer Dairy refuses other settings. Weaker ones would make the passphrase easier to guess, and stronger ones would let a changed file use up the computer's memory.
+Deer Dairy refuses other settings. Weaker ones would make the passphrase easier to guess, and higher ones would let a changed file use too much memory or time.
 
 With the settings of new journals:
 
@@ -90,7 +89,7 @@ passphrase key = 0a17fad00a786de2eb55adec42efbf2b4768cf24d5504d73a4a433db0de0f5e
 
 ### The code
 
-The recovery key is 16 random bytes, written as 28 characters in seven groups of four. The characters are 0 to 9 and A to Z without I, L, O and U. This alphabet is known as Crockford's Base32.
+The recovery key is 16 random bytes, written as 28 characters, in seven groups of four with dashes between them. The characters for the values 0 to 31 are, in this order, `0123456789ABCDEFGHJKMNPQRSTVWXYZ`. This alphabet is known as Crockford's Base32.
 
 1. Calculate the 12-bit check of the 16 bytes: CRC-12/GSM, with polynomial 0xD31, initial value 0, no reflection, and a final XOR with 0xFFF. The check of the text `123456789` is 0xB34.
 2. Append the check to the 128 bits, which gives 140 bits.
@@ -112,21 +111,72 @@ private key = ee89cd299d2a4e35f52eafd1e9aa16698c6e309c1dcd5ea58b6b391537751627
 SHA-256 of the public key = a6318d9176e0e49d4e6762429a5a2709c9e469ca7a96067dec27b57c4331f118
 ```
 
-## Locked master key
+## Database
 
-The master key is stored in two forms, one for each secret. The header is the unencrypted text stored with them. Both forms authenticate its exact bytes, so if it changes, neither can be unlocked. The examples use a made-up header and the keys from the examples above.
-
-### With the passphrase
-
-An [encrypted piece](#encrypted-pieces) of kind `master key by passphrase`, containing the 32 bytes of the master key and encrypted with the passphrase key.
-
-```text
-header = {"example":true}
-locked with the passphrase key = 505152535455565758595a5bb1ea4a911439b301a2358bd16e26684e5523a096e8f6864615563ba9865eb280b76f769e
-  5778ed5dd5901be53622e3ed
+```sql
+CREATE TABLE keys_a (header TEXT NOT NULL, by_passphrase BLOB NOT NULL, by_recovery_key BLOB, body BLOB NOT NULL, checksum BLOB NOT NULL) STRICT;
+CREATE TABLE keys_b (header TEXT NOT NULL, by_passphrase BLOB NOT NULL, by_recovery_key BLOB, body BLOB NOT NULL, checksum BLOB NOT NULL) STRICT;
+CREATE TABLE top (data BLOB NOT NULL) STRICT;
+CREATE TABLE groups (number INTEGER PRIMARY KEY, data BLOB NOT NULL) STRICT;
+CREATE TABLE records (id BLOB PRIMARY KEY, data BLOB NOT NULL) STRICT, WITHOUT ROWID;
 ```
 
-### With the recovery key
+Every `data` column is an encrypted piece that contains one JSON object. The app opens only a database with exactly these tables and nothing else.
+
+All the examples below belong to one journal. It uses the keys above, has no recovery key, and contains one record.
+
+## Key slots
+
+`keys_a` and `keys_b` each hold one row. The two rows are the same, so that the other one can be used if one is damaged.
+
+| Column | Contents |
+|---|---|
+| `header` | The [header](#header) |
+| `by_passphrase` | The master key, [locked with the passphrase](#with-the-passphrase) |
+| `by_recovery_key` | The master key, [locked with the public key](#with-the-recovery-key) made from the recovery key, or `NULL` if there is no recovery key |
+| `body` | The [body](#body) |
+| `checksum` | SHA-256 of the other four columns, in this order. Each is written as its length (an 8-byte number), followed by its bytes |
+
+In the checksum and in associated data, `NULL` is written as a field of length 0.
+
+The checksum shows whether the key slot is damaged or the passphrase is wrong. It does not show that a key slot is genuine, because anyone can calculate it.
+
+```text
+key slot checksum = f9ec8f9591237d0d146da0e4fa3789977616784c6f75d9d8b4781b124745f625
+```
+
+### Header
+
+The header is not encrypted. It is a JSON object. The other columns depend on its exact bytes, so use them as they are stored. Do not parse the JSON and write it again.
+
+| Field | Meaning |
+|---|---|
+| `journal` | The journal's random 16-byte identifier, in hex. Its backups have the same one |
+| `formatVersion` | 1 |
+| `oldestAppVersion` | The oldest version of Deer Dairy that can open this format, such as `1.0.0` |
+| `salt`, in hex, `memory`, `passes`, `threads` | The settings for the [passphrase key](#passphrase-key) |
+
+```text
+header = {"journal":"606162636465666768696a6b6c6d6e6f","formatVersion":1,"oldestAppVersion":"1.0.0","salt
+  ":"404142434445464748494a4b4c4d4e4f","memory":262144,"passes":3,"threads":4}
+```
+
+Later formats can have other columns and other header fields. They keep the names `keys_a` and `keys_b`, the header as the first column with `formatVersion` and `oldestAppVersion` in it, and, as the last column, the checksum of all other columns. An older program can therefore always tell that a journal is too new for it.
+
+### Master key
+
+The 32 bytes of the master key are encrypted once with the passphrase key and, if there is a recovery key, once more with its public key.
+
+#### With the passphrase
+
+An [encrypted piece](#encrypted-pieces) of kind `master key by passphrase`, encrypted with the passphrase key.
+
+```text
+locked with the passphrase key = 505152535455565758595a5bb1ea4a911439b301a2358bd16e26684e5523a096e8f6864615563ba9865eb2803fdb9a82
+  f90ccea92e2f94937464e35c
+```
+
+#### With the recovery key
 
 The master key is encrypted with HPKE (RFC 9180) to the public key, so locking it does not need the recovery key itself:
 
@@ -136,30 +186,141 @@ The master key is encrypted with HPKE (RFC 9180) to the public key, so locking i
 
 It is stored as the encapsulated key (1,120 bytes) ‖ ciphertext (32 bytes) ‖ authentication tag (16 bytes).
 
+The example journal has no recovery key. With the header and the recovery key from the examples above, `by_recovery_key` could be:
+
 ```text
-locked with the public key = eebcbc102533e1a8e8aba297eadece2b2f5a46235acb251efc268656e3537c1ac5d4bdee1195d0d084b16d4e16e0ad1c
-  ddae56006aefff093e6c532a629ad09df73db2096536bbc5934802fcaf6dbbe24876d156775b24519b59c87c1b48cf06
-  6da6acf15520838281345b0e4b5555a6b1a45cb91b9c9c8387dcacbe3e89b9debc6be29d33e4d9aef6c464578e5a1ee8
-  1ba8593be901d1c485a4b7e06f5284cb0b3158404c55a8d370294e142a5d4efb17f24c51b28494863f28b61a0c9b9936
-  5d126485ebb1934f05ee3d43f2c9404ec2a230c585ee7626648a5c56f7bc700a798840c2eec16f0bdd442d38079110fc
-  fb88b00f76def4783395afd5cf5c7b69a40f287c515470316d2707b8e3b8a77ec95cace7ac093a2d1074365615c1d31a
-  c1408ede0c12aa385752b7d7022894445db24f581034e61d09a05a68cc9a2595373b209f50b0713cdca870425dd53d39
-  b1a8b42570cff779fa25446f43ab68b23082efdff694069a5e9f0e226a12d1bf407cb242486b007911b60f4ec429747c
-  444b78b09f8838d84282710f10a013fda9bce6c5b56151f40722a989d1161a5a411e45972bf02b36518968250246f5b9
-  a10d5c422d6b819ed052ca347b2bd92a28d52b236978a55d699a8dbdc7201446ea0b172178e2f9ae2fe8a97d58225f28
-  36d0c5843f7d17f429dfe5b746a33b5c95c9e5e7a9a41d2c485689e7905df5aadb0a5b64ae02ccdcd9a46b218123fddf
-  b9b2438fff29cbdc2c13ddf83a0cac0a0d8a751b4ddcacc63157eb39423df117c98f4ef6d0999ace4ea979f2ec1b7d4d
-  346c4b0d29c349d6905c4d8c4a7e5297aceeb396b3e90e3aa83e7de9b1c0fb393fd41017b7315d4561e3740267f56ae0
-  eccf48543446d6beb302f1cad7b74e6dbd5690ff69515d70cf58f951efc63fc0612022865c3f5627e9ace38a3eaec15a
-  f33aef0891c1ec7e36bbfb45daf02186771f876f22cd108a5023f216286ffeb669e1306b296db40280e3a55d03224632
-  ca745297068ef9e9bf208e99564c2841220e68fb7770517bf68c649849e863dbed6daf60eefceed4b6cc9c8901f025c7
-  62c567f713dab5f0cdf87423ba816289c336b9de2c4c679df6f1b0ad4259d50664ea01348f340e93945f5ede3c076684
-  167016f13739df8ea12a987ea730b7022feeedc0a26675bcca81a836ea209a359547fed4934a5b1b49cfa70fd0ea4137
-  5dd2acb557b3edd2a07a1e6a3dd17e7ec2284cdd0a8bb989a0fed7a55c1a6a305267932a2ec7d3431276a6099e047836
-  0be34115333598bfb37688e67519152a6525cfcf9b69077e067ca08977b117d217cf4f429072e519f5228658ae4fd084
-  6444e3f895683d3ec7b4b5128465d10da3473fa8f455b78051ba409ca0a1f0b17632fff010005674ca22e72985f0dcfb
-  475cf636fe730b6011baf32d213bb096a8943a827a32cec53fef5777c7ccd79e3800a6fc18cfacbd37be42521fbbf7f4
-  d39f9bbcb3ff833fc3c236f9c688c144a300494eaa7cb3336d035bbb677545f6744d589033486d5c0b1f8ab1f733fdb0
-  584f54a91f950bd66923a7d7b3ee86414cbd4b9f0c09f4531893a364862f4b966cab00332c9b44fbc39c5f98f916e067
-  b8577dc707308400db4e28612d08e994
+locked with the public key = b290bea22ce1eb019a10ff16306c35877dc38ec25feac4d5e4eb36c7f134946fc0dc95ef43f94cdb2fdb7921a93ceceb
+  fab0bb3a3b6f1bc4c33ae10497932d07f159e0a060b8d56defc522ccd053ecbd6fecbc990b8270d5da36155ef3697d1c
+  2630aa528ee7ab0893e57c584d63c3eeb9a35791a2a4b6847556999e42d87d94d70e78a23aa17dcaf3921db2882ae6bd
+  ab880ef671442ab4e9541e8a926ed0c13632b0af51b0d2a2be10557beb514fbb605c0770f9cfb962efca37cfa3bfe46c
+  630a1786dafc6c9fda8d9070480179211823acf7bc37121bccbf06f48dddb19ef62727a5021503a70d7535719168ad0d
+  0b3b0f903b1f097157dc9211d9895aa1ba9827a699c019117818ead2c7015cf082b27f4ba64ecabbb4fc6802e0ff6135
+  b947cd9a80b1d99515948e03d6d712674e855367edb5530345980fb92dda816317be4bef6d5bff3c137bc9cd78de13cf
+  f4aa86f4b8f3f4e4a7ee829acee070bc232b5d495fe6563f3bcd3ec1cb83606660f2576f656896d7c7bf143034d949df
+  d3f19f8fe635ed24a70a97d36cc585341a14beeb6803df9c574dcc2d5aa6e20b557fbe5c688ed7c765b4b5d2d6d740d0
+  32064b52d448002394d8e7cf6ced3b27caa2cf57d7d11b7354b84ffabc816a9b194b59aba8aecfa31af7291a808e1ad9
+  51b5bf88fdb35e077ebe7c4ed4eaff4593ff2f95d461aa060189b8c89f1a066396d951872a412f09d32da0e7b729ad9a
+  48f458df340460a90ca27ccd1e38f5e9d15cba50ac7d833cfc6db62ae8239ee004a93a6e058a2f53f020ee8008be0fe6
+  d96b75e45f0716cca87d9c7635e92b62a5390ca91e1b84c846de9c2eec03aead06a3d499ee1defab3d012bdce01aa164
+  9b9e0fe8a8555e7cff7b8520d78bfcad8d04f5d5b5c717d5b6a895a48a1c6f9587d24dcd594aa472101cb86e0d64bc33
+  bdc7d0e12a1268e36890fa9f43679e05b8daf4cb6f1e06245489f2ed5c3dce0772ab9dce9513fc2824de575430289987
+  2c122dfe86a735cee8eb1a2ea3f556250f48cd4324de537141abdbdff32e23dd3b765d9c34ebedd19a07b0db9c5bf2e6
+  a72756e59d65b5e1d7440f8130946b00a5b5809eff93e625c44450fe1bcc2c1ce224a283eba8f8e82f1a5c4a333862f1
+  ef65fea21e914b07d086e513e7a0b5ba9fd6767290ad029667ba57506ec5b5e1ff03f7d50ca3bb4dc7ad1368221f93a7
+  089f06d81ed294cfca55f731781f43379c87e3a36fe697991cadbd31c3afd8248a9abe987df5308984cbb3c6ac1f935b
+  10a2ca6cb7d491ea0c8f3531437962e6cf91ef5db9b692bd691069c8c4e18281791ec36787fb7af91bf4e90925899f3c
+  83f187178abe305841475e3bc6a8b51228db57a0bbcfab986a05a5c4d7b19d8b27bf836e8c403c7ae5502e3ef65dbb99
+  ae34c98105d194f78085f7ddf32d2e159ce000270292e6348ddf25aa1148b7cf0ef7beabaa2af9194666d19942624c71
+  bcdc530a72621984d9e20f6eece9ac64b51206bc35d3baa8c65bb55592773e9ae01f1356a2cca692f200686f3a37e81b
+  46773ffaa6c1c984fed71e01e8f57b141e1c7cdbc7f8b3e7dd0b38e057636c2d356ba50347c9f8edd105113c136cc294
+  329175ae5592974e8578da6d8891fef1
 ```
+
+### Body
+
+An encrypted piece of kind `key slot`, encrypted with the summary key. It contains one JSON object.
+
+| Field | Meaning |
+|---|---|
+| `contentVersion` | The version of the structure inside the records' `content` |
+| `oldestAppVersion` | The oldest version of Deer Dairy that can open this content version |
+| `recoveryPublicKey` | The [public key](#the-key-pair) made from the recovery key, in hex. Missing if there is no recovery key |
+
+```text
+key slot body = {"contentVersion":1,"oldestAppVersion":"1.0.0"}
+encrypted key slot body = 707172737475767778797a7b1e12f6b0af7ed01743428b73205f729963a083d82e4419972bfa4b981876f8dc76fe18fe
+  f3fab1175134164a0180301a52552eea64166532b19dd70dbd5794
+```
+
+## Records
+
+Each row of `records` has a random 16-byte identifier, and an encrypted piece of kind `record`, encrypted with the record key.
+
+| Field | Meaning |
+|---|---|
+| `version` | The number of the [save](#versions) that wrote the record |
+| `type` | `record` |
+| `description` | A short text that names the record if it is damaged. It can be empty |
+| `content` | Any JSON value. Its structure depends on the content version and is not described here |
+
+```text
+record = {"version":2,"type":"record","description":"2026-12-24","content":{"text":"A quiet day."}}
+encrypted record = 303132333435363738393a3b07902763bd50b724dbd90f2a7eeeadc33fba6aee4a724dc2cdfd5a80b1c4aa36a190cb57
+  a98966a2c8cbce026ceb32b5de4ce010c1731b61e566e3ceba4b351a49caa5b413e800bd1df6f50f45e5ad6792230d9f
+  d1120b148b4b8a25355d14a647ebb4ad68196da7b6a4
+```
+
+## Protected summary
+
+The protected summary lists every record. It shows when a record is missing or was replaced with an older one, which the record itself cannot show. Its pieces are encrypted with the summary key.
+
+### Groups
+
+`groups` has 256 rows, numbered 0 to 255. Each lists the records whose identifier has that number as its first byte, and is an encrypted piece of kind `group`.
+
+| Field | Meaning |
+|---|---|
+| `version` | The number of the save that last changed the group |
+| `items` | One object for each record, sorted by identifier. `id` is the identifier in hex. `version`, `type` and `description` are the same as in the record |
+
+```text
+group 32 = {"version":2,"items":[{"id":"202122232425262728292a2b2c2d2e2f","version":2,"type":"record","desc
+  ription":"2026-12-24"}]}
+encrypted group 32 = 808182838485868788898a8ba32bb136bbac069155ccd2ff02136e053ef409d885b257f34fcb6bff3678e721583847f0
+  6688cc5edf69b55e40074293544536a4dc86d6353955a12a0e44576e767d8f2ff668e9851145056b0ea98fce0946ba48
+  2f9b44b6601e51c856158d180e63936b3196e2b6ce7f2bddfc997c089e9ca94f9b727b553fa2711830f33fd4da453a71
+  fb5ed2e2
+```
+
+### Top
+
+`top` has one row, an encrypted piece of kind `top`.
+
+| Field | Meaning |
+|---|---|
+| `version` | The number of the last save |
+| `groups` | The `version` of each group, from group 0 to group 255 |
+| `lastChange` | When the writer last changed something, as an RFC 3339 time with its offset from UTC |
+| `keySlots` | The `checksum` column of the key slots, in hex. It is the same in both |
+
+```text
+top = {"version":2,"groups":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1
+  ,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+  ,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+  ,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+  ,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+  ,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"lastChange":"2026-12-24T21:15:00-05:00"
+  ,"keySlots":"f9ec8f9591237d0d146da0e4fa3789977616784c6f75d9d8b4781b124745f625"}
+encrypted top = 909192939495969798999a9b49de1ead89488edbe2e3bbc94123ecd2e8b4e1314ae175c350f963196b855433a0a33f36
+  22bcf699c83c25ca220e4ffe09eaa69f3973c1e56682aaf0291e37843febbba3509336c654d788a9eb5757e78a417f3d
+  34fb82e55b46ea58f522c4f4aab02857b18291d27c6ebf27505e489d709db9558ce063914ebd75078b6c5eeb2f0f7672
+  9ac035c085d1c8bb651eabd910b87a227e9fce260d405720b9097219ba6a9389976db02cbe6998bb1497c79e3c8226f8
+  2e2034df4b6b3fc203095544ea63ae262e6062ed2430871dee220cf85c0b7281d32d703b57f5f8d5f58c58aa7a311fe8
+  7dd667549508dde454a9288e8da191a767f09216b366b1d673df79f288b8fede1b4c85bd6d4c424ab603cc0f8140182f
+  5aea6fd3b58fa951bb8d6637249da73ae64a93b1b73b9c4ba540ed2b0c3a1e0bcdd4023e660b8790ee8f320f5fafa1a6
+  ae2384d7f8f95d5805b4672a5dda3e5964504a4375810c45742a1eca17ba6eb53d0e42b84e890bfa8df7fd87112c58a5
+  cce38c85dca7c4a743ec4eb62e29f4d2a5acdfc0e894d42acc416ead30c849e647f11e7be738a86892f9b76838f6b545
+  27dd4eb911c88c0555b78e6a2719ee3cc6c1fcc9d3ae5160971edb46e6829b5045e9bc71dec218e6abf20178780cc34f
+  5e0658acdebb2884201bce7fb6e034dceeaef5fcf9e5a6f730c8a30b13df655093907c59ec824a319e325239e1fe7b28
+  57d737483bb47dcc7f1838b987d525bb370ac831b9f02256eea8b3ef2fe37e96b933315a26c63a8b73d75fd529e18720
+  199b9340342c9825896742d6c74c42417ce0423d168978a88f9d3edd822c7a7be02ba58337bc28f2a3697b1d58935f6e
+  010890587d27844038e558b15803977aa646feb41075a8fbe8ff5d6072c254149b5dfa890d13f4179de5f4c93b2b3eda
+  5b0c344fc7c3d3ab51cce6
+```
+
+### Versions
+
+Creating a journal is save number 1, and every later save adds 1. A save gives its number to `top` and to every record and group it writes. When a save writes or deletes a record, it also writes the record's group and `top`, in the same transaction.
+
+## Reading a journal
+
+1. Read both key slots. Ignore one that does not match its checksum. Stop if `formatVersion` is higher than 1.
+2. Unlock the master key with the passphrase or the recovery key. If the two key slots differ, try both, because one could be from an older copy of the journal.
+3. Derive the record key and the summary key, and decrypt the body. If you used the recovery key, the public key made from it must be the same as `recoveryPublicKey` in the body.
+4. Decrypt `top`. Its `keySlots` must be the checksum of the key slot you used. If not, try the other key slot.
+5. Decrypt all 256 groups. The version of each must be the one in `top`.
+6. Decrypt all records. For each item of a group, there must be a record with the same identifier and version, and there must be no other records.
+
+If all of this is true, nothing except a key slot you ignored was changed, removed, added or replaced with an older version since the last save. Only an older copy of the whole journal cannot be noticed, because it was correct at the time.
+
+If something does not match, each piece that can be decrypted is still genuine, but it could be an old one.

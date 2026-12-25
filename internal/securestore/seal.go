@@ -1,12 +1,15 @@
 package securestore
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json/v2"
+	"errors"
 )
 
 type key struct{ hidden[[32]byte] }
@@ -33,6 +36,11 @@ func derive(secret []byte, p purpose) key {
 	return key{hide([32]byte(data))}
 }
 
+func (k key) derive(p purpose) key {
+	data := k.value()
+	return derive(data[:], p)
+}
+
 // A place says what a sealed piece is and where it belongs. The piece opens nowhere else.
 type place struct {
 	kind   string
@@ -45,13 +53,17 @@ func topPlace() place                     { return place{"top", nil} }
 func passphrasePlace(header []byte) place { return place{"master key by passphrase", [][]byte{header}} }
 func recoveryPlace(header []byte) place   { return place{"master key by recovery key", [][]byte{header}} }
 
-// context puts a length before each field, so no two places give the same bytes.
 func (p place) context() []byte {
 	if p.kind == "" {
 		panic("a place needs a kind")
 	}
+	return joinFields(append([][]byte{[]byte(p.kind)}, p.fields...))
+}
+
+// joinFields puts a length before each field, so no two lists of fields give the same bytes.
+func joinFields(fields [][]byte) []byte {
 	var data []byte
-	for _, field := range append([][]byte{[]byte(p.kind)}, p.fields...) {
+	for _, field := range fields {
 		data = binary.BigEndian.AppendUint64(data, uint64(len(field)))
 		data = append(data, field...)
 	}
@@ -64,6 +76,32 @@ func (k key) seal(p place, plaintext []byte) []byte {
 
 func (k key) open(p place, sealed []byte) ([]byte, error) {
 	return k.aead().Open(nil, nil, sealed, p.context())
+}
+
+var (
+	errNotJSON   = errors.New("the data cannot be written as JSON")
+	errNotSealed = errors.New("the encrypted data does not decrypt to the original data")
+)
+
+// sealJSON also decrypts the result and compares it, so that a mistake is noticed before anything is written.
+func (k key) sealJSON(p place, value any) ([]byte, error) {
+	plaintext, err := json.Marshal(value)
+	if err != nil {
+		return nil, errNotJSON // err can quote the content
+	}
+	sealed := k.seal(p, plaintext)
+	if opened, err := k.open(p, sealed); err != nil || !bytes.Equal(opened, plaintext) {
+		return nil, errNotSealed
+	}
+	return sealed, nil
+}
+
+func (k key) openJSON(p place, sealed []byte, value any) error {
+	plaintext, err := k.open(p, sealed)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(plaintext, value)
 }
 
 func (k key) aead() cipher.AEAD {

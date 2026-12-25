@@ -1,0 +1,156 @@
+package securestore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+)
+
+var (
+	ErrUnreadable   = errors.New("the database cannot be read")
+	ErrDiskFull     = errors.New("the disk is full")
+	ErrNoPermission = errors.New("no permission to use the journal's files")
+)
+
+// schema lists everything a journal database may contain. Anything else, such as a trigger, could change
+// what a save does.
+var schema = []string{
+	`CREATE TABLE keys_a ` + keySlotColumns,
+	`CREATE TABLE keys_b ` + keySlotColumns,
+	`CREATE TABLE top (data BLOB NOT NULL) STRICT`,
+	`CREATE TABLE groups (number INTEGER PRIMARY KEY, data BLOB NOT NULL) STRICT`,
+	`CREATE TABLE records (id BLOB PRIMARY KEY, data BLOB NOT NULL) STRICT, WITHOUT ROWID`,
+}
+
+const keySlotColumns = `(header TEXT NOT NULL, by_passphrase BLOB NOT NULL, by_recovery_key BLOB, body BLOB NOT NULL, checksum BLOB NOT NULL) STRICT`
+
+// settings are part of the URL because database/sql can replace the connection at any time. The pages are
+// large because records are stored inside the index of their identifiers, which wastes much space with
+// small pages.
+const settings = "mode=rw&_txlock=immediate" +
+	"&_pragma=page_size(32768)" +
+	"&_pragma=journal_mode(DELETE)" +
+	"&_pragma=synchronous(FULL)" +
+	"&_pragma=fullfsync(ON)" +
+	"&_pragma=secure_delete(ON)" +
+	"&_pragma=temp_store(MEMORY)"
+
+func openDatabase(path string) (*sql.DB, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	path = filepath.ToSlash(path)
+	if !strings.HasPrefix(path, "/") { // C:/...
+		path = "/" + path
+	}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: settings}).String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+// isEmpty tells whether creating a journal stopped before anything was saved. SQLite must have read the
+// database first, because that is when it undoes an unfinished save.
+func isEmpty(path string) (bool, error) {
+	info, err := os.Stat(path)
+	return err == nil && info.Size() == 0, err
+}
+
+type querier interface { // *sql.DB or *sql.Tx
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// readData returns ErrDamaged if there is no such row.
+func readData(ctx context.Context, db querier, query string, args ...any) (data []byte, err error) {
+	err = db.QueryRowContext(ctx, query, args...).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrDamaged
+	}
+	return data, err
+}
+
+func tablesOf(ctx context.Context, db querier) (tables []string, err error) {
+	rows, err := db.QueryContext(ctx, `SELECT coalesce(sql, '') FROM sqlite_schema`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var table string
+		if err := rows.Scan(&table); err != nil {
+			return nil, err
+		}
+		tables = append(tables, table)
+	}
+	return tables, rows.Err()
+}
+
+// atStep is called after each step of a change on disk. Tests replace it to act at that moment.
+var atStep = func() {}
+
+// explain makes errors from SQLite and the operating system recognizable, and removes file names
+// because errors are logged.
+func explain(database string, err error) error {
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		return explainFileError(err)
+	}
+	if sqliteErr.Code() == sqlite3.SQLITE_READONLY_DBMOVED {
+		return fmt.Errorf("%w: %w", ErrChangedElsewhere, err)
+	}
+	switch sqliteErr.Code() & 0xff {
+	case sqlite3.SQLITE_FULL:
+		return fmt.Errorf("%w: %w", ErrDiskFull, err)
+	case sqlite3.SQLITE_READONLY:
+		return fmt.Errorf("%w: %w", ErrNoPermission, err)
+	case sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR:
+		// SQLite does not say why it could not open, write or delete a file.
+		cause := explainFileError(tryWriting(database + "-test"))
+		if cause == nil && sqliteErr.Code()&0xff == sqlite3.SQLITE_CANTOPEN {
+			cause = ErrNoPermission
+		}
+		if cause != nil {
+			return fmt.Errorf("%w: %w", cause, err)
+		}
+	case sqlite3.SQLITE_ERROR, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
+		return fmt.Errorf("%w: %w", ErrUnreadable, err)
+	}
+	return err
+}
+
+func explainFileError(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err
+	}
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%w: %w", ErrNotFound, err)
+	case errors.Is(err, fs.ErrPermission):
+		return fmt.Errorf("%w: %w", ErrNoPermission, err)
+	case isDiskFull(err):
+		return fmt.Errorf("%w: %w", ErrDiskFull, err)
+	}
+	return err
+}
+
+func tryWriting(path string) error {
+	defer func() { _ = os.Remove(path) }()
+	return os.WriteFile(path, make([]byte, 4096), 0o600)
+}

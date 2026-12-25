@@ -26,3 +26,24 @@ func ParseID(text string) (ID, error) {
 	}
 	return ID(data), nil
 }
+
+func (id ID) MarshalText() ([]byte, error) {
+	return hex.AppendEncode(nil, id[:]), nil
+}
+
+func (id *ID) UnmarshalText(text []byte) (err error) {
+	*id, err = ParseID(string(text))
+	return err
+}
+
+// hexBytes is written to JSON in hex.
+type hexBytes []byte
+
+func (b hexBytes) MarshalText() ([]byte, error) {
+	return hex.AppendEncode(nil, b), nil
+}
+
+func (b *hexBytes) UnmarshalText(text []byte) (err error) {
+	*b, err = hex.AppendDecode(nil, text)
+	return err
+}

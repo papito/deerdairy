@@ -76,7 +76,7 @@ func TestSealingWithoutAKindPanics(t *testing.T) {
 	newKey().seal(place{}, nil)
 }
 
-func TestPiecesMatchTheFormatDocument(t *testing.T) {
+func TestKeysAndPlacesMatchTheFormatDocument(t *testing.T) {
 	master := exampleBytes(t, "master key")
 	for name, p := range map[string]purpose{
 		"record key":  forRecords,
@@ -87,18 +87,13 @@ func TestPiecesMatchTheFormatDocument(t *testing.T) {
 		}
 	}
 
-	record := recordPlace(ID(exampleBytes(t, "record identifier")))
 	for name, p := range map[string]place{
-		"record": record,
-		"group":  groupPlace(7),
-		"top":    topPlace(),
+		"associated data of the record": recordPlace(ID(exampleBytes(t, "record identifier"))),
+		"associated data of group 32":   groupPlace(32),
+		"associated data of top":        topPlace(),
 	} {
 		if got := p.context(); !bytes.Equal(got, exampleBytes(t, name)) {
-			t.Errorf("associated data of %s: got %x", name, got)
+			t.Errorf("%s: got %x", name, got)
 		}
-	}
-	opened, err := derive(master, forRecords).open(record, exampleBytes(t, "encrypted piece"))
-	if err != nil || string(opened) != "A quiet day." {
-		t.Errorf("encrypted piece: got %q, %v", opened, err)
 	}
 }

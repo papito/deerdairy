@@ -14,11 +14,13 @@ func TestSecretsPrintAsHidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	recoveryKey, k := NewRecoveryKey(), newKey()
+	record := Record{hide(recordFields{NewID(), storedRecord{1, typeRecord, "2026-12-24", quoted("A quiet day.")}})}
 
 	for name, test := range map[string]struct{ secret, raw any }{
 		"passphrase":     {passphrase, passphrase.value()},
 		"recovery key":   {recoveryKey, recoveryKey.value()},
 		"encryption key": {k, k.value()},
+		"record":         {record, record.value()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			type holder struct{ Exported, unexported any }

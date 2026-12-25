@@ -2,7 +2,8 @@ package securestore
 
 import (
 	"encoding/hex"
-	"os"
+	"encoding/json/v2"
+	"maps"
 	"regexp"
 	"strings"
 	"testing"
@@ -12,15 +13,16 @@ import (
 // them shows that other programs can read what this package writes.
 func example(t *testing.T, name string) string {
 	t.Helper()
-	document, err := os.ReadFile("../../docs/format.md")
-	if err != nil {
-		t.Fatal(err)
+	return strings.ReplaceAll(fromDocument(t, `(?m)^`+regexp.QuoteMeta(name)+` = (.*(?:\n  .*)*)$`), "\n  ", "")
+}
+
+func fromDocument(t *testing.T, pattern string) string {
+	t.Helper()
+	found := regexp.MustCompile(pattern).FindSubmatch(readFile(t, "../../docs/format.md"))
+	if found == nil {
+		t.Fatalf("docs/format.md has nothing that matches %s", pattern)
 	}
-	line := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(name) + ` = (.*(?:\n  .*)*)$`).FindSubmatch(document)
-	if line == nil {
-		t.Fatalf("docs/format.md has no example named %q", name)
-	}
-	return strings.ReplaceAll(string(line[1]), "\n  ", "")
+	return string(found[1])
 }
 
 func exampleBytes(t *testing.T, name string) []byte {
@@ -35,4 +37,56 @@ func exampleBytes(t *testing.T, name string) []byte {
 func exampleKey(t *testing.T, name string) key {
 	t.Helper()
 	return key{hide([32]byte(exampleBytes(t, name)))}
+}
+
+func TestJournalFromTheFormatDocumentOpens(t *testing.T) {
+	paths := journalFrom(t, nil)
+	changeDatabase(t, paths, fromDocument(t, "(?s)```sql\n(.*?)```"))
+	for _, table := range []string{"keys_a", "keys_b"} {
+		changeDatabase(t, paths, `INSERT INTO `+table+` VALUES (?, ?, NULL, ?, ?)`, example(t, "header"),
+			exampleBytes(t, "locked with the passphrase key"), exampleBytes(t, "encrypted key slot body"), exampleBytes(t, "key slot checksum"))
+	}
+	id := ID(exampleBytes(t, "record identifier"))
+	changeDatabase(t, paths, `INSERT INTO records VALUES (?, ?)`, id[:], exampleBytes(t, "encrypted record"))
+	changeDatabase(t, paths, `INSERT INTO top VALUES (?)`, exampleBytes(t, "encrypted top"))
+	var groups []any
+	for number := range 256 {
+		// The document shows only the group that is not empty.
+		sealed := exampleKey(t, "summary key").seal(groupPlace(byte(number)), []byte(`{"version":1,"items":[]}`))
+		if number == 32 {
+			sealed = exampleBytes(t, "encrypted group 32")
+		}
+		groups = append(groups, number, sealed)
+	}
+	changeDatabase(t, paths, `INSERT INTO groups VALUES (?, ?)`+strings.Repeat(`, (?, ?)`, 255), groups...)
+
+	store := openJournal(t, paths, newPassphrase(t, example(t, "passphrase")))
+	if got := store.JournalID().String(); !strings.Contains(example(t, "header"), got) {
+		t.Errorf("journal %s", got)
+	}
+	if got := store.ContentVersion(); got != (ContentVersion{1, "1.0.0"}) || !store.LastChange().Equal(testTime) {
+		t.Errorf("content version %v, last changed at %v", got, store.LastChange())
+	}
+	want := map[ID]string{{}: testTime.UTC().String(), id: `2 "2026-12-24" {"text":"A quiet day."}`}
+	if got := everything(t, store); !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	save(t, store, NewID(), "still works")
+}
+
+func TestStoredJSONMatchesTheFormatDocument(t *testing.T) {
+	for name, value := range map[string]any{
+		"header":        &header{},
+		"key slot body": &keySlotBody{},
+		"record":        &storedRecord{},
+		"group 32":      &group{},
+		"top":           &top{},
+	} {
+		if err := json.Unmarshal([]byte(example(t, name)), value); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got, err := json.Marshal(value); err != nil || string(got) != example(t, name) {
+			t.Errorf("%s is written as %s, %v", name, got, err)
+		}
+	}
 }
