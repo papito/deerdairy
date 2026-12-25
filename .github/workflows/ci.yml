@@ -54,13 +54,16 @@ jobs:
 
       - name: Check that forbidden imports are refused
         run: |
-          mkdir -p internal/{leaf,stranger,web}
+          app=github.com/papito/deerdairy/internal
+          mkdir -p internal/{journal,leaf,stranger,web}
           echo 'package leaf' > internal/leaf/leaf.go
           echo 'package web' > internal/web/broken.go
-          printf 'package securestore\n\nimport _ "github.com/papito/deerdairy/internal/leaf"\n' > internal/securestore/broken.go
-          printf 'package stranger\n\nimport (\n\t_ "database/sql"\n\n\t_ "github.com/papito/deerdairy/internal/web"\n\t_ "modernc.org/sqlite"\n)\n' > internal/stranger/broken.go
-          if out=$(go tool -modfile=golangci-lint.mod golangci-lint run 2>&1); then echo "$out"; exit 1; fi
-          for package in github.com/papito/deerdairy/internal/{leaf,web} database/sql modernc.org/sqlite; do
-            grep -o "import '$package' is not allowed" <<< "$out" || { echo "$out"; exit 1; }
+          for name in disk journal securestore settings; do
+            printf 'package %s\n\nimport _ "%s/leaf"\n' $name $app > internal/$name/broken.go
           done
-          rm -r internal/{leaf,stranger} internal/{securestore,web}/broken.go
+          printf 'package stranger\n\nimport (\n\t_ "database/sql"\n\n\t_ "%s/disk/disktest"\n\t_ "%s/web"\n\t_ "modernc.org/sqlite"\n)\n' $app $app > internal/stranger/broken.go
+          if out=$(go tool -modfile=golangci-lint.mod golangci-lint run 2>&1); then echo "$out"; exit 1; fi
+          for import in {disk,journal,securestore,settings}:$app/leaf stranger:{database/sql,$app/disk/disktest,$app/web,modernc.org/sqlite}; do
+            grep "internal.${import%%:*}.broken.go.* import '${import#*:}' is not allowed" <<< "$out" || { echo "$out"; exit 1; }
+          done
+          rm -r internal/{leaf,stranger} internal/{disk,journal,securestore,settings,web}/broken.go

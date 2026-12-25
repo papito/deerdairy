@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/papito/deerdairy/internal/disk"
 )
 
 var (
@@ -93,7 +95,7 @@ func Create(ctx context.Context, paths Paths, passphrase Passphrase, recoveryKey
 func create(ctx context.Context, paths Paths, slot keySlot, summaryKey key, now time.Time) (err error) {
 	defer func() { err = explain(paths.Database, false, err) }()
 	for _, folder := range []string{filepath.Dir(paths.Database), paths.Attachments} {
-		if err := privateFolder(folder); err != nil {
+		if err := disk.PrivateFolder(folder); err != nil {
 			return err
 		}
 		atStep()

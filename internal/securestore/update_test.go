@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/papito/deerdairy/internal/disk"
 )
 
 // save puts one record with a text as its content.
@@ -464,7 +466,7 @@ func TestErrorsRevealNothing(t *testing.T) {
 		"opening in a missing folder": openErr,
 		"inspecting it":               inspectErr,
 		"creating in it":              createSample(missing),
-		"renaming a file":             explainFileError(moveFile(filepath.Join(missing.Attachments, "a"), filepath.Join(missing.Attachments, "b"))),
+		"renaming a file":             explainFileError(disk.Move(filepath.Join(missing.Attachments, "a"), filepath.Join(missing.Attachments, "b"))),
 		"writing a file":              writeErr,
 	} {
 		if err == nil || strings.Contains(err.Error(), private) {

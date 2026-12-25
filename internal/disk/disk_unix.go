@@ -1,6 +1,6 @@
 //go:build !windows
 
-package securestore
+package disk
 
 import (
 	"errors"
@@ -13,8 +13,8 @@ import (
 	"syscall"
 )
 
-// privateFolder makes a folder that only the current user can use, or makes an existing one private.
-func privateFolder(path string) error {
+// PrivateFolder makes a folder that only the current user can use, or makes an existing one private.
+func PrivateFolder(path string) error {
 	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
@@ -35,12 +35,12 @@ func privateFolder(path string) error {
 	return nil
 }
 
-// moveFile renames a file. It replaces a file that already has the new name.
-func moveFile(from, to string) error { return os.Rename(from, to) }
+// Move renames a file. It replaces a file that already has the new name.
+func Move(from, to string) error { return os.Rename(from, to) }
 
-// flushFolder makes sure that a power cut cannot undo what was created, renamed or removed in a folder before. On
+// FlushFolder makes sure that a power cut cannot undo what was created, renamed or removed in a folder before. On
 // macOS, Sync also empties the drive's own cache.
-func flushFolder(path string) error {
+func FlushFolder(path string) error {
 	folder, err := os.Open(path)
 	if err != nil {
 		return err
@@ -48,6 +48,7 @@ func flushFolder(path string) error {
 	return errors.Join(folder.Sync(), folder.Close())
 }
 
-func isDiskFull(err error) bool {
+// IsFull tells whether an error means that the disk has no space left for this user.
+func IsFull(err error) bool {
 	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
 }

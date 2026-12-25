@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/papito/deerdairy/internal/disk/disktest"
 )
 
 func damageOf(store *Store) []string { return describe(store.Damage()) }
@@ -478,9 +480,9 @@ func TestKeySlotThatCannotBeRestoredIsReported(t *testing.T) {
 	paths := newJournal(t)
 	changeDatabase(t, paths, `DELETE FROM keys_a`)
 	folder := filepath.Dir(paths.Database)
-	setRights(t, folder, readingOnly)
+	disktest.SetRights(t, folder, disktest.ReadingOnly)
 	store, err := Open(t.Context(), paths, sampleKey)
-	setRights(t, folder, allRights)
+	disktest.SetRights(t, folder, disktest.AllRights)
 	if err != nil {
 		t.Fatal(err)
 	}

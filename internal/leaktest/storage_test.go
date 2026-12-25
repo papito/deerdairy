@@ -2,6 +2,7 @@ package leaktest
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/papito/deerdairy/internal/app"
 	"github.com/papito/deerdairy/internal/securestore"
+	"github.com/papito/deerdairy/internal/settings"
 )
 
 // Every feature that saves or logs something must be used here.
@@ -24,20 +27,44 @@ func TestNothingReadableReachesTheDisk(t *testing.T) {
 		t.Skip("makes many keys from passphrases")
 	}
 	watch(t, func(t *testing.T, folder string) {
+		log := app.StartLog(slog.LevelDebug)
+		if err := log.Open(filepath.Join(folder, "logs")); err != nil {
+			t.Fatal(err)
+		}
+		useLogAndSettings(t, folder)
+		// What the storage logs must be safe even without the app's own handler.
 		options := &slog.HandlerOptions{Level: slog.LevelDebug}
-		slog.SetDefault(slog.New(slog.NewMultiHandler(slog.NewTextHandler(os.Stderr, options), slog.NewJSONHandler(os.Stderr, options))))
+		slog.SetDefault(slog.New(slog.NewMultiHandler(slog.Default().Handler(), slog.NewTextHandler(os.Stderr, options), slog.NewJSONHandler(os.Stderr, options))))
 		useStorage(t, folder)
+		if err := log.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}, func(found, searched map[string]bool) {
 		for place := range found {
 			t.Errorf("readable: %s", place)
 		}
 		files := strings.Join(slices.Sorted(maps.Keys(searched)), "\n")
-		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", "journal/journal.db.tmp", "attachments/[0-9a-f]+.tmp", "copy/journal.db"} {
+		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", "journal/journal.db.tmp", "attachments/[0-9a-f]+.tmp", "copy/journal.db", "logs/", "settings.json", "settings.damaged.json"} {
 			if !regexp.MustCompile(name).MatchString(files) {
 				t.Errorf("%s was not searched. These files were:\n%s", name, files)
 			}
 		}
 	})
+}
+
+func useLogAndSettings(t *testing.T, folder string) {
+	_, pathErr := os.Open(recognizable)
+	slog.Info("logged", "content", securestore.Hide(recognizable), "path", pathErr, "JSON", json.Unmarshal([]byte(recognizable), new(int)),
+		"date", fmt.Errorf("%s: %w", recognizable, new(time.ParseError{Value: recognizable})))
+	func() {
+		defer func() { app.LogPanic(recover()) }()
+		panic(recognizable)
+	}()
+
+	err := os.WriteFile(filepath.Join(folder, "settings.json"), []byte("{"), 0o600)
+	if err := errors.Join(err, settings.Open(folder).Change(func(changed *settings.Settings) { changed.Port = 51234 })); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func useStorage(t *testing.T, folder string) {

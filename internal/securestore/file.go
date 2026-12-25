@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/papito/deerdairy/internal/disk"
 )
 
 const (
@@ -130,11 +132,11 @@ func (s *Store) WriteFile(ctx context.Context, id ID, name, mediaType string, si
 	if stored.Checksum, err = s.writeTemporaryFile(ctx, path+temporarySuffix, id, stored, content); err != nil {
 		return nil, err
 	}
-	if err := moveFile(path+temporarySuffix, path); err != nil {
+	if err := disk.Move(path+temporarySuffix, path); err != nil {
 		return nil, explainFileError(err)
 	}
 	atStep()
-	if err := flushFolder(s.folder); err != nil {
+	if err := disk.FlushFolder(s.folder); err != nil {
 		return nil, explainFileError(err)
 	}
 	atStep()
@@ -185,7 +187,7 @@ func createFile(path string) (*os.File, error) {
 		return file, err
 	}
 	folder := filepath.Dir(path)
-	if err := errors.Join(privateFolder(folder), flushFolder(filepath.Dir(folder))); err != nil {
+	if err := errors.Join(disk.PrivateFolder(folder), disk.FlushFolder(filepath.Dir(folder))); err != nil {
 		return nil, err
 	}
 	return os.OpenFile(path, flags, 0o600)
@@ -247,7 +249,7 @@ func (s *Store) removeLeftFiles(files map[ID]bool) {
 	if len(files) == 0 {
 		return
 	}
-	if err := flushFolder(filepath.Dir(s.path)); err != nil {
+	if err := disk.FlushFolder(filepath.Dir(s.path)); err != nil {
 		slog.Debug("kept unused files", "error", explainFileError(err))
 		return
 	}

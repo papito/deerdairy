@@ -5,21 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-)
 
-// smallDisk returns the folder of a new disk.
-func smallDisk(t *testing.T, size string) string {
-	t.Helper()
-	image, folder := filepath.Join(t.TempDir(), "small.dmg"), t.TempDir()
-	run(t, "/usr/bin/hdiutil", "create", "-size", size, "-fs", "HFS+", "-volname", "small", image)
-	run(t, "/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", folder, image)
-	t.Cleanup(func() { run(t, "/usr/bin/hdiutil", "detach", "-force", folder) })
-	return folder
-}
+	"github.com/papito/deerdairy/internal/disk/disktest"
+)
 
 func TestFileOnAReallyFullDisk(t *testing.T) {
 	paths := newJournal(t)
-	paths.Attachments = filepath.Join(smallDisk(t, "3m"), "attachments")
+	paths.Attachments = filepath.Join(disktest.SmallDisk(t, "3m"), "attachments")
 	store := openJournal(t, paths, sampleKey)
 	addFile(t, store, otherPhoto, sampleContent(pieceSize))
 	checkFullDisk(t, paths, store)
@@ -37,7 +29,7 @@ func TestReallyFullDiskStopsAChangeThatNeedsAsMuchSpaceAsTheDatabase(t *testing.
 		t.Run(name, func(t *testing.T) {
 			large, _ := largeJournal(t)
 			changeDatabase(t, large, test.prepare)
-			paths := pathsIn(smallDisk(t, "5m"))
+			paths := pathsIn(disktest.SmallDisk(t, "5m"))
 			if err := errors.Join(os.MkdirAll(paths.Attachments, 0o700), os.WriteFile(paths.Database, readFile(t, large.Database), 0o600)); err != nil {
 				t.Fatal(err)
 			}

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/papito/deerdairy/internal/disk/disktest"
 )
 
 func TestOnlyTheUserCanReachTheFiles(t *testing.T) {
@@ -14,13 +16,13 @@ func TestOnlyTheUserCanReachTheFiles(t *testing.T) {
 			if err := os.MkdirAll(paths.Attachments, 0o777); err != nil {
 				t.Fatal(err)
 			}
-			shareWithEveryone(t, filepath.Dir(paths.Database))
-			shareWithEveryone(t, paths.Attachments)
+			disktest.ShareWithEveryone(t, filepath.Dir(paths.Database))
+			disktest.ShareWithEveryone(t, paths.Attachments)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			shared := t.TempDir()
-			shareWithEveryone(t, shared)
+			disktest.ShareWithEveryone(t, shared)
 			paths := pathsIn(shared)
 			prepare(t, paths)
 
@@ -35,7 +37,7 @@ func TestOnlyTheUserCanReachTheFiles(t *testing.T) {
 					return err
 				}
 				for _, file := range append(files, paths.Database+"-journal") {
-					checkOnlyForUser(t, file)
+					disktest.CheckOnlyForUser(t, file)
 				}
 				return nil
 			}); err != nil {

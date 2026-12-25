@@ -10,15 +10,51 @@ linters:
   settings:
     depguard:
       rules:
+        disk:
+          list-mode: lax
+          files:
+            - "**/internal/disk/**"
+          allow:
+            - github.com/papito/deerdairy/internal/disk
+          deny:
+            - pkg: github.com/papito/deerdairy
+              desc: disk uses no other package of the app
+        disktest:
+          files:
+            - "!$test"
+          deny:
+            - pkg: github.com/papito/deerdairy/internal/disk/disktest
+              desc: only tests use disktest
+        journal:
+          list-mode: lax
+          files:
+            - "**/internal/journal/**"
+          allow:
+            - github.com/papito/deerdairy/internal/journal
+            - github.com/papito/deerdairy/internal/securestore
+          deny:
+            - pkg: github.com/papito/deerdairy
+              desc: of the app's packages, journal uses only securestore
         securestore:
           list-mode: lax
           files:
             - "**/internal/securestore/**"
           allow:
+            - github.com/papito/deerdairy/internal/disk
             - github.com/papito/deerdairy/internal/securestore
           deny:
             - pkg: github.com/papito/deerdairy
-              desc: securestore uses no other package of the app
+              desc: of the app's packages, securestore uses only disk
+        settings:
+          list-mode: lax
+          files:
+            - "**/internal/settings/**"
+          allow:
+            - github.com/papito/deerdairy/internal/disk
+            - github.com/papito/deerdairy/internal/settings
+          deny:
+            - pkg: github.com/papito/deerdairy
+              desc: of the app's packages, settings uses only disk
         web:
           files:
             - "!**/cmd/deerdairy/**"

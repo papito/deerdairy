@@ -8,6 +8,8 @@ import (
 	"testing"
 )
 
+type otherContent struct{ Hidden[string] }
+
 func TestSecretsPrintAsHidden(t *testing.T) {
 	passphrase, err := NewPassphrase("A quiet day at the farm")
 	if err != nil {
@@ -26,6 +28,7 @@ func TestSecretsPrintAsHidden(t *testing.T) {
 		"damage":         {damage, damage.value()},
 		"file":           {file, file.value()},
 		"new file":       {&NewFile{file.hidden, nil}, file.value()},
+		"other content":  {otherContent{Hide("A quiet day.")}, "A quiet day."},
 		"file reader":    {&FileReader{File: file, rest: []byte("content")}, file.value()},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -57,5 +60,14 @@ func TestSecretsPrintAsHidden(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHiddenValueCanBeRevealed(t *testing.T) {
+	if got := Hide("A quiet day.").Reveal(); got != "A quiet day." {
+		t.Errorf("got %q", got)
+	}
+	if got := (Hidden[string]{}).Reveal(); got != "" {
+		t.Errorf("got %q without a value", got)
 	}
 }

@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/papito/deerdairy/internal/disk/disktest"
 )
 
 func TestSaveOnAFullDisk(t *testing.T) {
@@ -51,7 +53,7 @@ func TestFileOnAFullDisk(t *testing.T) {
 				if left--; left >= 0 {
 					return write(file, sealed)
 				}
-				return errors.Join(write(file, sealed[:len(sealed)/2]), &os.PathError{Op: "write", Path: file.Name(), Err: errDiskFull})
+				return errors.Join(write(file, sealed[:len(sealed)/2]), &os.PathError{Op: "write", Path: file.Name(), Err: disktest.ErrFull})
 			}
 			checkFullDisk(t, paths, store)
 		})
@@ -75,14 +77,6 @@ func checkFullDisk(t *testing.T, paths Paths, store *Store) {
 	}
 }
 
-type rights int
-
-const (
-	allRights rights = iota
-	readingOnly
-	noRights
-)
-
 func TestSaveWithoutPermission(t *testing.T) {
 	for name, forbidAt := range map[string]int{
 		"from the start":             0,
@@ -97,11 +91,11 @@ func TestSaveWithoutPermission(t *testing.T) {
 			folder := filepath.Dir(paths.Database)
 			doAtSteps(t, func(step int) {
 				if step == forbidAt {
-					setRights(t, folder, readingOnly)
+					disktest.SetRights(t, folder, disktest.ReadingOnly)
 				}
 			})
 			err := store.Update(t.Context(), testTime, func(tx *Tx) error { return tx.Put(id, "", quoted("after")) })
-			setRights(t, folder, allRights)
+			disktest.SetRights(t, folder, disktest.AllRights)
 			if !errors.Is(err, ErrNoPermission) {
 				t.Errorf("got %v", err)
 			}
@@ -114,11 +108,11 @@ func TestFilesWithoutPermission(t *testing.T) {
 	paths := journalWithFiles(t)
 	store := openJournal(t, paths, sampleKey)
 	before := filesOnDisk(t, paths)
-	setRights(t, paths.Attachments, readingOnly)
+	disktest.SetRights(t, paths.Attachments, disktest.ReadingOnly)
 	_, err := store.WriteFile(t.Context(), NewID(), "", "", 0, bytes.NewReader(nil))
 	deleteFile(t, store, photo)
 	got := filesOnDisk(t, paths)
-	setRights(t, paths.Attachments, allRights)
+	disktest.SetRights(t, paths.Attachments, disktest.AllRights)
 	if !errors.Is(err, ErrNoPermission) || !slices.Equal(got, before) {
 		t.Errorf("writing: %v, files on disk: %q, want %q", err, got, before)
 	}
@@ -132,9 +126,9 @@ func TestFilesWithoutPermission(t *testing.T) {
 
 func TestOpeningWithoutPermission(t *testing.T) {
 	paths := newJournal(t)
-	setRights(t, paths.Database, noRights)
+	disktest.SetRights(t, paths.Database, disktest.NoRights)
 	_, err := Open(t.Context(), paths, sampleKey)
-	setRights(t, paths.Database, allRights)
+	disktest.SetRights(t, paths.Database, disktest.AllRights)
 	if !errors.Is(err, ErrNoPermission) {
 		t.Errorf("got %v", err)
 	}

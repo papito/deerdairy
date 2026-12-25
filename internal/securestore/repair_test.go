@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/papito/deerdairy/internal/disk/disktest"
 )
 
 var (
@@ -255,9 +257,9 @@ func TestLogsRevealNothingAboutFiles(t *testing.T) {
 	}
 	store := openJournal(t, paths, sampleKey)
 	fullCheck(t, store)
-	setRights(t, paths.Attachments, readingOnly)
+	disktest.SetRights(t, paths.Attachments, disktest.ReadingOnly)
 	err := store.Repair(t.Context(), func(tx *Tx) error { return errors.Join(tx.Delete(photo), tx.Delete(otherPhoto)) })
-	setRights(t, paths.Attachments, allRights)
+	disktest.SetRights(t, paths.Attachments, disktest.AllRights)
 	if err != nil {
 		t.Fatal(err)
 	}

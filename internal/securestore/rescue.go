@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/papito/deerdairy/internal/disk"
 )
 
 // brokenFile is a database file with a broken structure, as it was when the journal was opened.
@@ -344,14 +346,14 @@ func (s *Store) replaceDatabase(repaired *sql.DB) error {
 	// This file undoes an interrupted save. SQLite would use it on the new database and destroy that. The broken one no
 	// longer needs it, because it has not changed since SQLite opened it.
 	if err := os.Remove(s.path + "-journal"); err == nil {
-		if err := flushFolder(folder); err != nil {
+		if err := disk.FlushFolder(folder); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	atStep()
-	if err := moveFile(s.path+temporarySuffix, s.path); err != nil {
+	if err := disk.Move(s.path+temporarySuffix, s.path); err != nil {
 		return err
 	}
 	atStep()
@@ -361,5 +363,5 @@ func (s *Store) replaceDatabase(repaired *sql.DB) error {
 	}
 	_ = s.db.Close()
 	s.db, s.broken = db, nil
-	return flushFolder(folder)
+	return disk.FlushFolder(folder)
 }

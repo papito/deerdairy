@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/papito/deerdairy/internal/disk"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -227,7 +228,7 @@ func explainFileError(err error) error {
 		return fmt.Errorf("%w: %w", ErrNotFound, err)
 	case errors.Is(err, fs.ErrPermission):
 		return fmt.Errorf("%w: %w", ErrNoPermission, err)
-	case isDiskFull(err):
+	case disk.IsFull(err):
 		return fmt.Errorf("%w: %w", ErrDiskFull, err)
 	}
 	return err

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/papito/deerdairy/internal/disk/disktest"
 )
 
 // losing returns a statement that erases a part of the first page of a table, as a failing disk does. The first blocks
@@ -333,7 +335,7 @@ func TestInterruptedSaveOfABrokenDatabaseDoesNotReachTheRepairedOne(t *testing.T
 
 func TestOnlyTheUserCanReachARepairedDatabase(t *testing.T) {
 	shared := t.TempDir()
-	shareWithEveryone(t, shared)
+	disktest.ShareWithEveryone(t, shared)
 	paths := pathsIn(shared)
 	if err := createSample(paths); err != nil {
 		t.Fatal(err)
@@ -341,12 +343,12 @@ func TestOnlyTheUserCanReachARepairedDatabase(t *testing.T) {
 	changeDatabase(t, paths, losing("records", 1))
 	store := openJournal(t, paths, sampleKey)
 	if err := store.Repair(t.Context(), func(*Tx) error {
-		checkOnlyForUser(t, paths.Database+temporarySuffix)
+		disktest.CheckOnlyForUser(t, paths.Database+temporarySuffix)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	checkOnlyForUser(t, paths.Database)
+	disktest.CheckOnlyForUser(t, paths.Database)
 }
 
 func TestRepairOfABrokenDatabaseWithoutPermission(t *testing.T) {
@@ -356,12 +358,12 @@ func TestRepairOfABrokenDatabaseWithoutPermission(t *testing.T) {
 		before, damage, folder := everything(t, store), damageOf(store), filepath.Dir(paths.Database)
 		doAtSteps(t, func(step int) {
 			if step == forbidAt {
-				setRights(t, folder, readingOnly)
+				disktest.SetRights(t, folder, disktest.ReadingOnly)
 			}
 		})
 		err := store.Repair(t.Context(), func(tx *Tx) error { return tx.Put(NewID(), "", quoted("added")) })
 		atStep = func() {}
-		setRights(t, folder, allRights)
+		disktest.SetRights(t, folder, disktest.AllRights)
 		if err == nil {
 			if forbidAt == 0 {
 				t.Error("repaired without permission")

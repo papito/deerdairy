@@ -20,3 +20,17 @@ func (hidden[T]) Format(state fmt.State, _ rune) {
 func (hidden[T]) LogValue() slog.Value {
 	return slog.StringValue("[hidden]")
 }
+
+// Hidden is for the content and secrets of other packages. It prints as "[hidden]", and only Reveal shows the value. The
+// types of this package do not use it, because Reveal would then show their values too.
+type Hidden[T any] struct{ hidden[T] }
+
+func Hide[T any](value T) Hidden[T] { return Hidden[T]{hide(value)} }
+
+// Reveal returns the zero value of T if nothing was hidden.
+func (h Hidden[T]) Reveal() (value T) {
+	if h.value != nil {
+		value = h.value()
+	}
+	return value
+}

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/papito/deerdairy/internal/disk/disktest"
 )
 
 func openCopyOf(t *testing.T, paths Paths, secret CopySecret) *Store {
@@ -299,7 +301,7 @@ func TestReadingACopyChangesNothing(t *testing.T) {
 		"with a stray row":         `INSERT INTO records VALUES (x'00', x'00')`,
 		"with a broken database":   `PRAGMA secure_delete = ON; DELETE FROM records WHERE substr(id, 1, 2) = x'0901';` + losing("records", 1),
 	} {
-		for _, rights := range []rights{allRights, readingOnly} {
+		for _, rights := range []disktest.Rights{disktest.AllRights, disktest.ReadingOnly} {
 			t.Run(fmt.Sprint(name, ", rights ", rights), func(t *testing.T) {
 				paths := journalWithFiles(t)
 				changeDatabase(t, paths, change)
@@ -310,8 +312,8 @@ func TestReadingACopyChangesNothing(t *testing.T) {
 				}
 				folder := filepath.Dir(paths.Database)
 				for _, path := range []string{folder, paths.Attachments} {
-					setRights(t, path, rights)
-					t.Cleanup(func() { setRights(t, path, allRights) })
+					disktest.SetRights(t, path, rights)
+					t.Cleanup(func() { disktest.SetRights(t, path, disktest.AllRights) })
 				}
 				before := contentOfFolder(t, folder)
 
@@ -338,7 +340,7 @@ func TestReadingACopyChangesNothing(t *testing.T) {
 				}
 
 				for _, path := range []string{folder, paths.Attachments} {
-					setRights(t, path, allRights)
+					disktest.SetRights(t, path, disktest.AllRights)
 				}
 				original := openJournal(t, paths, sampleKey)
 				want := damageOf(original)

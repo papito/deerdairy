@@ -1,6 +1,6 @@
 //go:build !windows
 
-package securestore
+package disktest
 
 import (
 	"os"
@@ -11,9 +11,9 @@ import (
 	"testing"
 )
 
-const errDiskFull = syscall.ENOSPC
+const ErrFull = syscall.ENOSPC
 
-func shareWithEveryone(t *testing.T, folder string) {
+func ShareWithEveryone(t *testing.T, folder string) {
 	t.Helper()
 	if err := os.Chmod(folder, 0o777); err != nil {
 		t.Fatal(err)
@@ -23,7 +23,7 @@ func shareWithEveryone(t *testing.T, folder string) {
 	}
 }
 
-func checkOnlyForUser(t *testing.T, path string) {
+func CheckOnlyForUser(t *testing.T, path string) {
 	t.Helper()
 	info, err := os.Stat(path)
 	if err != nil {
@@ -40,9 +40,9 @@ func checkOnlyForUser(t *testing.T, path string) {
 	}
 }
 
-func setRights(t *testing.T, path string, allowed rights) {
+func SetRights(t *testing.T, path string, allowed Rights) {
 	t.Helper()
-	if err := os.Chmod(path, map[rights]os.FileMode{allRights: 0o700, readingOnly: 0o500, noRights: 0}[allowed]); err != nil {
+	if err := os.Chmod(path, map[Rights]os.FileMode{AllRights: 0o700, ReadingOnly: 0o500, NoRights: 0}[allowed]); err != nil {
 		t.Fatal(err)
 	}
 }
