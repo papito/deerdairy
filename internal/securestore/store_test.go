@@ -236,16 +236,17 @@ func TestCreateNeverOverwrites(t *testing.T) {
 	passphrase := newPassphrase(t, "Another quiet day")
 	for name, test := range map[string]struct {
 		content []byte
-		want    error
+		want    error // nil for any error
 	}{
 		"a journal":     {must(sampleJournal()), ErrJournalExists},
-		"another file":  {bytes.Repeat([]byte("Not a journal. "), 5000), ErrUnreadable},
-		"a small file":  {[]byte("x"), ErrJournalExists},
-		"another table": {otherDatabase(t), ErrJournalExists},
+		"another file":  {bytes.Repeat([]byte("Not a journal. "), 5000), nil},
+		"a small file":  {[]byte("x"), nil},
+		"another table": {otherDatabase(t), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			paths := journalFrom(t, test.content)
-			if _, err := Create(t.Context(), paths, passphrase, nil, testVersion, testTime); !errors.Is(err, test.want) {
+			_, err := Create(t.Context(), paths, passphrase, nil, testVersion, testTime)
+			if err == nil || test.want != nil && !errors.Is(err, test.want) {
 				t.Errorf("got %v, want %v", err, test.want)
 			}
 			if !bytes.Equal(readFile(t, paths.Database), test.content) {

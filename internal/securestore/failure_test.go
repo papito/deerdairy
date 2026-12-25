@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -55,20 +56,35 @@ func TestSaveWithoutPermission(t *testing.T) {
 			save(t, store, id, "before")
 			before := everything(t, store)
 
-			folder := filepath.Dir(paths.Database)
+			set := func(allowed rights) {
+				setRights(t, filepath.Dir(paths.Database), allowed)
+				// Windows does not pass new rights on to a file that is open.
+				if file := paths.Database + "-journal"; exists(t, file) {
+					setRights(t, file, allowed)
+				}
+			}
 			doAtSteps(t, func(step int) {
 				if step == forbidAt {
-					setRights(t, folder, readingOnly)
+					set(readingOnly)
 				}
 			})
 			err := store.Update(t.Context(), testTime, func(tx *Tx) error { return tx.Put(id, "", quoted("after")) })
-			setRights(t, folder, allRights)
+			set(allRights)
 			if !errors.Is(err, ErrNoPermission) {
 				t.Errorf("got %v", err)
 			}
 			checkUnchanged(t, paths, store, before)
 		})
 	}
+}
+
+func exists(t *testing.T, path string) bool {
+	t.Helper()
+	_, err := os.Stat(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return err == nil
 }
 
 func TestOpeningWithoutPermission(t *testing.T) {
