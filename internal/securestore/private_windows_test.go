@@ -18,7 +18,26 @@ func shareWithEveryone(t *testing.T, folder string) {
 
 func setRights(t *testing.T, path string, allowed rights) {
 	t.Helper()
+	obeyAccessLists(t)
 	if err := setAccess(path, map[rights]string{allRights: "FA", readingOnly: "FRFX", noRights: "RC"}[allowed], everyone); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Git Bash, which runs the tests in CI, gives administrators' programs a privilege that lets them delete
+// files whatever the access list says. The app does not have it when it is started normally.
+func obeyAccessLists(t *testing.T) {
+	t.Helper()
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES, &token); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = token.Close() }()
+	disabled := windows.Tokenprivileges{PrivilegeCount: 1}
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeRestorePrivilege"), &disabled.Privileges[0].Luid); err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.AdjustTokenPrivileges(token, false, &disabled, 0, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }
