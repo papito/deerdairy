@@ -28,8 +28,8 @@ func SetRights(t *testing.T, path string, allowed Rights) {
 	}
 }
 
-// Git Bash, which runs the tests in CI, gives administrators' programs a privilege that lets them delete
-// files whatever the access list says. The app does not have it when it is started normally.
+// Git Bash, which runs the tests in CI, gives administrators' programs privileges that let them read and delete
+// files whatever the access list says. The app does not have them when it is started normally.
 func obeyAccessLists(t *testing.T) {
 	t.Helper()
 	var token windows.Token
@@ -37,12 +37,14 @@ func obeyAccessLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = token.Close() }()
-	disabled := windows.Tokenprivileges{PrivilegeCount: 1}
-	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeRestorePrivilege"), &disabled.Privileges[0].Luid); err != nil {
-		t.Fatal(err)
-	}
-	if err := windows.AdjustTokenPrivileges(token, false, &disabled, 0, nil, nil); err != nil {
-		t.Fatal(err)
+	for _, privilege := range []string{"SeBackupPrivilege", "SeRestorePrivilege"} {
+		disabled := windows.Tokenprivileges{PrivilegeCount: 1}
+		if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(privilege), &disabled.Privileges[0].Luid); err != nil {
+			t.Fatal(err)
+		}
+		if err := windows.AdjustTokenPrivileges(token, false, &disabled, 0, nil, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

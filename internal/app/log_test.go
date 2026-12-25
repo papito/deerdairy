@@ -241,15 +241,16 @@ func TestLogKeepsTheNewestMessagesInThreeFiles(t *testing.T) {
 func TestMessagesAreWrittenOnceTheFolderCanBeUsedAgain(t *testing.T) {
 	log, folder := app.StartLog(slog.LevelInfo), t.TempDir()
 	disktest.SetRights(t, folder, disktest.ReadingOnly)
-	obstacle := filepath.Join(folder, "logs")
-	err := log.Open(obstacle)
+	logs := filepath.Join(folder, "logs")
+	err := log.Open(logs)
+	t.Cleanup(func() { _ = log.Close() })
 	slog.Info("meanwhile")
 	disktest.SetRights(t, folder, disktest.AllRights)
 	if err == nil {
 		t.Error("opened a log in a read-only folder")
 	}
 	slog.Info("later")
-	if got := messages(t, obstacle); !slices.Equal(got, []string{"meanwhile", "later"}) {
+	if got := messages(t, logs); !slices.Equal(got, []string{"meanwhile", "later"}) {
 		t.Errorf("logged %q", got)
 	}
 }
