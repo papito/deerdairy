@@ -297,6 +297,7 @@ func TestReadingACopyChangesNothing(t *testing.T) {
 		"without its top":          `DELETE FROM top`,
 		"with a damaged thumbnail": `UPDATE records SET data = x'00' WHERE substr(id, 1, 2) = x'0801'`,
 		"with a stray row":         `INSERT INTO records VALUES (x'00', x'00')`,
+		"with a broken database":   `PRAGMA secure_delete = ON; DELETE FROM records WHERE substr(id, 1, 2) = x'0901';` + losing("records", 1),
 	} {
 		for _, rights := range []rights{allRights, readingOnly} {
 			t.Run(fmt.Sprint(name, ", rights ", rights), func(t *testing.T) {
@@ -353,12 +354,29 @@ func TestReadingACopyChangesNothing(t *testing.T) {
 	}
 }
 
-func TestCopyThatCannotBeOpenedIsLeftAsItIs(t *testing.T) {
-	changeHeader := func(position int, value byte) func(*testing.T, Paths) {
-		return func(t *testing.T, paths Paths) {
-			changeFile(t, paths.Database, func(content []byte) []byte { content[position] = value; return content })
+// interruptedSave returns a database in the middle of a save, and the file that SQLite needs to undo that save. The
+// save replaces so much that SQLite changes the database before the commit.
+func interruptedSave(t *testing.T) (database, rollbackJournal []byte) {
+	t.Helper()
+	paths := newJournal(t)
+	store := openJournal(t, paths, sampleKey)
+	for range 2 {
+		if err := store.Update(t.Context(), testTime, func(tx *Tx) error {
+			for number := range 5 {
+				if err := tx.Put(largeRecord(number), "", largeContent(number)); err != nil {
+					return err
+				}
+			}
+			database, rollbackJournal = readFile(t, paths.Database), readFile(t, paths.Database+"-journal")
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
 	}
+	return database, rollbackJournal
+}
+
+func TestCopyThatCannotBeOpenedIsLeftAsItIs(t *testing.T) {
 	for name, test := range map[string]struct {
 		change func(t *testing.T, paths Paths)
 		want   error
@@ -369,26 +387,15 @@ func TestCopyThatCannotBeOpenedIsLeftAsItIs(t *testing.T) {
 			changeFile(t, paths.Database, func(content []byte) []byte { return content[:19] })
 		}, ErrUnreadable},
 		// SQLite would make more files next to it.
-		"marked as using a write-ahead log": {func(t *testing.T, paths Paths) { changeHeader(18, 2)(t, paths); changeHeader(19, 2)(t, paths) }, ErrUnreadable},
-		"marked as read-only for SQLite":    {changeHeader(18, 3), ErrUnreadable},
+		"marked as using a write-ahead log": {func(t *testing.T, paths Paths) {
+			changeFile(t, paths.Database, func(content []byte) []byte { content[18], content[19] = 2, 2; return content })
+		}, ErrUnreadable},
 		"both key slots damaged": {func(t *testing.T, paths Paths) {
 			changeDatabase(t, paths, `UPDATE keys_a SET body = x''; UPDATE keys_b SET body = x''`)
 		}, ErrKeySlotsDamaged},
 		"taken in the middle of a save": {func(t *testing.T, paths Paths) {
-			source := newJournal(t)
-			if err := openJournal(t, source, sampleKey).Update(t.Context(), testTime, func(tx *Tx) error {
-				for number := range 5 {
-					if err := tx.Put(NewID(), "", largeContent(number)); err != nil {
-						return err
-					}
-				}
-				for _, suffix := range []string{"", "-journal"} {
-					if err := os.WriteFile(paths.Database+suffix, readFile(t, source.Database+suffix), 0o600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				return nil
-			}); err != nil {
+			database, rollbackJournal := interruptedSave(t)
+			if err := errors.Join(os.WriteFile(paths.Database, database, 0o600), os.WriteFile(paths.Database+"-journal", rollbackJournal, 0o600)); err != nil {
 				t.Fatal(err)
 			}
 		}, ErrUnreadable},

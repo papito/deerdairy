@@ -35,7 +35,7 @@ func setAccess(folder, rights, user string) error {
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, list, nil)
 }
 
-// moveFile renames a file. Afterwards, a power cut cannot undo this.
+// moveFile renames a file. It replaces a file that already has the new name.
 func moveFile(from, to string) error {
 	old, err := windows.UTF16PtrFromString(from)
 	if err != nil {
@@ -45,7 +45,7 @@ func moveFile(from, to string) error {
 	if err != nil {
 		return err
 	}
-	return windows.MoveFileEx(old, new, windows.MOVEFILE_WRITE_THROUGH)
+	return windows.MoveFileEx(old, new, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 }
 
 // flushFolder does nothing, because Windows has no way to flush a folder. The order of changes is safe

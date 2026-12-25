@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"iter"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,6 +45,7 @@ type Store struct {
 	folder   string // where the files are
 	readOnly bool   // for a copy
 	db       *sql.DB
+	broken   *brokenFile // if this is not nil, db is a copy in memory of what could be read
 
 	opened
 	// unsure is a state that may have been saved, because SQLite failed while finishing the save.
@@ -98,12 +98,7 @@ func create(ctx context.Context, paths Paths, slot keySlot, summaryKey key, now 
 		}
 		atStep()
 	}
-	// SQLite would create a file that others can read, so an empty private one is created first.
-	file, err := os.OpenFile(paths.Database, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
-	if err == nil {
-		err = file.Close()
-	}
-	if err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := createEmpty(paths.Database); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	atStep()
@@ -146,10 +141,14 @@ func create(ctx context.Context, paths Paths, slot keySlot, summaryKey key, now 
 
 // Open unlocks a journal with its passphrase or recovery key. It checks every record, and whether every file is
 // there and has the right size. It also removes files that were not completely written because the app was stopped.
+//
+// It returns ErrUnreadable only if SQLite cannot even read which tables the database has. If any other part of the
+// database is broken, it opens with what can still be read, and Damage lists PartDatabase.
 func Open(ctx context.Context, paths Paths, secret Secret) (*Store, error) {
 	s, err := load(ctx, paths, false, secret.unlocker())
 	if err == nil {
 		removeTemporaryFiles(paths.Attachments)
+		removeNewFile(paths.Database)
 	}
 	return s, err
 }
@@ -191,21 +190,15 @@ func load(ctx context.Context, paths Paths, readOnly bool, unlock func(keySlot) 
 	if err != nil {
 		return nil, err
 	}
+	s := &Store{path: paths.Database, folder: paths.Attachments, readOnly: readOnly, db: db, waiting: make(map[ID]bool)}
 	defer func() {
 		if err != nil {
-			_ = db.Close()
+			_ = s.db.Close()
 		}
 	}()
-
-	s := &Store{path: paths.Database, folder: paths.Attachments, readOnly: readOnly, db: db, waiting: make(map[ID]bool)}
 	onlyKeySlot, err := s.read(ctx, unlock)
 	if err != nil {
 		return nil, err
-	}
-	if !readOnly {
-		if err := checkWriteVersion(ctx, db, paths.Database); err != nil {
-			return nil, err
-		}
 	}
 	slog.Info(event, "records", s.summary.count(typeRecord), "files", s.summary.count(typeFile), "took", time.Since(start))
 	if damage := slices.Concat(s.Damage(), s.ReplaceableDamage()); damage != nil {
@@ -226,59 +219,48 @@ func load(ctx context.Context, paths Paths, readOnly bool, unlock func(keySlot) 
 // read reports whether the only damage is one key slot, and the other one is known to be current.
 func (s *Store) read(ctx context.Context, unlock func(keySlot) (key, error)) (onlyKeySlot bool, err error) {
 	// One transaction shows the journal as it is at one moment, even if another program is saving.
-	db, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = db.Rollback() }()
-	slots, err := readKeySlots(ctx, db, s.path)
+	defer func() { _ = tx.Rollback() }()
+	slots, err := readKeySlots(ctx, tx, s.path)
 	if err != nil {
 		return false, err
 	}
-	if err := checkStructure(ctx, db); err != nil {
+	broken, err := isBroken(ctx, tx)
+	if err != nil {
 		return false, err
 	}
-	if err := s.unlock(ctx, db, slots, unlock); err != nil {
-		return false, err
+	unlocked, failure := slots.unlock(unlock)
+	if unlocked == nil {
+		return false, failure
 	}
-
-	intact := s.summary.damageCount() == 0 && s.slotIsCurrent()
-	s.checkKeySlots(slots)
-	return intact && s.summary.damageCount() > 0, nil
-}
-
-// unlock tries both key slots if they differ. One could be from an older copy of the journal, and open with an
-// old passphrase.
-func (s *Store) unlock(ctx context.Context, db querier, slots keySlots, unlock func(keySlot) (key, error)) error {
-	failure := ErrKeySlotsDamaged
-	for i, slot := range slots {
-		if slot.problem != "" || i == 1 && slots.same() {
-			continue
+	var db querier = tx
+	if broken {
+		if err := errors.Join(tx.Rollback(), s.rescue(ctx, unlocked)); err != nil {
+			return false, err
 		}
-		master, err := unlock(slot)
-		if errors.Is(err, ErrWrongSecret) {
-			failure = err
-			continue
-		} else if errors.Is(err, ErrDamaged) {
-			continue
-		} else if err != nil {
-			return err
-		}
-		found, err := slot.unlockedBy(master)
-		if err != nil {
-			continue
-		}
+		db = s.db
+	}
+	for _, found := range unlocked {
 		if found.summary, err = check(ctx, db, s.folder, found.recordKey, found.summaryKey); err != nil {
-			return err
+			return false, err
 		}
 		if found.summary != nil && (s.summary == nil || found.isNewerThan(s.opened)) {
 			s.opened = found
 		}
 	}
 	if s.summary == nil {
-		return failure
+		return false, failure
 	}
-	return nil
+	if s.broken != nil {
+		s.summary.report(PartDatabase, s.broken.problem())
+	}
+
+	intact := s.summary.damageCount() == 0 && s.slotIsCurrent()
+	s.checkKeySlots(slots)
+	return intact && s.summary.damageCount() > 0, nil
 }
 
 // isNewerThan compares what the two key slots give access to. After a change of the passphrase or recovery key, an old

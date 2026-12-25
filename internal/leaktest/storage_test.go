@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -31,8 +32,8 @@ func TestNothingReadableReachesTheDisk(t *testing.T) {
 			t.Errorf("readable: %s", place)
 		}
 		files := strings.Join(slices.Sorted(maps.Keys(searched)), "\n")
-		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", ".tmp", "copy/journal.db"} {
-			if !strings.Contains(files, name) {
+		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", "journal/journal.db.tmp", "attachments/[0-9a-f]+.tmp", "copy/journal.db"} {
+			if !regexp.MustCompile(name).MatchString(files) {
 				t.Errorf("%s was not searched. These files were:\n%s", name, files)
 			}
 		}
@@ -181,6 +182,20 @@ func useStorage(t *testing.T, folder string) {
 	readAll(store)
 	must(store.CheckFiles(ctx, securestore.ID{}, func(securestore.ID, *securestore.Damage) {}), store.RemoveUnusedFiles(ctx))
 	must(save(func(tx *securestore.Tx) error { return errors.Join(tx.Delete(record), tx.Delete(photo)) }), store.Close())
+
+	overwrite(t, paths.Database, make([]byte, 4096), func(int64) int64 { return 5 * 32768 }) // the first page of the records
+	store, err = securestore.Open(ctx, paths, passphrase("second"))
+	must(err)
+	if found := store.Damage(); len(found) == 0 || found[0].Part != securestore.PartDatabase {
+		t.Fatalf("got %d damaged parts, want a broken database", len(found))
+	}
+	must(store.Repair(ctx, func(tx *securestore.Tx) error {
+		err := tx.Put(record, text, content(long))
+		awaitSearch(t, folder)
+		return err
+	}))
+	readAll(store)
+	must(store.Close())
 }
 
 type atEnd func() error
@@ -190,18 +205,26 @@ func (end atEnd) Read([]byte) (int, error) { return 0, end() }
 // damage overwrites part of a long record and deletes a long file.
 func damage(t *testing.T, paths securestore.Paths) {
 	t.Helper()
-	database, err := os.OpenFile(paths.Database, os.O_RDWR, 0)
+	// This avoids the start of a page, where damage would break the database itself.
+	overwrite(t, paths.Database, []byte("damage"), func(size int64) int64 { return size/2 + 1000 })
+	files, err := filepath.Glob(filepath.Join(paths.Attachments, "*"))
+	if err := errors.Join(err, os.Remove(files[0])); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func overwrite(t *testing.T, path string, data []byte, position func(size int64) int64) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := database.Stat()
+	info, err := file.Stat()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// This avoids the start of a page, where damage would stop SQLite from reading the database at all.
-	_, err = database.WriteAt([]byte("damage"), info.Size()/2+1000)
-	files, globErr := filepath.Glob(filepath.Join(paths.Attachments, "*"))
-	if err := errors.Join(err, database.Close(), globErr, os.Remove(files[0])); err != nil {
+	_, err = file.WriteAt(data, position(info.Size()))
+	if err := errors.Join(err, file.Close()); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -173,34 +173,38 @@ func TestFailedRepairLeavesTheDamage(t *testing.T) {
 			return store.Repair(ctx, func(tx *Tx) error { defer cancel(); return repair(tx) })
 		}, context.Canceled},
 		"the disk is full": {func(ctx context.Context, _ context.CancelFunc, store *Store) error {
-			if _, err := store.db.Exec(`PRAGMA max_page_count = 1`); err != nil {
-				return err
-			}
 			defer func() { _, _ = store.db.Exec(`PRAGMA max_page_count = 1000000`) }()
 			return store.Repair(ctx, func(tx *Tx) error {
-				return errors.Join(repair(tx), tx.Put(NewID(), "", quoted(fmt.Sprintf("%0300000d", 0))))
+				_, err := tx.db.Exec(`PRAGMA max_page_count = 1`)
+				return errors.Join(err, repair(tx), tx.Put(NewID(), "", quoted(fmt.Sprintf("%0300000d", 0))))
 			})
 		}, ErrDiskFull},
 	} {
-		t.Run(name, func(t *testing.T) {
-			paths := damagedJournal(t, false)
-			store := openJournal(t, paths, sampleKey)
-			damage, before, content := damageOf(store), everything(t, store), readFile(t, paths.Database)
+		for _, broken := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, broken database: %v", name, broken), func(t *testing.T) {
+				paths := damagedJournal(t, false)
+				if broken {
+					changeDatabase(t, paths, losing("records", 1))
+				}
+				store := openJournal(t, paths, sampleKey)
+				damage, before, content := damageOf(store), everything(t, store), readFile(t, paths.Database)
 
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			if err := test.run(ctx, cancel, store); !errors.Is(err, test.want) {
-				t.Errorf("got %v, want %v", err, test.want)
-			}
-			if got := damageOf(store); !slices.Equal(got, damage) || !maps.Equal(everything(t, store), before) {
-				t.Errorf("damage %q, want %q", got, damage)
-			}
-			if string(readFile(t, paths.Database)) != string(content) {
-				t.Error("the journal was changed")
-			}
-			closeStore(t, store)
-			checkRepairs(t, paths)
-		})
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if err := test.run(ctx, cancel, store); !errors.Is(err, test.want) {
+					t.Errorf("got %v, want %v", err, test.want)
+				}
+				if got := damageOf(store); !slices.Equal(got, damage) || !maps.Equal(everything(t, store), before) {
+					t.Errorf("damage %q, want %q", got, damage)
+				}
+				if string(readFile(t, paths.Database)) != string(content) {
+					t.Error("the journal was changed")
+				}
+				checkFolder(t, paths)
+				closeStore(t, store)
+				checkRepairs(t, paths)
+			})
+		}
 	}
 }
 

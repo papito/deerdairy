@@ -294,6 +294,44 @@ func TestRepairStoppedAtAnyStepIsKeptCompletelyOrNotAtAll(t *testing.T) {
 		})
 }
 
+func TestRepairOfABrokenDatabaseStoppedAtAnyStep(t *testing.T) {
+	broken := sync.OnceValue(func() Paths {
+		paths := journalWithFiles(t)
+		changeDatabase(t, paths, `PRAGMA secure_delete = ON; UPDATE records SET data = x'' WHERE substr(id, 1, 2) = x'0702';`+losing("records", 1))
+		return paths
+	})
+	stopAtEachStep(t,
+		func(t *testing.T) Paths { return copyOf(t, broken()) },
+		func(t *testing.T, paths Paths) {
+			store := openJournal(t, paths, sampleKey)
+			file := writeNewFile(t, store, otherPhoto, contentOfFile(otherPhoto))
+			if err := store.Repair(t.Context(), func(tx *Tx) error {
+				return errors.Join(tx.PutFile(file, ""), tx.Delete(photo), tx.Put(referringRecord, "", quoted("after")))
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		func(t *testing.T, paths Paths, finished bool) {
+			database := readFile(t, paths.Database)
+			store := openJournal(t, paths, sampleKey)
+			switch damage := damageOf(store); {
+			case damage == nil:
+				checkContent(t, store, otherPhoto, contentOfFile(otherPhoto))
+				if _, err := store.OpenFile(photo); !errors.Is(err, ErrNotFound) || text(t, store, referringRecord) != "after" {
+					t.Errorf("a deleted file: %v, a changed record: %q", err, text(t, store, referringRecord))
+				}
+			case finished || !slices.Equal(damage, []string{`database changed`, `file changed 0702 "another photo"`}):
+				t.Errorf("damage %q", damage)
+			default:
+				checkContent(t, store, photo, contentOfFile(photo))
+				if text(t, store, referringRecord) != "before" || !bytes.Equal(database, readFile(t, broken().Database)) {
+					t.Error("the broken database was changed")
+				}
+			}
+			checkFolder(t, paths)
+		})
+}
+
 func TestRestoringAKeySlotStoppedAtAnyStep(t *testing.T) {
 	stopAtEachStep(t,
 		func(t *testing.T) Paths {

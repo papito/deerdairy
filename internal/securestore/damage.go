@@ -32,6 +32,11 @@ const (
 	// change that, although the protected summary is then intact again.
 	PartSummary Part = "protected summary"
 	PartKeySlot Part = "key slot"
+	// PartDatabase means that the structure of the database file is broken, for example because the disk lost a part of
+	// it. What can still be read is as reliable as with any other damage: the protected summary shows if a record is
+	// missing or older, unless PartSummary is listed too. A repair writes everything to a new file and replaces the old
+	// one.
+	PartDatabase Part = "database"
 	// PartStray is something in the database that is not part of a journal. Every repair removes it.
 	PartStray Part = "stray row"
 )
@@ -43,7 +48,7 @@ const (
 	Missing    Problem = "missing"
 	Older      Problem = "older"      // replaced with an older version
 	Unexpected Problem = "unexpected" // for example a deleted record that was put back
-	Unreadable Problem = "unreadable" // the disk fails to read a file. Only CheckFiles finds this
+	Unreadable Problem = "unreadable" // the disk fails to read a part of the database or of a file. For files, only CheckFiles finds this
 )
 
 func logDamage(damage []Damage) {
@@ -53,7 +58,8 @@ func logDamage(damage []Damage) {
 	}
 	slog.Info("found damage", "records", counts[PartRecord], "files", counts[PartFile],
 		"replaceable files", counts[PartReplaceableFile], "summary", counts[PartSummary],
-		"key slots", counts[PartKeySlot], "stray rows", counts[PartStray], "older keys", counts[PartOlderKeys])
+		"key slots", counts[PartKeySlot], "stray rows", counts[PartStray], "older keys", counts[PartOlderKeys],
+		"database", counts[PartDatabase])
 }
 
 func (s *summary) report(part Part, problem Problem) {

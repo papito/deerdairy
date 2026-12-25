@@ -195,6 +195,30 @@ func (s keySlots) same() bool {
 	return bytes.Equal(s[0].checksum(), s[1].checksum())
 }
 
+// unlock tries both key slots if they differ. One could be from an older copy of the journal, and open with an old
+// passphrase. If neither opens, the error says why.
+func (s keySlots) unlock(unlock func(keySlot) (key, error)) (unlocked []opened, failure error) {
+	failure = ErrKeySlotsDamaged
+	for i, slot := range s {
+		if slot.problem != "" || i == 1 && s.same() {
+			continue
+		}
+		master, err := unlock(slot)
+		if errors.Is(err, ErrWrongSecret) {
+			failure = err
+			continue
+		} else if errors.Is(err, ErrDamaged) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		if found, err := slot.unlockedBy(master); err == nil {
+			unlocked = append(unlocked, found)
+		}
+	}
+	return unlocked, failure
+}
+
 // readKeySlots returns at least one key slot without a problem. It refuses a journal with a newer format,
 // whose tables can be different.
 func readKeySlots(ctx context.Context, db querier, path string) (slots keySlots, err error) {
@@ -208,7 +232,9 @@ func readKeySlots(ctx context.Context, db querier, path string) (slots keySlots,
 		return slots, ErrNotFound
 	}
 	for i, table := range []string{"keys_a", "keys_b"} {
-		if slots[i], err = readKeySlot(ctx, db, table); err != nil {
+		if slots[i], err = readKeySlot(ctx, db, table); isUnreadable(err) {
+			slots[i] = keySlot{problem: Changed}
+		} else if err != nil {
 			return slots, err
 		}
 	}

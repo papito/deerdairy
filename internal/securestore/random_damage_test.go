@@ -61,9 +61,10 @@ func TestDamageAnywhereInTheFileIsNoticedAndCanBeRepaired(t *testing.T) {
 			return fmt.Sprintf("bit %d of byte %d", bit, position)
 		},
 		func(database []byte) string {
-			start := anywhere() / 512 * 512
-			clear(database[start : start+512])
-			return fmt.Sprintf("512 bytes at %d erased", start)
+			size := []int{512, blockSize}[rand.IntN(2)]
+			start := anywhere() / size * size
+			clear(database[start : start+size])
+			return fmt.Sprintf("%d bytes at %d erased", size, start)
 		},
 		func(database []byte) string {
 			number := rand.IntN(len(files) - 1)
@@ -78,7 +79,7 @@ func TestDamageAnywhereInTheFileIsNoticedAndCanBeRepaired(t *testing.T) {
 			t.Parallel()
 			paths := journalFrom(t, database)
 			store, err := Open(t.Context(), paths, sampleKey)
-			if errors.Is(err, ErrUnreadable) {
+			if errors.Is(err, ErrUnreadable) && !bytes.Equal(database[:pageSize], current[:pageSize]) {
 				return
 			} else if err != nil {
 				t.Fatal(err)

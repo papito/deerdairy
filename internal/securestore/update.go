@@ -22,6 +22,8 @@ func (s *Store) Update(ctx context.Context, changedAt time.Time, change func(*Tx
 // Repair is Update for a damaged journal. A damaged record or file is repaired by putting or deleting it, and
 // otherwise stays as it is. Any other damage is always repaired. The function can also change intact records, for
 // example if they refer to a deleted one. A repair does not count as a change by the writer.
+//
+// If the damage includes PartDatabase, the disk needs space for a second database during the repair.
 func (s *Store) Repair(ctx context.Context, change func(*Tx) error) error {
 	return s.save(ctx, time.Time{}, true, change)
 }
@@ -34,9 +36,18 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 		return err
 	}
 
+	target := s.db
+	if repair && s.broken != nil {
+		defer removeNewFile(s.path)
+		var err error
+		if target, err = s.copyToNewFile(ctx); err != nil {
+			return s.explain(err)
+		}
+		defer func() { _ = target.Close() }()
+	}
 	// The context can stop each statement, but not the commit. Otherwise it would be harder to know whether
 	// the changes were saved.
-	db, err := s.db.BeginTx(context.WithoutCancel(ctx), nil)
+	db, err := target.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return s.explain(err)
 	}
@@ -71,7 +82,11 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 	if err := tx.summary.write(ctx, db, tx.summaryKey); err != nil {
 		return s.explain(err)
 	}
-	if err := db.Commit(); err == nil {
+	err = db.Commit()
+	if err == nil && target != s.db {
+		err = s.replaceDatabase(target)
+	}
+	if err == nil {
 		s.keep(tx.opened)
 	} else {
 		s.unsure = &tx.opened

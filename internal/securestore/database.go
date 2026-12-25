@@ -45,7 +45,7 @@ const settings = "&_txlock=immediate" +
 	"&_pragma=secure_delete(ON)" +
 	"&_pragma=temp_store(MEMORY)"
 
-func openDatabase(path string) (*sql.DB, error) { return connect(path, "rw") }
+func openDatabase(path string) (*sql.DB, error) { return openFile(path, "rw") }
 
 // openForReading makes sure that SQLite neither changes the database nor makes files next to it.
 func openForReading(path string) (*sql.DB, error) {
@@ -59,15 +59,17 @@ func openForReading(path string) (*sql.DB, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	// These two bytes say which features a program needs for writing and for reading. 2 means a write-ahead log, for
-	// which SQLite makes files even if it only reads. If forWriting is above 2, SQLite cannot write to the database.
-	if forWriting, forReading := header[18], header[19]; forWriting > 2 || forReading > 1 {
+	// This byte says which features a program needs for reading. 2 means a write-ahead log, for which SQLite makes files
+	// even if it only reads.
+	if header[19] > 1 {
 		return nil, ErrUnreadable
 	}
-	return connect(path, "ro")
+	return openFile(path, "ro")
 }
 
-func connect(path, mode string) (*sql.DB, error) {
+func openInMemory() (*sql.DB, error) { return connect("file::memory:?mode=memory" + settings) }
+
+func openFile(path, mode string) (*sql.DB, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
@@ -79,7 +81,11 @@ func connect(path, mode string) (*sql.DB, error) {
 	if !strings.HasPrefix(path, "/") { // C:/...
 		path = "/" + path
 	}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + settings}).String())
+	return connect((&url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + settings}).String())
+}
+
+func connect(url string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", url)
 	if err != nil {
 		return nil, err
 	}
@@ -87,36 +93,46 @@ func connect(path, mode string) (*sql.DB, error) {
 	return db, nil
 }
 
-// checkStructure does not look at the encrypted data. If the structure is broken, a save could overwrite records.
-func checkStructure(ctx context.Context, db querier) error {
+// isBroken does not look at the encrypted data. If the structure of a database is broken, a save could overwrite
+// records.
+func isBroken(ctx context.Context, db querier) (bool, error) {
 	var result string
-	if err := db.QueryRowContext(ctx, `PRAGMA integrity_check(1)`).Scan(&result); err != nil {
-		return err
+	err := db.QueryRowContext(ctx, `PRAGMA integrity_check(1)`).Scan(&result)
+	if isUnreadable(err) || err == nil && result != "ok" {
+		return true, nil
+	} else if err != nil {
+		return false, err
 	}
-	if result != "ok" {
-		return ErrUnreadable
-	}
-	return nil
+	// If this byte of the header is damaged, SQLite can still read everything, but refuses to write.
+	var refusesSaves bool
+	err = db.QueryRowContext(ctx, `SELECT substr(data, 19, 1) > x'02' FROM sqlite_dbpage WHERE pgno = 1`).Scan(&refusesSaves)
+	return refusesSaves, err
 }
 
-// checkWriteVersion notices a damaged file header that makes SQLite refuse every save, although it can still read
-// everything.
-func checkWriteVersion(ctx context.Context, db *sql.DB, path string) error {
-	conn, err := db.Conn(ctx)
+// isUnreadable tells whether SQLite cannot make sense of a database, or the disk fails to read it.
+func isUnreadable(err error) bool {
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+	switch sqliteErr.Code() {
+	case sqlite3.SQLITE_IOERR_READ, sqlite3.SQLITE_IOERR_SHORT_READ, sqlite3.SQLITE_IOERR_CORRUPTFS:
+		return true
+	}
+	switch sqliteErr.Code() & 0xff {
+	case sqlite3.SQLITE_ERROR, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
+		return true
+	}
+	return false
+}
+
+// createEmpty makes a file for a new database. SQLite itself would make one that others can read.
+func createEmpty(path string) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = conn.Close() }()
-	return conn.Raw(func(driver any) error {
-		readOnly, err := driver.(interface{ IsReadOnly(string) (bool, error) }).IsReadOnly("main")
-		if err != nil || !readOnly {
-			return err
-		}
-		if file, err := os.OpenFile(path, os.O_RDWR, 0); err == nil {
-			return errors.Join(ErrUnreadable, file.Close())
-		}
-		return nil // the file itself is read-only
-	})
+	return file.Close()
 }
 
 // isEmpty tells whether creating a journal stopped before anything was saved. SQLite must have read the
@@ -169,6 +185,9 @@ func explain(database string, readOnly bool, err error) error {
 	if sqliteErr.Code() == sqlite3.SQLITE_READONLY_DBMOVED {
 		return fmt.Errorf("%w: %w", ErrChangedElsewhere, err)
 	}
+	if isUnreadable(err) {
+		return fmt.Errorf("%w: %w", ErrUnreadable, err)
+	}
 	switch sqliteErr.Code() & 0xff {
 	case sqlite3.SQLITE_FULL:
 		return fmt.Errorf("%w: %w", ErrDiskFull, err)
@@ -189,8 +208,6 @@ func explain(database string, readOnly bool, err error) error {
 		if cause != nil {
 			return fmt.Errorf("%w: %w", cause, err)
 		}
-	case sqlite3.SQLITE_ERROR, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
-		return fmt.Errorf("%w: %w", ErrUnreadable, err)
 	}
 	return err
 }

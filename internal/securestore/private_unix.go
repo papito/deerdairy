@@ -35,14 +35,8 @@ func privateFolder(path string) error {
 	return nil
 }
 
-// moveFile renames a file. Afterwards, a power cut cannot undo this.
-func moveFile(from, to string) error {
-	if err := os.Rename(from, to); err != nil {
-		return err
-	}
-	atStep()
-	return flushFolder(filepath.Dir(to))
-}
+// moveFile renames a file. It replaces a file that already has the new name.
+func moveFile(from, to string) error { return os.Rename(from, to) }
 
 // flushFolder makes sure that a power cut cannot undo what was created, renamed or removed in a folder before. On
 // macOS, Sync also empties the drive's own cache.

@@ -134,6 +134,10 @@ func (s *Store) WriteFile(ctx context.Context, id ID, name, mediaType string, si
 		return nil, explainFileError(err)
 	}
 	atStep()
+	if err := flushFolder(s.folder); err != nil {
+		return nil, explainFileError(err)
+	}
+	atStep()
 	if err := s.stopped(ctx); err != nil {
 		return nil, err
 	}
@@ -255,7 +259,9 @@ func (s *Store) removeLeftFiles(files map[ID]bool) {
 // removeFile leaves a file that cannot be removed, for example because Windows does not allow it while
 // someone reads the file. RemoveUnusedFiles tries again.
 func removeFile(path string) {
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(path); errors.Is(err, fs.ErrNotExist) {
+		return
+	} else if err != nil {
 		slog.Debug("could not remove a file", "error", explainFileError(err))
 	}
 	atStep()

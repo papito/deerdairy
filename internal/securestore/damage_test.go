@@ -3,6 +3,7 @@ package securestore
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -36,6 +37,11 @@ func recordRows(t *testing.T, paths Paths) map[ID]string {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
+	return recordRowsIn(t, db)
+}
+
+func recordRowsIn(t *testing.T, db *sql.DB) map[ID]string {
+	t.Helper()
 	rows, err := db.Query(`SELECT id, data FROM records WHERE length(id) = 16`)
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +95,7 @@ func checkReadable(t *testing.T, store *Store, states ...map[ID]string) {
 func checkRepairs(t *testing.T, paths Paths) {
 	t.Helper()
 	store := openJournal(t, paths, sampleKey)
-	readable, rows := everything(t, store), recordRows(t, paths)
+	readable, rows := everything(t, store), recordRowsIn(t, store.db)
 	check := func(step string, damage []string) {
 		t.Helper()
 		for _, reopen := range []bool{true, false} {
@@ -136,6 +142,9 @@ func checkRepairs(t *testing.T, paths Paths) {
 }
 
 const lastByteChanged = `CAST(substr(data, 1, length(data) - 1) || iif(substr(data, -1) = x'00', x'01', x'00') AS BLOB)`
+
+// changedHeader needs the position of a byte in the header of the file and its new value.
+const changedHeader = `UPDATE sqlite_dbpage SET data = CAST(substr(data, 1, %[1]d) || %[2]s || substr(data, %[1]d + 2) AS BLOB) WHERE pgno = 1`
 
 func TestOpeningNamesDamage(t *testing.T) {
 	paths := newJournal(t)
@@ -205,6 +214,19 @@ func TestOpeningNamesDamage(t *testing.T) {
 		"a key slot removed and a record changed": {`DELETE FROM keys_b; UPDATE records SET data = x'' WHERE substr(id, 1, 2) = x'0701'`,
 			[]string{`key slot missing`, `record changed 0701 "first, new"`}},
 		"a key slot and the top changed": {`UPDATE keys_a SET body = x''; UPDATE top SET data = x''`, []string{`protected summary changed`, `key slot changed`}},
+
+		"the start of the records lost":                      {losing("records", 1), []string{`database changed`}},
+		"the start of the records lost and a record changed": {`PRAGMA secure_delete = ON; UPDATE records SET data = x'' WHERE substr(id, 1, 2) = x'0701';` + losing("records", 1), []string{`database changed`, `record changed 0701 "first, new"`}},
+		"the start of the groups lost":                       {losing("groups", 1), []string{`database changed`}},
+		"the start of the top lost":                          {losing("top", 1), []string{`database changed`}},
+		"the whole page of the records lost":                 {losing("records", wholePage), []string{`database changed`, `record missing 0701 "first, new"`, `record missing 0702 "second"`, `record missing 0801 "added"`}},
+		"the whole page of the groups lost":                  {losing("groups", wholePage), []string{`protected summary missing`, `database changed`}},
+		"the whole page of the top lost":                     {losing("top", wholePage), []string{`protected summary missing`, `database changed`}},
+		"the whole page of a key slot lost":                  {losing("keys_a", wholePage), []string{`database changed`, `key slot changed`}},
+		"the start of the top, the groups and the records lost, and a key slot changed": {`UPDATE keys_b SET body = x'';` + losing("top", 1) + losing("groups", 1) + losing("records", 1),
+			[]string{`database changed`, `key slot changed`}},
+		"a wrong number of unused pages":     {fmt.Sprintf(changedHeader, 39, `x'01'`), []string{`database changed`}},
+		"a newer version needed for writing": {fmt.Sprintf(changedHeader, 18, `x'03'`), []string{`database changed`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -624,25 +646,6 @@ func TestDatabaseThatCannotBeTrusted(t *testing.T) {
 			paths := newJournal(t)
 			changeDatabase(t, paths, change)
 			if _, err := Open(t.Context(), paths, sampleKey); !errors.Is(err, ErrUnreadable) {
-				t.Errorf("got %v", err)
-			}
-		})
-	}
-
-	// Everything could still be read, but saving would fail or could change the wrong records.
-	paths, first, second := newJournal(t), ID{7, 1}, ID{7, 2}
-	store := openJournal(t, paths, sampleKey)
-	save(t, store, first, "")
-	save(t, store, second, "")
-	closeStore(t, store)
-	for name, change := range map[string]func(database []byte) []byte{
-		"a wrong number of unused pages":       func(database []byte) []byte { database[39]++; return database },
-		"a newer version needed for writing":   func(database []byte) []byte { database[18] = 3; return database },
-		"two records with the same identifier": func(database []byte) []byte { return bytes.ReplaceAll(database, first[:], second[:]) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			database := change(readFile(t, paths.Database))
-			if _, err := Open(t.Context(), journalFrom(t, database), sampleKey); !errors.Is(err, ErrUnreadable) {
 				t.Errorf("got %v", err)
 			}
 		})
