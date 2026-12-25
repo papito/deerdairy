@@ -1,0 +1,54 @@
+name: CI
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "*.sum"
+
+      - name: Test
+        run: go test ./...
+
+      - name: Test with the race detector
+        if: runner.os == 'Linux'
+        run: go test -race ./...
+
+      - name: Lint
+        run: go tool -modfile=golangci-lint.mod golangci-lint run
+
+      - name: Check that a failing test is reported
+        run: |
+          printf 'package securestore\n\nimport "testing"\n\nfunc TestBroken(t *testing.T) { t.Fatal() }\n' > internal/securestore/broken_test.go
+          if out=$(go test ./... 2>&1); then echo "$out"; exit 1; fi
+          grep -e '--- FAIL: TestBroken' <<< "$out" || { echo "$out"; exit 1; }
+          rm internal/securestore/broken_test.go
+
+      - name: Check that forbidden imports are refused
+        run: |
+          mkdir -p internal/{leaf,stranger,web}
+          echo 'package leaf' > internal/leaf/leaf.go
+          echo 'package web' > internal/web/broken.go
+          printf 'package securestore\n\nimport _ "github.com/papito/deerdairy/internal/leaf"\n' > internal/securestore/broken.go
+          printf 'package stranger\n\nimport (\n\t_ "database/sql"\n\n\t_ "github.com/papito/deerdairy/internal/web"\n)\n' > internal/stranger/broken.go
+          if out=$(go tool -modfile=golangci-lint.mod golangci-lint run 2>&1); then echo "$out"; exit 1; fi
+          for rule in securestore sqlite web; do
+            grep -o "import .* is not allowed from list '$rule'" <<< "$out" || { echo "$out"; exit 1; }
+          done
+          rm -r internal/{leaf,stranger} internal/{securestore,web}/broken.go

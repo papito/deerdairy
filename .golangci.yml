@@ -1,0 +1,43 @@
+version: "2"
+
+linters:
+  enable:
+    - depguard
+    - errorlint
+    - nilerr
+    - rowserrcheck
+    - sqlclosecheck
+  settings:
+    depguard:
+      rules:
+        securestore:
+          list-mode: lax
+          files:
+            - "**/internal/securestore/**"
+          allow:
+            - github.com/papito/deerdairy/internal/securestore
+          deny:
+            - pkg: github.com/papito/deerdairy
+              desc: securestore uses no other package of the app
+        web:
+          files:
+            - "!**/cmd/deerdairy/**"
+            - "!**/internal/web/**"
+          deny:
+            - pkg: github.com/papito/deerdairy/internal/web
+              desc: only cmd/deerdairy uses web
+        sqlite:
+          files:
+            - "!**/internal/securestore/**"
+            - "!**/internal/journal/**"
+            - "!**/internal/backup/**"
+          deny:
+            # The driver registers itself for the whole program, so importing database/sql alone is enough to open a journal.
+            - pkg: database/sql
+              desc: only securestore, journal and backup use SQLite
+            - pkg: modernc.org/sqlite
+              desc: only securestore, journal and backup use SQLite
+
+formatters:
+  enable:
+    - gofmt
