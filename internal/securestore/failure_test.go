@@ -20,12 +20,7 @@ func TestSaveOnAFullDisk(t *testing.T) {
 	save(t, store, id, "before")
 	before := everything(t, store)
 
-	limit := func(pages int) {
-		if _, err := store.db.Exec(fmt.Sprintf(`PRAGMA max_page_count = %d`, pages)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	limit(1) // SQLite uses the current size instead, because the limit cannot be smaller
+	limitPages(t, store, 1) // SQLite uses the current size instead, because the limit cannot be smaller
 	if err := store.Update(t.Context(), testTime, func(tx *Tx) error {
 		if err := tx.Put(id, "", quoted("after")); err != nil {
 			return err
@@ -34,8 +29,15 @@ func TestSaveOnAFullDisk(t *testing.T) {
 	}); !errors.Is(err, ErrDiskFull) {
 		t.Errorf("got %v", err)
 	}
-	limit(1_000_000)
+	limitPages(t, store, 1_000_000)
 	checkUnchanged(t, paths, store, before)
+}
+
+func limitPages(t *testing.T, store *Store, count int) {
+	t.Helper()
+	if _, err := store.db.Exec(fmt.Sprintf(`PRAGMA max_page_count = %d`, count)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestFileOnAFullDisk(t *testing.T) {

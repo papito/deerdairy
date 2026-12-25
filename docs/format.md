@@ -345,7 +345,7 @@ The folder can contain files that no record refers to, for example because a sav
 
 ## Keys of older copies
 
-A change of the passphrase or recovery key makes a new master key. Everything in the database is encrypted again with the keys made from it, but the files in `attachments` stay the same. Copies of the journal from before the change, such as backups, still have the old master key, and open with the passphrase or recovery key from that time.
+A change of the passphrase or recovery key makes a new master key. Everything in the database is encrypted again with the keys made from it, and nothing encrypted with the old keys stays in the database file, not even in unused space. The files in `attachments` stay the same. Copies of the journal from before the change, such as backups, still have the old master key, and open with the passphrase or recovery key from that time.
 
 So that the journal can read its older copies, it keeps the old master keys in one row of `records`. This row is encrypted like the others and has the same fields. Its `type` is `older keys`, and its description is empty. If there are no old master keys, there is no such row. Its `content` has one field:
 

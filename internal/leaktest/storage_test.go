@@ -183,7 +183,7 @@ func useStorage(t *testing.T, folder string) {
 	must(store.CheckFiles(ctx, securestore.ID{}, func(securestore.ID, *securestore.Damage) {}), store.RemoveUnusedFiles(ctx))
 	must(save(func(tx *securestore.Tx) error { return errors.Join(tx.Delete(record), tx.Delete(photo)) }), store.Close())
 
-	overwrite(t, paths.Database, make([]byte, 4096), func(int64) int64 { return 5 * 32768 }) // the first page of the records
+	overwrite(t, paths.Database, make([]byte, 4096), func(int64) int64 { return 4 * 32768 }) // the first page of the groups
 	store, err = securestore.Open(ctx, paths, passphrase("second"))
 	must(err)
 	if found := store.Damage(); len(found) == 0 || found[0].Part != securestore.PartDatabase {

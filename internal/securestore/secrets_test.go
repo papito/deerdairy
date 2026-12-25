@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"runtime"
 	"slices"
@@ -214,54 +215,101 @@ func journalToChange(t *testing.T) (Paths, map[ID]string) {
 	return paths, want
 }
 
-func TestNothingOfTheOldKeysIsLeftInTheFile(t *testing.T) {
-	paths, want := journalToChange(t)
-	const window = 16
-	old := make(map[string]string)
-	remember := func(name string, data []byte) {
-		for start := 0; start+window <= len(data); start += window {
-			old[string(data[start:start+window])] = name
-		}
-	}
+// encryptedRows returns everything encrypted with the master key, and the parts of a key slot that change with it.
+func encryptedRows(t *testing.T, paths Paths) map[string][][]byte {
+	t.Helper()
 	db := must(openDatabase(paths.Database))
-	slots := must(readKeySlots(t.Context(), db, paths.Database))
-	remember("the master key locked with the passphrase", slots[0].byPassphrase)
-	remember("the master key locked with the recovery key", slots[0].byRecoveryKey)
-	remember("the body of a key slot", slots[0].body)
-	remember("the salt", fmt.Appendf(nil, "%x", slots[0].parsed.Salt))
-	remember("the top", must(sealedTop(t.Context(), db))[0])
-	groups, _, err := sealedGroups(t.Context(), db)
-	if err = errors.Join(err, db.Close()); err != nil {
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(t.Context(), `SELECT 'record', data FROM records
+		UNION ALL SELECT 'group', data FROM groups
+		UNION ALL SELECT 'top', data FROM top
+		UNION ALL SELECT 'key slot', by_passphrase FROM keys_a
+		UNION ALL SELECT 'key slot', by_recovery_key FROM keys_a
+		UNION ALL SELECT 'key slot', body FROM keys_a
+		UNION ALL SELECT 'key slot', checksum FROM keys_a
+		UNION ALL SELECT 'key slot', header ->> 'salt' FROM keys_a`)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for number, data := range groups {
-		remember(fmt.Sprint("group ", number), data)
+	defer func() { _ = rows.Close() }()
+	found := make(map[string][][]byte)
+	for rows.Next() {
+		var kind string
+		var data []byte
+		if err := rows.Scan(&kind, &data); err != nil {
+			t.Fatal(err)
+		}
+		found[kind] = append(found[kind], data)
 	}
-	for id, data := range recordRows(t, paths) {
-		remember("record "+id.String(), []byte(data))
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
-	search := func() map[string]bool {
-		found, content := make(map[string]bool), readFile(t, paths.Database)
+	return found
+}
+
+// SQLite leaves copies of rows in the unused space of its pages when it moves them. Someone with an old passphrase and
+// an old copy of the journal could decrypt the copies made with the old keys.
+func TestNothingOfTheOldKeysIsLeftInTheFile(t *testing.T) {
+	paths := newJournal(t)
+	store := openJournal(t, paths, sampleKey)
+	const window = 16
+	old := make(map[[window]byte]string)
+	remember := func() (stored map[string]int) {
+		stored = make(map[string]int)
+		for kind, rows := range encryptedRows(t, paths) {
+			for _, row := range rows {
+				for start := 0; start+window <= len(row); start += window {
+					old[[window]byte(row[start:])] = kind
+					stored[kind]++
+				}
+			}
+		}
+		return stored
+	}
+	search := func() map[string]int {
+		found, content := make(map[string]int), readFile(t, paths.Database)
 		for start := range len(content) - window + 1 {
-			if name, isOld := old[string(content[start:start+window])]; isOld {
-				found[name] = true
+			if kind, isOld := old[[window]byte(content[start:])]; isOld {
+				found[kind]++
 			}
 		}
 		return found
 	}
-	if found := search(); len(found) != 5+256+len(recordRows(t, paths)) {
-		t.Fatalf("found only %d of the old parts before the change", len(found))
-	}
 
-	store := openJournal(t, paths, sampleKey)
-	if err := replaceRecoveryKey(t.Context(), store, otherKey); err != nil {
-		t.Fatal(err)
+	random := rand.New(rand.NewPCG(1, 0))
+	var ids []ID
+	for _, recoveryKey := range []RecoveryKey{otherKey, sampleKey} {
+		var stored map[string]int
+		for range 20 {
+			for range 40 {
+				ids = append(ids, ID{byte(random.IntN(256)), byte(len(ids)), byte(len(ids) >> 8)})
+			}
+			if err := store.Update(t.Context(), testTime, func(tx *Tx) error {
+				for _, id := range append(ids[len(ids)-40:], ids[random.IntN(len(ids))]) {
+					if err := tx.Put(id, strings.Repeat("d", random.IntN(2000)), quoted(strings.Repeat("c", random.IntN(4000)))); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			stored = remember()
+		}
+		if found := search(); len(found) != len(stored) || found["record"] <= stored["record"] || found["group"] <= stored["group"] {
+			t.Fatalf("SQLite left too few copies for this test: found %v, stored %v", found, stored)
+		}
+		want := everything(t, store)
+		if err := replaceRecoveryKey(t.Context(), store, recoveryKey); err != nil {
+			t.Fatal(err)
+		}
+		if found := search(); len(found) > 0 {
+			t.Errorf("old encrypted data is still in the file, counted in parts of %d bytes: %v", window, found)
+		}
+		if !maps.Equal(everything(t, store), want) {
+			t.Error("the records changed")
+		}
 	}
-	closeStore(t, store)
-	if found := search(); len(found) > 0 {
-		t.Errorf("still in the file: %v", slices.Sorted(maps.Keys(found)))
-	}
-	checkWorkingKey(t, paths, "new", want)
 }
 
 func TestChangeOfSecretsStoppedAtAnyStep(t *testing.T) {
@@ -409,48 +457,29 @@ func TestSecretsChangeOneAfterTheOther(t *testing.T) {
 }
 
 func TestChangeOfSecretsOnAFullDisk(t *testing.T) {
-	paths, _ := journalToChange(t)
-	store := openJournal(t, paths, sampleKey)
-	// Each change adds a key of an older copy, so the changes soon need more space.
-	if err := store.save(t.Context(), time.Time{}, false, func(tx *Tx) error {
-		var keys []key
-		for range 110 {
-			keys = append(keys, newKey())
-		}
-		return tx.putOlderKeys(ID{}, keys)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`PRAGMA max_page_count = 1`); err != nil {
-		t.Fatal(err)
-	}
-	want, current := everything(t, store), sampleKey
-	for number := range 50 {
-		next := RecoveryKey{hide([16]byte{1, byte(number)})}
-		err := replaceRecoveryKey(t.Context(), store, next)
+	start, want := journalToChange(t)
+	for free := 0; ; free++ {
+		paths := copyOf(t, start)
+		store := openJournal(t, paths, sampleKey)
+		limitPages(t, store, len(readFile(t, paths.Database))/pageSize+free)
+		err := replaceRecoveryKey(t.Context(), store, otherKey)
 		if err == nil {
-			current = next
-			continue
+			checkWorkingKey(t, paths, "new", want)
+			if free == 0 {
+				t.Error("the disk was never full")
+			}
+			return
 		}
 		if !errors.Is(err, ErrDiskFull) {
-			t.Errorf("change %d: %v", number, err)
+			t.Errorf("with %d free pages: %v", free, err)
 		}
-		if _, err := store.db.Exec(`PRAGMA max_page_count = 1000000`); err != nil {
-			t.Fatal(err)
-		}
-		keys := map[string]RecoveryKey{"current": current, "next": next}
-		if got := workingKeys(t, paths, keys, want); !slices.Equal(got, []string{"current"}) {
-			t.Errorf("opened by the keys %q", got)
-		}
-		if err := replaceRecoveryKey(t.Context(), store, next); err != nil {
+		checkWorkingKey(t, paths, "old", want)
+		limitPages(t, store, 1_000_000)
+		if err := replaceRecoveryKey(t.Context(), store, otherKey); err != nil {
 			t.Errorf("with more space: %v", err)
 		}
-		if got := workingKeys(t, paths, keys, want); !slices.Equal(got, []string{"next"}) {
-			t.Errorf("with more space, opened by the keys %q", got)
-		}
-		return
+		checkWorkingKey(t, paths, "new", want)
 	}
-	t.Error("the disk was never full")
 }
 
 func TestChangeOfSecretsDoesNotHoldAllRecordsInMemory(t *testing.T) {

@@ -187,7 +187,7 @@ All but Argon2id come from Go's standard library.
 - A random master key encrypts everything. The passphrase and the recovery key each unlock it.
 - The passphrase is normalized (Unicode NFC) first. Argon2id settings below the fixed minimum or above a safe limit are refused.
 - Each encrypted piece is authenticated together with its kind and identifier, so it is refused if it is moved anywhere else.
-- Changing the passphrase or recovery key makes a new master key and re-encrypts every record in one transaction. The journal holds a public key made from the recovery key, so this works without the recovery key itself. See [ADR 0002](adr/0002-changing-a-secret-re-encrypts-the-journal.md).
+- Changing the passphrase or recovery key makes a new master key and re-encrypts every record in one transaction. Nothing encrypted with the old keys stays in the database file, not even in unused space. The journal holds a public key made from the recovery key, so this works without the recovery key itself. See [ADR 0002](adr/0002-changing-a-secret-re-encrypts-the-journal.md).
 - The keys of the journal's own older backups are kept, encrypted, for as long as those backups exist, so that repairs can use them.
 
 ### Attachments
@@ -452,7 +452,7 @@ Most tests are integration tests on a real journal in a temporary folder. All of
 - **Damage is noticed:** change, remove, swap and roll back every kind of record, group, key slot and attachment.
 - **Crashes lose nothing saved:** stop the program at each step of saving, merging tags, adding a file, changing the passphrase, upgrading, backing up and repairing. The journal opens in its old or new state, never in between.
 - **Failures are handled:** full disk, no permission, a backup folder that disappears, and damage found together with a waiting upgrade or a forgotten passphrase.
-- **Recovery works:** the recovery key opens the journal after a passphrase change, and old secrets do not open the current journal.
+- **Recovery works:** the recovery key opens the journal after a passphrase change, old secrets do not open the current journal, and nothing encrypted with old keys is left in it.
 - **Backups can be restored,** including on another operating system.
 - **The server refuses strangers:** wrong `Host`, other sites and ports, no session, used and expired tokens, a locked journal.
 - **The UI works** in Chromium, Firefox and WebKit under the real security policy, including pasted HTML with remote images and scripts. Accessibility checks and a test language for untranslated text run too.

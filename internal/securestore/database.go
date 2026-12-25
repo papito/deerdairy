@@ -29,8 +29,10 @@ var schema = []string{
 	`CREATE TABLE keys_b ` + keySlotColumns,
 	`CREATE TABLE top (data BLOB NOT NULL) STRICT`,
 	`CREATE TABLE groups (number INTEGER PRIMARY KEY, data BLOB NOT NULL) STRICT`,
-	`CREATE TABLE records (id BLOB PRIMARY KEY, data BLOB NOT NULL) STRICT, WITHOUT ROWID`,
+	recordsTable,
 }
+
+const recordsTable = `CREATE TABLE records (id BLOB PRIMARY KEY, data BLOB NOT NULL) STRICT, WITHOUT ROWID`
 
 const keySlotColumns = `(header TEXT NOT NULL, by_passphrase BLOB NOT NULL, by_recovery_key BLOB, body BLOB NOT NULL, checksum BLOB NOT NULL) STRICT`
 

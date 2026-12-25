@@ -11,8 +11,9 @@ import (
 // recovery key, and returns ErrWrongSecret if that is wrong. The recovery key stays the same. Older copies of the
 // journal still open with the old passphrase.
 //
-// This encrypts every record again, which can take several seconds. Damaged records of replaceable files are dropped.
-// If there is any other damage, ChangePassphrase returns ErrDamaged.
+// This encrypts every record again, which can take several seconds. Meanwhile, the disk needs free space for a second
+// copy of the database. Damaged records of replaceable files are dropped. If there is any other damage, ChangePassphrase
+// returns ErrDamaged.
 func (s *Store) ChangePassphrase(ctx context.Context, current Secret, passphrase Passphrase) error {
 	return s.changeSecrets(ctx, "changed the passphrase", current, passphrase, func(public publicKey) publicKey { return public })
 }
@@ -96,11 +97,21 @@ func (tx *Tx) changeMasterKey(settings argon2Settings, passphraseKey key, public
 	if err != nil {
 		return tx.fail(err)
 	}
+	// When SQLite moves rows to other pages, it can leave copies of them in the unused space of the old pages. It clears
+	// that space only when a whole table is emptied or dropped.
+	if _, err := tx.db.ExecContext(tx.ctx, `DELETE FROM groups; ALTER TABLE records RENAME TO old_records; `+recordsTable); err != nil {
+		return tx.fail(err)
+	}
+	atStep()
 	for number := range tx.summary.groups {
 		if err := tx.encryptGroup(byte(number), next.recordKey); err != nil {
 			return tx.fail(err)
 		}
 	}
+	if _, err := tx.db.ExecContext(tx.ctx, `DROP TABLE old_records`); err != nil {
+		return tx.fail(err)
+	}
+	atStep()
 	if err := slot.write(tx.ctx, tx.db); err != nil {
 		return tx.fail(err)
 	}
@@ -112,22 +123,21 @@ func (tx *Tx) changeMasterKey(settings argon2Settings, passphraseKey key, public
 	return tx.putOlderKeys(record, older)
 }
 
-// encryptGroup encrypts the records of a group with another key.
+// encryptGroup moves the records of a group to the new table and encrypts them with another key.
 func (tx *Tx) encryptGroup(number byte, k key) error {
-	rows, err := tx.reader().rows(tx.ctx, number)
-	if err != nil {
-		return err
-	}
 	for _, i := range *tx.summary.change(number) {
-		plaintext, err := tx.recordKey.open(recordPlace(i.ID), rows[i.ID])
-		if err != nil {
-			return ErrDamaged
-		}
-		sealed, err := k.sealChecked(recordPlace(i.ID), plaintext)
+		sealed, err := readData(tx.ctx, tx.db, `DELETE FROM old_records WHERE id = ? RETURNING data`, i.ID[:])
 		if err != nil {
 			return err
 		}
-		if _, err := tx.db.ExecContext(tx.ctx, `UPDATE records SET data = ? WHERE id = ?`, sealed, i.ID[:]); err != nil {
+		plaintext, err := tx.recordKey.open(recordPlace(i.ID), sealed)
+		if err != nil {
+			return ErrDamaged
+		}
+		if sealed, err = k.sealChecked(recordPlace(i.ID), plaintext); err != nil {
+			return err
+		}
+		if _, err := tx.db.ExecContext(tx.ctx, `INSERT INTO records (id, data) VALUES (?, ?)`, i.ID[:], sealed); err != nil {
 			return err
 		}
 		atStep()
