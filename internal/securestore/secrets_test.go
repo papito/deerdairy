@@ -9,12 +9,15 @@ import (
 	"maps"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/papito/deerdairy/internal/disk/disktest"
 )
 
 var (
@@ -107,9 +110,12 @@ func TestOnlyTheCurrentSecretsOpenTheJournal(t *testing.T) {
 					t.Errorf("has a recovery key: %v", got)
 				}
 				for _, recoveryKey := range []RecoveryKey{firstKey, secondKey} {
-					want := step.recoveryKey != nil && recoveryKey.value() == step.recoveryKey.value()
-					if got := store.IsRecoveryKey(recoveryKey); got != want {
-						t.Errorf("is the recovery key: %v, want %v", got, want)
+					var want error
+					if step.recoveryKey == nil || recoveryKey.value() != step.recoveryKey.value() {
+						want = ErrWrongSecret
+					}
+					if err := store.CheckSecret(t.Context(), recoveryKey); !errors.Is(err, want) {
+						t.Errorf("checked a recovery key: %v, want %v", err, want)
 					}
 				}
 			}
@@ -148,8 +154,8 @@ func TestChangingSecretsNeedsTheCurrentOne(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if !bytes.Equal(readFile(t, paths.Database), content) || !store.IsRecoveryKey(sampleKey) {
-		t.Error("something changed")
+	if err := store.CheckSecret(t.Context(), sampleKey); err != nil || !bytes.Equal(readFile(t, paths.Database), content) {
+		t.Errorf("something changed, and the recovery key gives %v", err)
 	}
 	checkUnchanged(t, paths, store, before)
 }
@@ -555,8 +561,10 @@ func TestChangeOfSecretsThatFailsAtTheEnd(t *testing.T) {
 				t.Errorf("reported as done: %v, error: %v", done, err)
 			}
 			letRead()
-			if got := store.IsRecoveryKey(bothTestKeys[test.wantKey]); !got {
-				t.Errorf("the open journal does not know that the %s key is the right one", test.wantKey)
+			for name, recoveryKey := range bothTestKeys {
+				if err := store.CheckSecret(t.Context(), recoveryKey); (err == nil) != (name == test.wantKey) {
+					t.Errorf("the open journal says about the %s key: %v", name, err)
+				}
 			}
 			checkWorkingKey(t, paths, test.wantKey, want)
 			checkContent(t, store, photo, contentOfFile(photo))
@@ -804,4 +812,119 @@ func TestChangesOfSecretsAreLogged(t *testing.T) {
 	}
 	checkLog(t, log, nil, []string{"quiet", sampleKey.Reveal(), store.JournalID().String(), paths.Database})
 	closeStore(t, store)
+}
+
+func TestSecretIsCheckedAgainstTheKeySlotsOnTheDisk(t *testing.T) {
+	passphrase := newPassphrase(t, "a quiet passphrase")
+	start := newJournal(t)
+	settings := newArgon2Settings()
+	passphraseKey, err := passphrase.key(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := []string{"keys_a", "keys_b"}
+	replaceKeySlots(t, start, both, masterKeyOf(t, start), settings, passphraseKey, testVersion)
+
+	// The checksum is right again after this change, as if the app had written a lock that does not open.
+	breakLock := func(t *testing.T, paths Paths, lock string, tables ...string) {
+		for _, table := range tables {
+			db, err := openDatabase(paths.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			slot, err := readKeySlot(t.Context(), db, table)
+			if err := errors.Join(err, db.Close()); err != nil {
+				t.Fatal(err)
+			}
+			locks := map[string][]byte{"by_passphrase": slot.byPassphrase, "by_recovery_key": slot.byRecoveryKey}
+			locks[lock][len(locks[lock])-1] ^= 1
+			changeDatabase(t, paths, `UPDATE `+table+` SET `+lock+` = ?, checksum = ?`, locks[lock], slot.checksum())
+		}
+	}
+	for name, test := range map[string]struct {
+		change                          func(t *testing.T, paths Paths)
+		wantPassphrase, wantRecoveryKey error
+		wantOther                       error // for a wrong passphrase or recovery key
+	}{
+		"intact": {func(*testing.T, Paths) {}, nil, nil, ErrWrongSecret},
+		"one damaged": {func(t *testing.T, paths Paths) {
+			changeDatabase(t, paths, `UPDATE keys_a SET checksum = x'00'`)
+		}, nil, nil, ErrWrongSecret},
+		"both damaged": {func(t *testing.T, paths Paths) {
+			changeDatabase(t, paths, `UPDATE keys_a SET checksum = x'00'; DELETE FROM keys_b`)
+		}, ErrKeySlotsDamaged, ErrKeySlotsDamaged, ErrKeySlotsDamaged},
+		"both changed without SQLite": {func(t *testing.T, paths Paths) {
+			changeFile(t, paths.Database, func(content []byte) []byte {
+				return bytes.ReplaceAll(content, []byte(`"passes":3`), []byte(`"passes":4`))
+			})
+		}, ErrKeySlotsDamaged, ErrKeySlotsDamaged, ErrKeySlotsDamaged},
+		"one lock for the recovery key broken": {func(t *testing.T, paths Paths) {
+			breakLock(t, paths, "by_recovery_key", "keys_a")
+		}, nil, nil, ErrWrongSecret},
+		"both locks for the recovery key broken": {func(t *testing.T, paths Paths) {
+			breakLock(t, paths, "by_recovery_key", both...)
+		}, ErrKeySlotsDamaged, ErrWrongSecret, ErrWrongSecret},
+		"both locks for the passphrase broken": {func(t *testing.T, paths Paths) {
+			breakLock(t, paths, "by_passphrase", both...)
+		}, ErrWrongSecret, ErrKeySlotsDamaged, ErrWrongSecret},
+		"both from another journal with the same secrets": {func(t *testing.T, paths Paths) {
+			replaceKeySlots(t, paths, both, newKey(), settings, passphraseKey, testVersion)
+		}, ErrKeySlotsDamaged, ErrKeySlotsDamaged, ErrWrongSecret},
+	} {
+		t.Run(name, func(t *testing.T) {
+			paths := copyOf(t, start)
+			store := openJournal(t, paths, sampleKey)
+			test.change(t, paths)
+			for _, check := range []struct {
+				name   string
+				secret Secret
+				want   error
+			}{
+				{"passphrase", passphrase, test.wantPassphrase},
+				{"recovery key", sampleKey, test.wantRecoveryKey},
+				{"wrong recovery key", NewRecoveryKey(), test.wantOther},
+				{"wrong passphrase", newPassphrase(t, "a loud passphrase"), test.wantOther},
+			} {
+				if err := store.CheckSecret(t.Context(), check.secret); !errors.Is(err, check.want) {
+					t.Errorf("%s: %v, want %v", check.name, err, check.want)
+				}
+			}
+		})
+	}
+}
+
+func TestSecretOfABrokenDatabaseCanBeChecked(t *testing.T) {
+	store := openJournal(t, brokenJournal(t), sampleKey)
+	if err := store.CheckSecret(t.Context(), sampleKey); err != nil || store.Damage() == nil {
+		t.Errorf("got %v, damage %q", err, damageOf(store))
+	}
+}
+
+func TestCheckOfASecretEndsWithTheJournal(t *testing.T) {
+	store := openJournal(t, newJournal(t), sampleKey)
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if err := store.CheckSecret(stopped, sampleKey); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped: %v", err)
+	}
+	closeStore(t, store)
+	if err := store.CheckSecret(t.Context(), sampleKey); !errors.Is(err, ErrClosed) {
+		t.Errorf("closed: %v", err)
+	}
+}
+
+func TestPanicWhileOpeningLeavesNothingOpen(t *testing.T) {
+	for name, paths := range map[string]Paths{"intact": newJournal(t), "broken": brokenJournal(t)} {
+		t.Run(name, func(t *testing.T) {
+			func() {
+				defer func() {
+					if recover() == nil {
+						t.Error("no panic")
+					}
+				}()
+				_, _ = Open(t.Context(), paths, RecoveryKey{})
+			}()
+			disktest.CheckNothingOpen(t, filepath.Dir(paths.Database))
+		})
+	}
 }

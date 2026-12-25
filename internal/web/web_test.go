@@ -2,7 +2,6 @@ package web
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -32,8 +31,12 @@ type server struct {
 	tab  secret
 
 	mu     sync.Mutex
-	clock  time.Time
-	opened []string // addresses
+	clock  time.Time     // for tokens and wrong tries
+	slept  time.Duration // how much the app's clock is ahead
+	opened []string      // addresses
+
+	stop  func()
+	ended <-chan struct{} // closed when the app has ended
 }
 
 func newServer(t *testing.T, prepare func(*Server)) *server {
@@ -43,7 +46,11 @@ func newServer(t *testing.T, prepare func(*Server)) *server {
 func newServerIn(t *testing.T, folder string, prepare func(*Server)) *server {
 	t.Helper()
 	s := &server{t: t, clock: time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)}
-	a, err := app.Start(folder)
+	a, err := app.Start(folder, func() time.Time {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return time.Now().Add(s.slept)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,15 +69,17 @@ func newServerIn(t *testing.T, folder string, prepare func(*Server)) *server {
 		prepare(s.Server)
 	}
 	ctx, stop := context.WithCancel(t.Context())
-	started, ended := make(chan struct{}), make(chan error, 1)
+	started, ended := make(chan struct{}), make(chan struct{})
+	s.stop, s.ended = stop, ended
 	go func() {
-		ended <- a.Run(ctx, s, s.tab, func() error { close(started); return nil })
+		defer close(ended)
+		if err := a.Run(ctx, s, s.tab, func() error { close(started); return nil }); err != nil {
+			t.Error(err)
+		}
 	}()
 	t.Cleanup(func() {
 		stop()
-		if err := <-ended; err != nil {
-			t.Error(err)
-		}
+		<-ended
 	})
 	<-started
 	return s
@@ -104,12 +113,17 @@ func (s *server) lastToken() secret {
 
 func (s *server) startSession() secret {
 	s.t.Helper()
-	status, body := s.send("POST", "/api/session", s.openTab(), "")
+	return s.getSecret("/api/session", s.openTab(), "")
+}
+
+func (s *server) getSecret(path string, secret secret, body string) secret {
+	s.t.Helper()
+	status, content := s.send("POST", path, secret, body)
 	var answer struct {
 		Secret string `json:"secret"`
 	}
-	if err := json.Unmarshal([]byte(body), &answer); status != http.StatusOK || err != nil || len(answer.Secret) != 43 {
-		s.t.Fatalf("got status %d and %q", status, body)
+	if err := json.Unmarshal([]byte(content), &answer); status != http.StatusOK || err != nil || len(answer.Secret) != 43 {
+		s.t.Fatalf("got status %d and %q", status, content)
 	}
 	return securestore.Hide(answer.Secret)
 }
@@ -151,6 +165,23 @@ func (s *server) sendRaw(start string, headers []string, body string) (*http.Res
 		s.t.Errorf("%s: %v", start, err)
 	}
 	return response, string(answer)
+}
+
+// captureLog uses the app's log, and returns a function that returns what was logged so far.
+func captureLog(t *testing.T) func() string {
+	t.Helper()
+	log, folder := app.StartLog(slog.LevelDebug), t.TempDir()
+	if err := log.Open(folder); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	return func() string {
+		content, err := os.ReadFile(filepath.Join(folder, "000001.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(content)
+	}
 }
 
 func checkHeaders(t *testing.T, response *http.Response) {
@@ -360,9 +391,9 @@ func TestEveryRouteAcceptsOnlyTheRightSecret(t *testing.T) {
 		s.setRoutes(routes)
 	})
 	first := s.sessions.start()
-	handles := []*app.Handle{new(app.Handle), new(app.Handle)}
-	ended, open := s.sessions.unlock(handles[0]), s.sessions.unlock(handles[1])
-	handles[0].End()
+	ended := s.sessions.unlock(s.createJournal())
+	s.app.Lock(app.ReasonLock)
+	open := s.sessions.unlock(s.unlock())
 
 	secrets := map[string]struct {
 		get    func() secret
@@ -399,7 +430,10 @@ func TestEveryRouteAcceptsOnlyTheRightSecret(t *testing.T) {
 
 // Add a new route here only if a locked session may use it.
 func TestWhatALockedSessionCanDo(t *testing.T) {
-	want := []string{"GET /api/state"}
+	want := []string{
+		"GET /api/state", "POST /api/contact", "POST /api/events", "POST /api/goodbye",
+		"POST /api/journal", "POST /api/quit", "POST /api/unlock",
+	}
 	var got []string
 	for _, route := range newServer(t, nil).routes() {
 		if route.guard.access == session {
@@ -429,18 +463,18 @@ func TestLockingEndsOnlyTheSecondSecrets(t *testing.T) {
 			t.Errorf("status %d, want %d, %q", status, want, body)
 		}
 	}
-	before := new(app.Handle)
+	before := s.createJournal()
 	// A duplicated tab has the same first secret, and is unlocked on its own.
 	tab, duplicate := s.sessions.unlock(before), s.sessions.unlock(before)
 	check(tab, http.StatusOK)
 	check(duplicate, http.StatusOK)
 
-	before.End()
+	s.app.Lock(app.ReasonLock)
 	check(tab, http.StatusUnauthorized)
 	check(duplicate, http.StatusUnauthorized)
 	check(first, http.StatusOK)
 
-	after := s.sessions.unlock(new(app.Handle))
+	after := s.sessions.unlock(s.unlock())
 	check(after, http.StatusOK)
 	check(tab, http.StatusUnauthorized)
 	check(duplicate, http.StatusUnauthorized)
@@ -559,7 +593,7 @@ func TestStateExplainsProblems(t *testing.T) {
 
 func TestReceivedJSON(t *testing.T) {
 	s := newServer(t, func(s *Server) {
-		s.setRoutes(append(s.routes(), route{"POST /test", inSession(func(w http.ResponseWriter, r *http.Request) error {
+		s.setRoutes(append(s.routes(), route{"POST /test", inSession(func(w http.ResponseWriter, r *http.Request, _ *app.Handle) error {
 			var body struct{ Text string }
 			if err := receive(w, r, &body); err != nil {
 				return err
@@ -602,7 +636,7 @@ func TestAnswerCanTakeLongerThanARequest(t *testing.T) {
 		t.Skip("waits for longer than the server's time limit")
 	}
 	s := newServer(t, func(s *Server) {
-		s.setRoutes(append(s.routes(), route{"POST /test", inSession(func(w http.ResponseWriter, r *http.Request) error {
+		s.setRoutes(append(s.routes(), route{"POST /test", inSession(func(w http.ResponseWriter, r *http.Request, _ *app.Handle) error {
 			if _, err := io.ReadAll(r.Body); err != nil {
 				return err
 			}
@@ -621,16 +655,13 @@ func TestAnswerCanTakeLongerThanARequest(t *testing.T) {
 
 func TestFailuresAreLoggedByRouteAndHidden(t *testing.T) {
 	const private = "Zugspitze"
-	var log bytes.Buffer
-	before := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(before) })
+	log := captureLog(t)
 
 	s := newServer(t, func(s *Server) {
 		s.setRoutes([]route{
 			{"POST /api/session", withLaunchToken(s.startSession)},
-			{"GET /test/panic/{id}", inSession(func(http.ResponseWriter, *http.Request) error { panic(private) })},
-			{"GET /test/late/{id}", inSession(func(w http.ResponseWriter, _ *http.Request) error {
+			{"GET /test/panic/{id}", inSession(func(http.ResponseWriter, *http.Request, *app.Handle) error { panic(private) })},
+			{"GET /test/late/{id}", inSession(func(w http.ResponseWriter, _ *http.Request, _ *app.Handle) error {
 				_, _ = w.Write([]byte("half"))
 				_ = http.NewResponseController(w).Flush()
 				panic(private)
@@ -657,7 +688,7 @@ func TestFailuresAreLoggedByRouteAndHidden(t *testing.T) {
 	_ = response.Body.Close()
 	s.send("GET", "/"+private+"?"+private, first, "")
 
-	lines := log.String()
+	lines := log()
 	for _, want := range []string{`level=ERROR msg=panic type=string`, `route="GET /test/panic/{id}" status=500`, `route="GET /test/late/{id}" status=200`, `route="" status=404`} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("%s is not in the log", want)

@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/securestore"
 )
 
 // problem is an answer that says why a request failed.
@@ -28,6 +31,39 @@ var (
 	errBadRequest   = &problem{status: http.StatusBadRequest, Code: "bad_request"}
 	errInternal     = &problem{status: http.StatusInternalServerError, Code: "internal"}
 )
+
+// known are the errors of other packages that a page can do something about.
+var known = []struct {
+	err    error
+	answer *problem
+}{
+	{app.ErrLocked, errLocked},
+	{app.ErrQuitting, &problem{status: http.StatusServiceUnavailable, Code: "quitting"}},
+	{securestore.ErrWrongSecret, &problem{status: http.StatusForbidden, Code: "wrong_secret"}},
+	{securestore.ErrNotFound, errNotFound},
+	{securestore.ErrJournalExists, &problem{status: http.StatusConflict, Code: "journal_exists"}},
+	{securestore.ErrKeySlotsDamaged, &problem{status: http.StatusConflict, Code: "key_slots_damaged"}},
+	{securestore.ErrUnreadable, &problem{status: http.StatusConflict, Code: "unreadable"}},
+	{securestore.ErrNoPermission, &problem{status: http.StatusConflict, Code: "no_permission"}},
+	{securestore.ErrDiskFull, &problem{status: http.StatusInsufficientStorage, Code: "disk_full"}},
+}
+
+func answerTo(err error) *problem {
+	var answer *problem
+	if errors.As(err, &answer) {
+		return answer
+	}
+	var newer *securestore.NewerVersionError
+	if errors.As(err, &newer) {
+		return &problem{status: http.StatusConflict, Code: "newer"}
+	}
+	for _, k := range known {
+		if errors.Is(err, k.err) {
+			return k.answer
+		}
+	}
+	return errInternal
+}
 
 func tooEarly(wait time.Duration) error {
 	return &problem{status: http.StatusTooManyRequests, Code: "too_early", Seconds: int((wait + time.Second - 1) / time.Second)}
@@ -58,10 +94,9 @@ func fail(w *response, route string, err error) {
 	if w.status != 0 {
 		panic(http.ErrAbortHandler) // cuts the connection, so that nobody takes half an answer for a whole one
 	}
-	var answer *problem
-	if !errors.As(err, &answer) {
+	answer := answerTo(err)
+	if answer == errInternal {
 		slog.Error("a request failed", "route", route, "error", err)
-		answer = errInternal
 	}
 	_ = send(w, answer.status, answer)
 }

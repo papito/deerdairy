@@ -36,6 +36,7 @@ linters:
           files:
             - "**/internal/journal/**"
           allow:
+            - github.com/papito/deerdairy/internal/disk/disktest
             - github.com/papito/deerdairy/internal/journal
             - github.com/papito/deerdairy/internal/securestore
           deny:

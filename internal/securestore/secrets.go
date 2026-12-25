@@ -1,9 +1,9 @@
 package securestore
 
 import (
-	"bytes"
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 )
 
@@ -32,9 +32,40 @@ func (s *Store) RemoveRecoveryKey(ctx context.Context, current Passphrase) error
 
 func (s *Store) HasRecoveryKey() bool { return s.current().body.RecoveryPublicKey != nil }
 
-// IsRecoveryKey tells whether this is the recovery key that opens the journal.
-func (s *Store) IsRecoveryKey(recoveryKey RecoveryKey) bool {
-	return bytes.Equal(s.current().body.RecoveryPublicKey, recoveryKey.publicKey())
+// CheckSecret returns nil if this passphrase or recovery key opens the journal, ErrWrongSecret if it does not fit, and
+// ErrKeySlotsDamaged if damage prevents the check. It unlocks the key slots on the disk, not those in memory. One that opens
+// is enough, because opening the journal needs only one, and restores the other one from it.
+func (s *Store) CheckSecret(ctx context.Context, secret Secret) error {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	slots, err := s.slotsOnDisk(ctx)
+	if err != nil {
+		return s.explain(err)
+	}
+	unlocked, failure := slots.unlock(secret.unlocker())
+	if err := s.stopped(ctx); err != nil {
+		return err
+	}
+	keyID := s.current().keyID
+	if slices.ContainsFunc(unlocked, func(found opened) bool { return found.keyID == keyID }) {
+		return nil
+	}
+	return failure
+}
+
+// slotsOnDisk uses a new connection, because the open one can still have old pages in memory.
+func (s *Store) slotsOnDisk(ctx context.Context) (keySlots, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkWritable(); err != nil {
+		return keySlots{}, err
+	}
+	db, err := openDatabase(s.path)
+	if err != nil {
+		return keySlots{}, err
+	}
+	defer func() { _ = db.Close() }()
+	return readKeySlots(ctx, db, s.path)
 }
 
 // changeSecrets calls newPublic with the public key of the current recovery key, to get that of the next one.

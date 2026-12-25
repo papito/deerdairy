@@ -29,7 +29,11 @@ func (h handler) needing(access access) guard {
 
 func withLaunchToken(h handler) guard { return h.needing(launchToken) }
 func withTabToken(h handler) guard    { return h.needing(tabToken) }
-func inSession(h handler) guard       { return h.needing(session) }
+
+// inSession passes a handle only if the request has the second secret. That handle can end at any moment.
+func inSession(handle func(http.ResponseWriter, *http.Request, *app.Handle) error) guard {
+	return guard{session, handle}
+}
 
 func withOpenJournal(handle func(http.ResponseWriter, *http.Request, *app.Handle) error) guard {
 	return guard{openJournal, handle}
@@ -42,19 +46,38 @@ func (s *Server) routes() []route {
 		{"POST /api/session", withLaunchToken(s.startSession)},
 		{"POST " + tabPath, withTabToken(s.openTab)},
 		{"GET /api/state", inSession(s.state)},
+		{"POST /api/journal", inSession(s.createJournal)},
+		{"POST /api/unlock", inSession(s.unlock)},
+		{"POST /api/lock", withOpenJournal(s.lock)},
+		{"POST /api/quit", inSession(s.quit)},
+		{"POST /api/events", inSession(s.sendEvents)},
+		{"POST /api/contact", inSession(s.noteContact)},
+		{"POST /api/goodbye", inSession(s.noteGoodbye)},
+		{"POST /api/activity", withOpenJournal(s.noteActivity)},
 	}
 }
 
 func (s *Server) startSession(w http.ResponseWriter, _ *http.Request) error {
-	return send(w, http.StatusOK, map[string]string{"secret": s.sessions.start().Reveal()})
+	return sendSecret(w, s.sessions.start())
+}
+
+func sendSecret(w http.ResponseWriter, secret secret) error {
+	return send(w, http.StatusOK, map[string]string{"secret": secret.Reveal()})
 }
 
 func (s *Server) openTab(w http.ResponseWriter, _ *http.Request) error {
-	if err := s.OpenTab(); err != nil {
+	if err := s.app.ExpectTab(); err != nil {
 		return err
 	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+	return done(w, s.OpenTab())
+}
+
+// done answers a request that has no result.
+func done(w http.ResponseWriter, err error) error {
+	if err == nil {
+		w.WriteHeader(http.StatusNoContent)
+	}
+	return err
 }
 
 type journalState string
@@ -62,10 +85,11 @@ type journalState string
 const (
 	noJournal      journalState = "none"
 	lockedJournal  journalState = "locked"
+	openedJournal  journalState = "open"
 	journalProblem journalState = "problem"
 )
 
-func (s *Server) state(w http.ResponseWriter, _ *http.Request) error {
+func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
 	var state struct {
 		Journal journalState `json:"journal"`
 		Problem string       `json:"problem,omitzero"`
@@ -74,11 +98,17 @@ func (s *Server) state(w http.ResponseWriter, _ *http.Request) error {
 		Settings settings.Problem `json:"settings,omitzero"`
 	}
 	state.Settings = s.app.Settings().Problem()
-	exists, err := s.app.InspectJournal()
+	if handle != nil && handle.Open() {
+		state.Journal = openedJournal
+		return send(w, http.StatusOK, state)
+	}
+	exists, err := s.app.InspectJournal(r.Context())
 	switch {
+	case err != nil && !exists:
+		return err
 	case err != nil:
 		slog.Info("the journal cannot be unlocked", "error", err)
-		state.Journal, state.Problem = journalProblem, problemCode(err)
+		state.Journal, state.Problem = journalProblem, answerTo(err).Code
 		var newer *securestore.NewerVersionError
 		if errors.As(err, &newer) {
 			state.NeedsApp = newer.OldestApp
@@ -89,21 +119,4 @@ func (s *Server) state(w http.ResponseWriter, _ *http.Request) error {
 		state.Journal = noJournal
 	}
 	return send(w, http.StatusOK, state)
-}
-
-func problemCode(err error) string {
-	var newer *securestore.NewerVersionError
-	switch {
-	case errors.As(err, &newer):
-		return "newer"
-	case errors.Is(err, securestore.ErrKeySlotsDamaged):
-		return "key_slots_damaged"
-	case errors.Is(err, securestore.ErrUnreadable):
-		return "unreadable"
-	case errors.Is(err, securestore.ErrNoPermission):
-		return "no_permission"
-	case errors.Is(err, securestore.ErrDiskFull):
-		return "disk_full"
-	}
-	return "unknown"
 }

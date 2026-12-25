@@ -1,6 +1,8 @@
 package securestore
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"log/slog"
 )
@@ -33,4 +35,12 @@ func (h Hidden[T]) Reveal() (value T) {
 		value = h.value()
 	}
 	return value
+}
+
+// UnmarshalJSONFrom hides a value as soon as it is read.
+func (h *Hidden[T]) UnmarshalJSONFrom(decoder *jsontext.Decoder) error {
+	var value T
+	err := json.UnmarshalDecode(decoder, &value)
+	*h = Hide(value)
+	return err
 }

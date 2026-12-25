@@ -2,6 +2,7 @@ package securestore
 
 import (
 	"bytes"
+	"encoding/json/v2"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -51,10 +52,10 @@ func TestSecretsPrintAsHidden(t *testing.T) {
 				}
 			}
 
-			var text, json bytes.Buffer
+			var text, asJSON bytes.Buffer
 			slog.New(slog.NewTextHandler(&text, nil)).Info("test", "secret", test.secret, "held", held)
-			slog.New(slog.NewJSONHandler(&json, nil)).Info("test", "secret", test.secret, "held", held)
-			for line, want := range map[string]string{text.String(): "secret=[hidden]", json.String(): `"secret":"[hidden]"`} {
+			slog.New(slog.NewJSONHandler(&asJSON, nil)).Info("test", "secret", test.secret, "held", held)
+			for line, want := range map[string]string{text.String(): "secret=[hidden]", asJSON.String(): `"secret":"[hidden]"`} {
 				if !strings.Contains(line, want) || strings.Contains(line, fmt.Sprint(test.raw)) {
 					t.Errorf("logged %s", line)
 				}
@@ -69,5 +70,21 @@ func TestHiddenValueCanBeRevealed(t *testing.T) {
 	}
 	if got := (Hidden[string]{}).Reveal(); got != "" {
 		t.Errorf("got %q without a value", got)
+	}
+}
+
+func TestHiddenValueCanBeReadFromJSON(t *testing.T) {
+	var read struct {
+		Text   Hidden[string]
+		Number Hidden[int]
+	}
+	if err := json.Unmarshal([]byte(`{"Text":"A quiet day.","Number":5}`), &read); err != nil {
+		t.Fatal(err)
+	}
+	if read.Text.Reveal() != "A quiet day." || read.Number.Reveal() != 5 {
+		t.Errorf("got %q and %d", read.Text.Reveal(), read.Number.Reveal())
+	}
+	if err := json.Unmarshal([]byte(`{"Text":5}`), &read); err == nil {
+		t.Error("a number was accepted as text")
 	}
 }

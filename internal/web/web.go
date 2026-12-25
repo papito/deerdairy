@@ -2,6 +2,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -70,7 +71,7 @@ func (s *Server) guarded(route route) http.HandlerFunc {
 		if err == nil {
 			err = route.guard.handle(w, r, handle)
 		}
-		if err != nil {
+		if gone := context.Cause(r.Context()); err != nil && !errors.Is(err, gone) {
 			fail(w.(*response), route.pattern, err)
 		}
 	}

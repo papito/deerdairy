@@ -45,9 +45,11 @@ func run(arguments []string, openBrowser func(address string) error) (code int) 
 		openBrowser = printAddress
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// SIGHUP comes when the terminal is closed. On Windows, SIGTERM stands for closing the console, logout and shutdown.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	log := app.StartLog(level)
+	go endSoonAfter(ctx.Done())
 	fail := func(err error) int {
 		slog.Error("cannot run", "error", err)
 		fmt.Fprintln(os.Stderr, "Deer Dairy cannot run:", err)
@@ -80,15 +82,28 @@ func run(arguments []string, openBrowser func(address string) error) (code int) 
 		}
 	}()
 
-	a, err := app.Start(folder)
+	a, err := app.Start(folder, time.Now)
 	if err != nil {
 		return fail(err)
 	}
+	go endSoonAfter(a.Quitting())
 	server, tabToken := web.New(a, openBrowser, time.Now)
 	if err := a.Run(ctx, server, tabToken, server.OpenTab); err != nil {
 		return fail(err)
 	}
 	return 0
+}
+
+// Quitting may take four seconds. quitLimit leaves a little of that for ending the process.
+const quitLimit = 3600 * time.Millisecond
+
+// endSoonAfter ends the process even if something hangs. The journal survives this as it survives a crash.
+func endSoonAfter(quitting <-chan struct{}) {
+	<-quitting
+	time.Sleep(quitLimit)
+	go slog.Error("ending the app by force, because it did not quit in time") // the log could be what hangs
+	time.Sleep(100 * time.Millisecond)
+	os.Exit(1)
 }
 
 // printAddress uses the standard output, because the token in the address must not get into the log.

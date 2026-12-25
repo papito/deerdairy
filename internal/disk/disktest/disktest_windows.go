@@ -1,6 +1,8 @@
 package disktest
 
 import (
+	"errors"
+	"os"
 	"testing"
 	"unsafe"
 
@@ -71,5 +73,14 @@ func CheckOnlyForUser(t *testing.T, path string) {
 	}
 	if entry == nil || !user.User.Sid.Equals((*windows.SID)(unsafe.Pointer(&entry.SidStart))) {
 		t.Errorf("%s has the access list %s", path, descriptor)
+	}
+}
+
+// CheckNothingOpen makes sure that no file in the folder is open. It renames the folder, which Windows refuses while a file in
+// it is open.
+func CheckNothingOpen(t *testing.T, folder string) {
+	t.Helper()
+	if err := errors.Join(os.Rename(folder, folder+"-moved"), os.Rename(folder+"-moved", folder)); err != nil {
+		t.Error(err)
 	}
 }

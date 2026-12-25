@@ -318,7 +318,7 @@ func TestJournalBeforeItIsUnlocked(t *testing.T) {
 				t.Fatal(err)
 			}
 			test.prepare(t, filepath.Join(folder, "journal", "journal.db"))
-			if exists, err := startApp(t, folder).InspectJournal(); exists != test.wantExists || !errors.Is(err, test.wantErr) {
+			if exists, err := startApp(t, folder).InspectJournal(t.Context()); exists != test.wantExists || !errors.Is(err, test.wantErr) {
 				t.Errorf("got %v, %v", exists, err)
 			}
 		})
@@ -344,7 +344,7 @@ func TestMessagesOfOtherPackagesAreLoggedWithoutTheirText(t *testing.T) {
 // startApp does not claim the folder, so a test can start the app in it again.
 func startApp(t *testing.T, folder string) *app.App {
 	t.Helper()
-	a, err := app.Start(folder)
+	a, err := app.Start(folder, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

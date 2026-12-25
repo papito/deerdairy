@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +24,7 @@ import (
 const (
 	runVariable   = "DEERDAIRY_TEST_RUN"
 	crashVariable = "DEERDAIRY_TEST_CRASH" // holds the value of a panic
+	hangVariable  = "DEERDAIRY_TEST_HANG"  // makes opening the browser hang
 )
 
 func TestMain(m *testing.M) {
@@ -33,6 +37,9 @@ func TestMain(m *testing.M) {
 			panic(value)
 		}
 		_, err := fmt.Println("opened", address)
+		if os.Getenv(hangVariable) != "" {
+			select {}
+		}
 		return err
 	}))
 }
@@ -257,6 +264,114 @@ func TestInterruptEndsTheAppCleanly(t *testing.T) {
 	if content, err := os.ReadFile(filepath.Join(folder, "settings.damaged.json")); err != nil || string(content) != `{"port":51234,}` {
 		t.Errorf("kept %q, error: %v", content, err)
 	}
+}
+
+// checkEndsInTime must be called right after the app was told to quit.
+func (p *process) checkEndsInTime(t *testing.T, wantCode int) {
+	t.Helper()
+	start := time.Now()
+	code := p.exitCode(t)
+	if took := time.Since(start); code != wantCode || took > 4*time.Second {
+		t.Errorf("ended with exit code %d after %v, want %d\n%s", code, took, wantCode, &p.output)
+	}
+}
+
+func TestAppEndsInTimeEvenIfSomethingHangs(t *testing.T) {
+	folder := t.TempDir()
+	hanging := start(t, []string{hangVariable + "=1"}, "--data-dir", folder)
+	hanging.address(t)
+	interrupt(t, hanging.Cmd)
+	hanging.checkEndsInTime(t, 1)
+	if log := readLog(t, folder); !strings.Contains(log, "level=ERROR") {
+		t.Errorf("logged\n%s", log)
+	}
+	start(t, nil, "--data-dir", folder).address(t)
+}
+
+func TestEveryWayOfQuittingLocksTheJournal(t *testing.T) {
+	quit := map[string]func(t *testing.T, p *process, page *page){
+		"the button": func(t *testing.T, _ *process, page *page) { page.post(t, "/api/quit", "", http.StatusNoContent) },
+		"the button after a lock": func(t *testing.T, _ *process, page *page) {
+			page.post(t, "/api/lock", "", http.StatusNoContent)
+			page.secret = page.first
+			page.post(t, "/api/quit", "", http.StatusNoContent)
+		},
+	}
+	for name, signal := range quitSignals {
+		quit[name] = func(t *testing.T, p *process, _ *page) { send(t, p.Cmd, signal) }
+		quit[name+" several times"] = func(t *testing.T, p *process, _ *page) {
+			for range 3 {
+				if p.running() {
+					send(t, p.Cmd, signal)
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+	}
+	for name, quit := range quit {
+		t.Run(name, func(t *testing.T) {
+			folder := t.TempDir()
+			process := start(t, nil, "--data-dir", folder)
+			address, token := process.address(t)
+			page := &page{address: address, secret: token}
+			page.secret = page.getSecret(t, "/api/session", "")
+			page.first = page.secret
+			page.secret = page.getSecret(t, "/api/journal", `{"passphrase":"a quiet passphrase"}`)
+			// This page does not answer, so quitting takes a while.
+			events := page.do(t, "/api/events", `{"page":"0123456789abcdef0123456789abcdef"}`)
+			defer func() { _ = events.Body.Close() }()
+
+			quit(t, process, page)
+			process.checkEndsInTime(t, 0)
+			log := readLog(t, folder)
+			if strings.Count(log, `msg="locked the journal" reason=`) != 1 || strings.Count(log, "msg=quit reason=") != 1 || strings.Contains(log, "level=ERROR") {
+				t.Errorf("logged\n%s", log)
+			}
+			for _, left := range []string{"running", "journal/journal.db-journal"} {
+				if _, err := os.Stat(filepath.Join(folder, left)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s is still there, error: %v", left, err)
+				}
+			}
+		})
+	}
+}
+
+// page sends requests as the page in the browser does.
+type page struct{ address, first, secret string }
+
+func (p *page) do(t *testing.T, path, body string) *http.Response {
+	t.Helper()
+	request, err := http.NewRequest("POST", p.address+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header = http.Header{"Authorization": {"Bearer " + p.secret}, "Sec-Fetch-Site": {"same-origin"}, "Content-Type": {"application/json"}}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func (p *page) post(t *testing.T, path, body string, want int) string {
+	t.Helper()
+	response := p.do(t, path, body)
+	content, err := io.ReadAll(response.Body)
+	if err := errors.Join(err, response.Body.Close()); err != nil || response.StatusCode != want {
+		t.Fatalf("%s: status %d, %s, %v", path, response.StatusCode, content, err)
+	}
+	return string(content)
+}
+
+func (p *page) getSecret(t *testing.T, path, body string) string {
+	t.Helper()
+	var answer struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal([]byte(p.post(t, path, body, http.StatusOK)), &answer); err != nil {
+		t.Fatal(err)
+	}
+	return answer.Secret
 }
 
 func TestCrashIsLoggedWithoutItsValue(t *testing.T) {

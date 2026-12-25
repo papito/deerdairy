@@ -5,7 +5,9 @@ package disktest
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -45,6 +47,41 @@ func SetRights(t *testing.T, path string, allowed Rights) {
 	if err := os.Chmod(path, map[Rights]os.FileMode{AllRights: 0o700, ReadingOnly: 0o500, NoRights: 0}[allowed]); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// CheckNothingOpen makes sure that this process has no open file in the folder.
+func CheckNothingOpen(t *testing.T, folder string) {
+	t.Helper()
+	folder, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range openFiles(t) {
+		if strings.HasPrefix(path, folder+"/") {
+			t.Errorf("still open: %s", path)
+		}
+	}
+}
+
+func openFiles(t *testing.T) (paths []string) {
+	t.Helper()
+	if runtime.GOOS == "darwin" {
+		for line := range strings.Lines(run(t, "/usr/sbin/lsof", "-Fn", "-p", strconv.Itoa(os.Getpid()))) {
+			paths = append(paths, strings.TrimSpace(strings.TrimPrefix(line, "n")))
+		}
+		return paths
+	}
+	const folder = "/proc/self/fd"
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if path, err := os.Readlink(filepath.Join(folder, entry.Name())); err == nil { // it can be closed by now
+			paths = append(paths, path)
+		}
+	}
+	return paths
 }
 
 func run(t *testing.T, name string, args ...string) string {

@@ -181,7 +181,7 @@ func Inspect(paths Paths) (_ Header, err error) {
 	return Header{slots.first().parsed.Journal}, nil
 }
 
-func load(ctx context.Context, paths Paths, readOnly bool, unlock func(keySlot) (key, error)) (_ *Store, err error) {
+func load(ctx context.Context, paths Paths, readOnly bool, unlock func(keySlot) (key, error)) (opened *Store, err error) {
 	start, event := time.Now(), "opened the journal"
 	defer func() { err = explain(paths.Database, readOnly, err) }()
 	open := openDatabase
@@ -194,7 +194,7 @@ func load(ctx context.Context, paths Paths, readOnly bool, unlock func(keySlot) 
 	}
 	s := &Store{path: paths.Database, folder: paths.Attachments, readOnly: readOnly, db: db, waiting: make(map[ID]bool)}
 	defer func() {
-		if err != nil {
+		if opened == nil { // also after a panic
 			_ = s.db.Close()
 		}
 	}()

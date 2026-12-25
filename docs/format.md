@@ -289,13 +289,31 @@ Each row of `records` has a random 16-byte identifier, and an encrypted piece of
 | `version` | The number of the [save](#versions) that wrote the record |
 | `type` | `record`. The records of [files](#attachments) and of [older keys](#keys-of-older-copies) have other types |
 | `description` | A short label. Its [group](#groups) has a copy, so that a damaged record can still be named. It can be empty |
-| `content` | Any JSON value. Its structure depends on the content version, and is not described in this document yet |
+| `content` | Any JSON value. What the app writes depends on the content version, and is [described below](#content-of-the-records) |
 
 ```text
 record = {"version":3,"type":"record","description":"2026-12-24","content":{"text":"A quiet day."}}
 encrypted record = 303132333435363738393a3b07902763bd50b724dbd90f2b7eeeadc33fba6aee4a724dc2cdfd5a80b1c4aa36a190cb57
   a98966a2c8cbce026ceb32b5de4ce010c1731b61e566e3ceba4b351a49caa5b413e800bd1df6f50f45e5ad6792230d9f
   d1120b148b4bd24ee7acadca819c30bf869e251fc1de
+```
+
+### Content of the records
+
+This section describes content version 1. The content is an object, and its field `kind` says what it is. The [sample journal](format/sample-journal) has made-up records without a `kind`, which the app ignores.
+
+| `kind` | `description` | What it is |
+|---|---|---|
+| `settings` | `settings` | The settings that are kept in the journal. There is at most one such record, with a random identifier like any other. It does not exist until a setting is changed |
+
+A `settings` record has these fields:
+
+| Field | Meaning |
+|---|---|
+| `lockAfterMinutes` | How many minutes the journal stays open while the writer does nothing: 5, 10, 30 or 60. If the value is missing or not valid, the app uses 10 |
+
+```text
+content of a settings record = {"kind":"settings","lockAfterMinutes":60}
 ```
 
 ## Attachments

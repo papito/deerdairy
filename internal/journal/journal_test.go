@@ -1,0 +1,216 @@
+package journal_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/papito/deerdairy/internal/disk/disktest"
+	"github.com/papito/deerdairy/internal/journal"
+	"github.com/papito/deerdairy/internal/securestore"
+)
+
+var (
+	recoveryKey = securestore.NewRecoveryKey()
+	now         = time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+)
+
+func pathsIn(folder string) securestore.Paths {
+	return securestore.Paths{Database: filepath.Join(folder, "journal", "journal.db"), Attachments: filepath.Join(folder, "journal", "attachments")}
+}
+
+func newJournal(t *testing.T) securestore.Paths {
+	t.Helper()
+	passphrase, err := securestore.NewPassphrase("a quiet passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := pathsIn(t.TempDir())
+	j, err := journal.Create(t.Context(), paths, passphrase, &recoveryKey, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := j.Settings().LockAfter(); got != 10*time.Minute {
+		t.Errorf("a new journal locks after %v", got)
+	}
+	closeJournal(t, j)
+	return paths
+}
+
+func open(t *testing.T, paths securestore.Paths) *journal.Journal {
+	t.Helper()
+	j, err := journal.Open(t.Context(), paths, recoveryKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func closeJournal(t *testing.T, j *journal.Journal) {
+	t.Helper()
+	if err := j.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+// useStore opens the records without the journal package.
+func useStore(t *testing.T, paths securestore.Paths, use func(store *securestore.Store) error) {
+	t.Helper()
+	store, err := securestore.Open(t.Context(), paths, recoveryKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(use(store), store.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setLockTime(minutes int) func(*journal.Settings) {
+	return func(settings *journal.Settings) { settings.LockAfterMinutes = minutes }
+}
+
+func TestSettingsAreKeptInOneRecord(t *testing.T) {
+	paths := newJournal(t)
+	for _, minutes := range []int{5, 10, 30, 60} {
+		j := open(t, paths)
+		if err := j.ChangeSettings(t.Context(), setLockTime(minutes)); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if got := j.Settings().LockAfter(); got != time.Duration(minutes)*time.Minute {
+				t.Errorf("locks after %v, want %d minutes", got, minutes)
+			}
+			closeJournal(t, j)
+			j = open(t, paths)
+		}
+		closeJournal(t, j)
+	}
+	document, err := os.ReadFile("../../docs/format.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	useStore(t, paths, func(store *securestore.Store) error {
+		var found []string
+		for record, err := range store.Records() {
+			if err != nil {
+				return err
+			}
+			if found = append(found, string(record.Content())); record.Description() != "settings" {
+				t.Errorf("the description is %q", record.Description())
+			}
+		}
+		if len(found) != 1 || !strings.Contains(string(document), "\ncontent of a settings record = "+found[0]+"\n") {
+			t.Errorf("the records are %q, which is not what the format document says", found)
+		}
+		if !store.LastChange().Equal(now) {
+			t.Errorf("a change of settings counts as a change by the writer at %v", store.LastChange())
+		}
+		return nil
+	})
+}
+
+func TestSettingsThatAreNotOfferedAreRefused(t *testing.T) {
+	j := open(t, newJournal(t))
+	defer closeJournal(t, j)
+	for _, minutes := range []int{-10, 0, 1, 15, 61} {
+		if err := j.ChangeSettings(t.Context(), setLockTime(minutes)); !errors.Is(err, journal.ErrInvalidSettings) {
+			t.Errorf("%d minutes: %v", minutes, err)
+		}
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if err := j.ChangeSettings(stopped, setLockTime(5)); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped: %v", err)
+	}
+	if got := j.Settings().LockAfter(); got != 10*time.Minute {
+		t.Errorf("locks after %v", got)
+	}
+}
+
+func TestUnusableSettingsDoNotStopTheJournalFromOpening(t *testing.T) {
+	start := newJournal(t)
+	for name, contents := range map[string][]string{
+		"other records":           {`"Only a text"`, `null`, `[]`, `{}`, `{"kind":1}`, `{"kind":"something else","lockAfterMinutes":5}`},
+		"a time that is too long": {`{"kind":"settings","lockAfterMinutes":100000}`},
+		"no time":                 {`{"kind":"settings"}`},
+		"a time of another type":  {`{"kind":"settings","lockAfterMinutes":"5"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			paths := pathsIn(t.TempDir())
+			if err := os.CopyFS(filepath.Dir(paths.Database), os.DirFS(filepath.Dir(start.Database))); err != nil {
+				t.Fatal(err)
+			}
+			useStore(t, paths, func(store *securestore.Store) error {
+				return store.Update(t.Context(), now, func(tx *securestore.Tx) (err error) {
+					for _, content := range contents {
+						err = errors.Join(err, tx.Put(securestore.NewID(), "", []byte(content)))
+					}
+					return err
+				})
+			})
+			j := open(t, paths)
+			if got := j.Settings().LockAfter(); got != 10*time.Minute {
+				t.Errorf("locks after %v", got)
+			}
+			if err := j.ChangeSettings(t.Context(), setLockTime(30)); err != nil {
+				t.Fatal(err)
+			}
+			closeJournal(t, j)
+			j = open(t, paths)
+			if got := j.Settings().LockAfter(); got != 30*time.Minute {
+				t.Errorf("locks after %v, want the new time", got)
+			}
+			closeJournal(t, j)
+		})
+	}
+}
+
+func TestDamagedSettingsRecord(t *testing.T) {
+	paths := newJournal(t)
+	j := open(t, paths)
+	if err := j.ChangeSettings(t.Context(), setLockTime(60)); err != nil {
+		t.Fatal(err)
+	}
+	closeJournal(t, j)
+	db, err := sql.Open("sqlite", paths.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`UPDATE records SET data = x'00'`)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	j = open(t, paths)
+	if got := j.Settings().LockAfter(); got != 10*time.Minute {
+		t.Errorf("locks after %v", got)
+	}
+	if err := j.ChangeSettings(t.Context(), setLockTime(5)); !errors.Is(err, securestore.ErrDamaged) {
+		t.Errorf("changing the damaged journal: %v", err)
+	}
+	closeJournal(t, j)
+}
+
+func TestFailureToOpenLeavesNothingOpen(t *testing.T) {
+	paths := newJournal(t)
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	for name, test := range map[string]struct {
+		ctx    context.Context
+		secret securestore.Secret
+		want   error
+	}{
+		"wrong recovery key": {t.Context(), securestore.NewRecoveryKey(), securestore.ErrWrongSecret},
+		"stopped":            {stopped, recoveryKey, context.Canceled},
+	} {
+		if _, err := journal.Open(test.ctx, paths, test.secret); !errors.Is(err, test.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+		disktest.CheckNothingOpen(t, filepath.Dir(paths.Database))
+	}
+}

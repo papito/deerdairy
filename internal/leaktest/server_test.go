@@ -1,7 +1,6 @@
 package leaktest
 
 import (
-	"context"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -18,6 +17,8 @@ import (
 	"github.com/papito/deerdairy/internal/web"
 )
 
+const jsonType = "application/json"
+
 func useServer(t *testing.T, folder string) {
 	must := func(err error) {
 		t.Helper()
@@ -28,57 +29,102 @@ func useServer(t *testing.T, folder string) {
 	data := filepath.Join(folder, "app")
 	claim, err := app.ClaimFolder(data)
 	must(err)
-	a, err := app.Start(data)
+	a, err := app.Start(data, time.Now)
 	must(err)
 	addresses := make(chan string, 1)
 	server, tabToken := web.New(a, func(address string) error { addresses <- address; return nil }, time.Now)
-	ctx, stop := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
-	go func() { ended <- a.Run(ctx, server, tabToken, server.OpenTab) }()
+	go func() { ended <- a.Run(t.Context(), server, tabToken, server.OpenTab) }()
 	address, launchToken, _ := strings.Cut(<-addresses, "/#")
 
-	send := func(method, path, secret, site string) string {
-		request, err := http.NewRequest(method, address+path, strings.NewReader(recognizable))
+	request := func(method, path, secret, site, mediaType, body string) *http.Response {
+		request, err := http.NewRequest(method, address+path, strings.NewReader(body))
 		must(err)
 		request.Header.Set("Authorization", "Bearer "+secret)
 		request.Header.Set("Sec-Fetch-Site", site)
-		for _, name := range []string{"Content-Type", "Origin", "Referer", "User-Agent", "X-" + recognizable} {
+		request.Header.Set("Content-Type", mediaType)
+		for _, name := range []string{"Origin", "Referer", "User-Agent", "X-" + recognizable} {
 			request.Header.Set(name, recognizable)
 		}
 		response, err := http.DefaultClient.Do(request)
 		must(err)
+		return response
+	}
+	send := func(method, path, secret, site, mediaType, body string) (status int, answer string) {
+		response := request(method, path, secret, site, mediaType, body)
 		content, err := io.ReadAll(response.Body)
 		must(errors.Join(err, response.Body.Close()))
-		return string(content)
+		return response.StatusCode, string(content)
 	}
-	var session struct {
-		Secret string `json:"secret"`
+	secrets := []string{launchToken, tabToken.Reveal()}
+	post := func(path, secret, body string, want int) {
+		t.Helper()
+		status, answer := send("POST", path, secret, "same-origin", jsonType, body)
+		if status != want {
+			t.Fatalf("%s: status %d, %s", path, status, answer)
+		}
+		var found struct {
+			Secret string `json:"secret"`
+		}
+		if status == http.StatusOK {
+			must(json.Unmarshal([]byte(answer), &found))
+			secrets = append(secrets, found.Secret)
+		}
 	}
-	must(json.Unmarshal([]byte(send("POST", "/api/session", launchToken, "same-origin")), &session))
-	must(web.AskForTab(ctx, a.Port(), tabToken))
+	newest := func() string { return secrets[len(secrets)-1] }
+
+	post("/api/session", launchToken, "", http.StatusOK)
+	first := newest()
+	must(web.AskForTab(t.Context(), a.Port(), tabToken))
 	_, secondLaunchToken, _ := strings.Cut(<-addresses, "/#")
-	for _, secret := range []string{session.Secret, launchToken, recognizable} {
+	secrets = append(secrets, secondLaunchToken)
+
+	const (
+		page       = `{"page":"0123456789abcdef0123456789abcdef"}`
+		passphrase = `{"passphrase":"the ` + recognizable + `"}`
+		wrong      = `{"passphrase":"not the ` + recognizable + `"}`
+	)
+	post("/api/unlock", first, passphrase, http.StatusNotFound)
+	post("/api/journal", first, passphrase, http.StatusOK)
+	second := newest()
+	events := request("POST", "/api/events", second, "same-origin", jsonType, page)
+	for _, path := range []string{"/api/activity", "/api/contact"} {
+		post(path, second, page, http.StatusNoContent)
+	}
+	post("/api/journal", first, passphrase, http.StatusConflict)
+	post("/api/unlock", first, wrong, http.StatusForbidden)
+	post("/api/unlock", first, passphrase, http.StatusOK)
+	awaitSearch(t, folder)
+	post("/api/goodbye", second, page, http.StatusNoContent)
+	must(events.Body.Close())
+	post("/api/lock", second, "", http.StatusNoContent)
+	post("/api/unlock", first, passphrase, http.StatusOK)
+
+	for _, secret := range []string{first, newest(), launchToken, recognizable} {
 		for _, site := range []string{"same-origin", "cross-site", recognizable} {
-			for _, path := range []string{"/", "/api/state", "/api/session", "/api/" + recognizable, "/" + recognizable + "/../?" + recognizable} {
-				send("GET", path, secret, site)
-				send("POST", path, secret, site)
+			for _, path := range []string{"/", "/api/state", "/api/session", "/api/contact", "/api/" + recognizable, "/" + recognizable + "/../?" + recognizable} {
+				send("GET", path, secret, site, recognizable, recognizable)
+				for _, body := range []string{recognizable, `{"` + recognizable + `":1}`, `{"page":"` + recognizable + `"}`} {
+					send("POST", path, secret, site, recognizable, body)
+					send("POST", path, secret, site, jsonType, body)
+				}
 			}
 		}
 	}
 	awaitSearch(t, folder)
 
 	// Tokens and secrets are random, so the search for recognizable text does not find them.
-	secrets := regexp.MustCompile(strings.Join([]string{launchToken, secondLaunchToken, session.Secret, tabToken.Reveal()}, "|"))
+	random := regexp.MustCompile(strings.Join(secrets, "|"))
 	must(filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
 		content, err := os.ReadFile(path)
-		if found := secrets.Find(content); found != nil && path != filepath.Join(data, "running") {
+		if found := random.Find(content); found != nil && path != filepath.Join(data, "running") {
 			t.Errorf("a token or secret is in %s", path)
 		}
 		return err
 	}))
-	stop()
+	post("/api/quit", first, "", http.StatusNoContent)
 	must(errors.Join(<-ended, claim.Close()))
 }

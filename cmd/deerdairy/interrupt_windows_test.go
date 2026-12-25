@@ -1,12 +1,21 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 	"testing"
 
 	"golang.org/x/sys/windows"
 )
+
+// Windows can send only this one to another process without ending the test too.
+var quitSignals = map[string]os.Signal{"Ctrl+Break": syscall.SIGINT}
+
+func send(t *testing.T, command *exec.Cmd, _ os.Signal) {
+	t.Helper()
+	interrupt(t, command)
+}
 
 // allowInterrupt gives the process its own group, because an interrupt goes to a whole group.
 func allowInterrupt(command *exec.Cmd) {
