@@ -1,0 +1,209 @@
+import { createServer } from "node:http";
+import type { Page } from "@playwright/test";
+import { m } from "../src/paraglide/messages.js";
+import { createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, test, unlock } from "./app.ts";
+
+/** Browsers under test treat every tab as visible, so this only tells the page that it is hidden. */
+async function setVisibility(page: Page, state: DocumentVisibilityState) {
+	await page.evaluate((state) => {
+		Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+		document.dispatchEvent(new Event("visibilitychange"));
+	}, state);
+}
+
+function recordRequests(page: Page, path: string) {
+	const bodies: (string | null)[] = [];
+	page.on("request", (request) => {
+		if (new URL(request.url()).pathname === path) bodies.push(request.postData());
+	});
+	return bodies;
+}
+
+const lock = (page: Page) => page.getByRole("button", { name: m.lock() }).click();
+const quit = (page: Page) => page.getByRole("button", { name: m.quit() }).click();
+
+const isCovered = (page: Page) =>
+	page.getByRole("main").evaluate((main) => getComputedStyle(main.parentElement!).opacity === "0");
+
+test("an open tab stays open after a reload and in a copy, and locking it locks all", async ({ openTab, context }) => {
+	const first = await openTab();
+	const second = await openTab();
+	await expectScreen(second, m.setup_title());
+	await createJournal(first);
+	await second.reload();
+	await expectLocked(second);
+	await unlock(second);
+	await expectOpen(second);
+
+	await second.reload();
+	await expectOpen(second);
+	const copied = context.waitForEvent("page");
+	await second.evaluate(() => void open("/"));
+	const copy = await copied;
+	await expectOpen(copy);
+
+	await lock(copy);
+	await expectLocked(first);
+	await expectLocked(second);
+	await expectLocked(copy);
+	await unlock(first);
+	await expectOpen(first);
+	await expectLocked(second);
+	await quit(second);
+	for (const page of [first, second, copy]) await expectGone(page);
+});
+
+test("another tab has created the journal in the meantime", async ({ openTab }) => {
+	const first = await openTab();
+	const second = await openTab();
+	await createJournal(first);
+	await second.getByLabel(m.passphrase()).fill("another passphrase");
+	await second.getByRole("button", { name: m.setup_create() }).click();
+	await expectLocked(second);
+});
+
+test("a new address in a tab without a session starts one", async ({ app, openTab, context }) => {
+	await openTab();
+	const page = await context.newPage();
+	await page.goto(app.lastAddress);
+	await expectScreen(page, m.no_session_title());
+	await app.startAgain();
+	await page.goto(await app.nextAddress());
+	await expectScreen(page, m.setup_title());
+	expect(new URL(page.url()).hash).toBe("");
+});
+
+test("a hidden tab shows nothing until the server confirms that the journal is open", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	await expect.poll(() => isCovered(page)).toBe(false);
+	await setVisibility(page, "hidden");
+	await expect.poll(() => isCovered(page)).toBe(true);
+
+	let answer = () => {};
+	await page.route("**/api/events", async (route) => {
+		await new Promise<void>((resolve) => (answer = resolve));
+		await route.continue();
+	});
+	const asked = page.waitForRequest("**/api/events");
+	await setVisibility(page, "visible");
+	await asked;
+	expect(await isCovered(page)).toBe(true);
+	await expect.poll(async () => (answer(), isCovered(page))).toBe(false);
+	await expectOpen(page);
+});
+
+for (const [when, notice] of Object.entries({
+	"within a minute": (page: Page) => page.clock.fastForward("01:00"),
+	"when it is shown": (page: Page) => setVisibility(page, "visible"),
+})) {
+	test(`a hidden tab notices ${when} that the journal was locked`, async ({ openTab }) => {
+		const [hidden, other] = [await openTab(), await openTab()];
+		await hidden.clock.install();
+		await hidden.reload();
+		await createJournal(hidden);
+		await other.reload();
+		await unlock(other);
+		await expectOpen(other);
+		const contact = hidden.waitForResponse("**/api/contact");
+		await setVisibility(hidden, "hidden");
+		expect((await contact).status()).toBe(204);
+
+		await lock(other);
+		await expectLocked(other);
+		await expectOpen(hidden);
+		await notice(hidden);
+		await expectLocked(hidden);
+	});
+}
+
+test("a tab that has lost its server never contacts its address again", async ({ app, openTab }) => {
+	const [page, hidden] = [await openTab(), await openTab()];
+	await page.clock.install(); // for both
+	for (const each of [page, hidden]) await each.reload();
+	await createJournal(page);
+	await setVisibility(hidden, "hidden");
+	await app.crash();
+	await expectGone(page);
+	await hidden.clock.fastForward("01:00");
+	await expectGone(hidden);
+
+	const requests: string[] = [];
+	const stranger = createServer((request, response) => {
+		requests.push(request.url!);
+		response.end();
+	});
+	await new Promise<void>((resolve) => stranger.listen(Number(new URL(page.url()).port), "127.0.0.1", resolve));
+	for (const each of [page, hidden]) {
+		expect(await each.evaluate(() => sessionStorage.length)).toBe(0);
+		await each.keyboard.press("a");
+		for (const state of ["hidden", "visible"] as const) {
+			await setVisibility(each, state);
+			await each.clock.fastForward("05:00");
+		}
+	}
+	expect(requests).toEqual([]);
+	stranger.closeAllConnections();
+	stranger.close();
+});
+
+test("a page that was left is empty, and comes back as a new one", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	const [streams, goodbyes] = [recordRequests(page, "/api/events"), recordRequests(page, "/api/goodbye")];
+	await page.reload();
+	await expectOpen(page);
+	const before = streams.at(-1);
+	// Browsers under test never keep a page for the Back button, so the test sends the events itself.
+	const text = await page.evaluate(() => {
+		dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+		return document.body.innerText;
+	});
+	expect(text.trim()).toBe("");
+	await expect.poll(() => goodbyes.at(-1)).toBe(before);
+	await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+	await expectOpen(page);
+	expect(streams.at(-1)).not.toBe(before);
+});
+
+test("a closed tab says goodbye", async ({ app, openTab }) => {
+	const page = await openTab();
+	await expectScreen(page, m.setup_title());
+	await page.goto("about:blank");
+	await expect.poll(() => app.log()).toContain('route="POST /api/goodbye" status=204');
+});
+
+test("activity is reported at once, and then at most every 30 seconds", async ({ openTab }) => {
+	const page = await openTab();
+	const reports = recordRequests(page, "/api/activity");
+	await page.clock.install();
+	await page.reload();
+	await createJournal(page);
+	await page.clock.pauseAt(Date.now() + 60_000);
+	expect(reports).toHaveLength(0);
+	await page.keyboard.press("a");
+	await expect.poll(() => reports.length).toBe(1);
+	await page.keyboard.press("b");
+	await page.mouse.click(1, 1);
+	await page.clock.runFor(29_000);
+	expect(reports).toHaveLength(1);
+	await page.clock.runFor(1_000);
+	await expect.poll(() => reports.length).toBe(2);
+	await page.clock.runFor(90_000);
+	expect(reports).toHaveLength(2);
+	await page.mouse.click(1, 1);
+	await expect.poll(() => reports.length).toBe(3);
+});
+
+test("the security policy is active, and the tests notice when it stops something", async ({ openTab, complaints }) => {
+	const page = await openTab();
+	await expectScreen(page, m.setup_title());
+	expect(complaints).toEqual([]);
+	await page.evaluate(() => {
+		const image = new Image();
+		image.src = "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACADs=";
+		document.body.append(image);
+	});
+	await expect.poll(() => complaints.some((complaint) => complaint.startsWith("img-src data"))).toBe(true);
+	complaints.length = 0;
+});

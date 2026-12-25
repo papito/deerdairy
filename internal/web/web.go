@@ -2,6 +2,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,10 +10,12 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/settings"
 	"github.com/papito/deerdairy/ui"
 )
 
@@ -47,7 +50,7 @@ func (s *Server) setRoutes(routes []route) {
 		method, path, _ := strings.Cut(pattern, " ")
 		methods[path] = append(methods[path], method)
 	}
-	for pattern, handler := range staticFiles(ui.Files()) {
+	for pattern, handler := range s.staticFiles(ui.Files()) {
 		s.static[pattern] = true
 		handle(pattern, handler)
 	}
@@ -135,10 +138,11 @@ func (s *Server) trusts(r *http.Request, pattern string) bool {
 var contentTypes = map[string]string{
 	".html": "text/html; charset=utf-8",
 	".js":   "text/javascript; charset=utf-8",
+	".css":  "text/css; charset=utf-8",
 }
 
 // staticFiles reads all files in advance, so no request can name another one.
-func staticFiles(files fs.FS) map[string]http.HandlerFunc {
+func (s *Server) staticFiles(files fs.FS) map[string]http.HandlerFunc {
 	handlers := make(map[string]http.HandlerFunc)
 	err := fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
@@ -149,12 +153,15 @@ func staticFiles(files fs.FS) map[string]http.HandlerFunc {
 		if !known {
 			panic("there is no content type for " + name)
 		}
-		pattern := "GET /" + name
 		if name == "index.html" {
-			pattern = "GET /{$}"
+			handlers["GET /{$}"] = s.page(content)
+			return err
 		}
-		handlers[pattern] = func(w http.ResponseWriter, _ *http.Request) {
+		handlers["GET /"+name] = func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", contentType)
+			if strings.HasPrefix(name, "assets/") { // where every name has a hash
+				w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+			}
 			_, _ = w.Write(content) // fails only if the page is gone
 		}
 		return err
@@ -163,4 +170,25 @@ func staticFiles(files fs.FS) map[string]http.HandlerFunc {
 		panic(err)
 	}
 	return handlers
+}
+
+// page adds the language and theme, so that the page never appears in the wrong ones first.
+func (s *Server) page(content []byte) http.HandlerFunc {
+	before, after, found := bytes.Cut(content, []byte(`<html lang="en">`))
+	if !found {
+		panic("the page has no place for the language and theme")
+	}
+	return func(w http.ResponseWriter, _ *http.Request) {
+		// The settings file can contain anything. The theme was already checked when the file was read.
+		chosen := s.app.Settings().Settings()
+		language, theme := "en", ""
+		if slices.Contains(ui.Languages(), chosen.Language) {
+			language = chosen.Language
+		}
+		if chosen.Theme != settings.SystemTheme {
+			theme = fmt.Sprintf(" data-theme=%q", chosen.Theme)
+		}
+		w.Header().Set("Content-Type", contentTypes[".html"])
+		_, _ = fmt.Fprintf(w, "%s<html lang=%q%s>%s", before, language, theme, after)
+	}
 }

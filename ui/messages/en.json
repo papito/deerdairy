@@ -1,0 +1,45 @@
+{
+	"app_name": "Deer Dairy",
+
+	"no_session_title": "Open Deer Dairy from its icon",
+	"no_session_text": "This tab cannot reach your journal.",
+	"gone_title": "Deer Dairy is closed",
+	"gone_text": "Open it from its icon to continue. You can close this tab.",
+
+	"passphrase": "Passphrase",
+	"setup_title": "Create your journal",
+	"setup_passphrase_hint": "Only this passphrase opens your journal. If you forget it, nobody can reset it for you.",
+	"setup_create": "Create journal",
+	"locked_title": "Your journal is locked",
+	"locked_unlock": "Unlock",
+	"open_title": "Your journal is open",
+	"problem_title": "Your journal cannot be opened",
+	"problem_needs_app": "It needs Deer Dairy {version} or later.",
+	"lock": "Lock",
+	"quit": "Quit",
+
+	"settings_damaged": "Some settings were damaged, so they were reset to their defaults. The old file was kept as settings.damaged.json.",
+	"settings_unreadable": "The settings could not be read. Deer Dairy is using the defaults and cannot save any changes to the settings.",
+
+	"error_disk_full": "The disk is full. Free up some space and try again.",
+	"error_journal_exists": "There is already a journal.",
+	"error_key_slots_damaged": "The part of the journal that checks your passphrase is damaged.",
+	"error_locked": "Your journal was locked before this could finish. Please try again.",
+	"error_newer": "The journal was last used with a newer version of Deer Dairy.",
+	"error_no_permission": "Deer Dairy is not allowed to read or change the files of your journal.",
+	"error_not_found": "There is no journal.",
+	"error_quitting": "Deer Dairy is quitting.",
+	"error_too_early": [
+		{
+			"declarations": ["input seconds", "local count = seconds: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "Too many wrong tries. Wait {seconds} second before the next one.",
+				"count=other": "Too many wrong tries. Wait {seconds} seconds before the next one."
+			}
+		}
+	],
+	"error_unknown": "Something went wrong. Please try again.",
+	"error_unreadable": "The files of your journal cannot be read.",
+	"error_wrong_secret": "This passphrase is wrong."
+}

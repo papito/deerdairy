@@ -71,3 +71,56 @@ jobs:
             grep "internal.${import%%:*}.broken.go.* import '${import#*:}' is not allowed" <<< "$out" || { echo "$out"; exit 1; }
           done
           rm -r internal/{leaf,stranger} internal/{disk,journal,securestore,settings,web}/broken.go
+
+  ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "*.sum"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.0.2
+        with:
+          node-version-file: ui/.node-version
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install the packages without running their scripts
+        run: npm ci
+
+      - name: Check that the committed files are what the build makes
+        run: |
+          npm run build
+          changes=$(git status --porcelain --untracked-files=all --ignored -- dist ../THIRD-PARTY-NOTICES.txt)
+          if [ -n "$changes" ]; then echo "$changes"; git diff -- ../THIRD-PARTY-NOTICES.txt; exit 1; fi
+
+      - name: Check that outdated files are noticed
+        if: runner.os == 'Linux'
+        run: |
+          sed -i 's/"passphrase": "/&New /' messages/en.json
+          touch dist/extra.js
+          git add -f dist/extra.js
+          npm run build
+          changes=$(git status --porcelain --untracked-files=all -- dist)
+          for change in ' M ui/dist/index.html' ' D ui/dist/assets/' '?? ui/dist/assets/' 'AD ui/dist/extra.js'; do
+            grep -F -- "$change" <<< "$changes" || { echo "$changes"; exit 1; }
+          done
+          git reset --hard --quiet
+          git clean --force --quiet dist
+
+      - name: Install the browsers
+        run: npx playwright install --only-shell ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium firefox webkit
+
+      - name: Test in the browsers
+        run: npm test

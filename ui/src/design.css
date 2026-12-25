@@ -1,0 +1,106 @@
+/* Every color and every shared measurement is named here. In light-dark(), the light theme comes first. */
+:root {
+	--font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", sans-serif;
+	--text-size: 15px;
+	--small-size: 13px;
+
+	--writing-font: var(--font);
+	--writing-size: 19px;
+	--writing-line-height: 1.6;
+	--writing-width: 89ch;
+	--heading-1-size: 32px;
+	--heading-2-size: 25px;
+	--heading-3-size: 19px;
+
+	--unit: 3px;
+	--sidebar-width: 296px;
+	--entry-gap: 24px;
+	--page-margin: min(40px, 7vw);
+	--corner: 14px;
+
+	color-scheme: light dark;
+	--page: light-dark(#f3f3f5, #0f0f11);
+	--paper: light-dark(#ffffff, #18181b);
+	--ink: light-dark(#1c1c1f, #ededf0);
+	--ink-soft: light-dark(#55555e, #b0b0b9);
+	--ink-faint: light-dark(#65656d, #9696a0);
+	--line: light-dark(#dfdfe4, #303036);
+	--field: light-dark(#878790, #7c7c86);
+	--accent: light-dark(#1d5fc4, #84b3f6);
+	--accent-hover: light-dark(#1c56ad, #92baf5);
+	--accent-ink: light-dark(#ffffff, #0b1a30);
+	--accent-soft: light-dark(#e2eaf7, #262c38);
+	--danger: light-dark(#b3261e, #f28b82);
+	--danger-soft: light-dark(#f6e3e2, #342728);
+	--hover: light-dark(#e9e9eb, #242427);
+	--found: light-dark(#ffe9a3, #5d4a00);
+	--scrim: light-dark(rgb(20 20 30 / 0.3), rgb(0 0 0 / 0.55));
+
+	--tag-red: light-dark(#d0453a, #ef7067);
+	--tag-orange: light-dark(#d2691e, #f0964b);
+	--tag-yellow: light-dark(#ad8300, #e0b93b);
+	--tag-lime: light-dark(#6a9a1f, #a3c957);
+	--tag-green: light-dark(#2f9e5f, #5cc68a);
+	--tag-teal: light-dark(#1b9a9a, #4cc5c2);
+	--tag-sky: light-dark(#2f8fd6, #62b4ee);
+	--tag-blue: light-dark(#3f6fd8, #7ea2f6);
+	--tag-indigo: light-dark(#6558d3, #a09bf7);
+	--tag-purple: light-dark(#9a4fc4, #c18df0);
+	--tag-pink: light-dark(#d4478c, #f07fb5);
+	--tag-brown: light-dark(#96694a, #c89b78);
+
+	--shadow-near: light-dark(rgb(20 20 30 / 0.1), rgb(0 0 0 / 0.45));
+	--shadow-edge: light-dark(rgb(20 20 30 / 0.06), rgb(0 0 0 / 0.27));
+	--shadow-far: light-dark(rgb(20 20 30 / 0.16), rgb(0 0 0 / 0.72));
+	--shadow: 0 1px 2px var(--shadow-near), 0 0 0 1px var(--shadow-edge);
+	--shadow-raised: 0 10px 30px var(--shadow-far), 0 1px 3px var(--shadow-near);
+}
+
+:root[data-theme="light"] {
+	color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+	color-scheme: dark;
+}
+
+*,
+::before,
+::after {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	background: var(--page);
+	color: var(--ink);
+	font: var(--text-size) / 1.45 var(--font);
+	overflow-wrap: break-word;
+	-webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+p {
+	margin: 0;
+}
+
+button,
+input {
+	font: inherit;
+	color: inherit;
+}
+
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.screen-reader-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}

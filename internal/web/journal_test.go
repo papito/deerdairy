@@ -93,7 +93,11 @@ func (s *server) follow(secret secret) *stream {
 		}
 	}()
 	s.t.Cleanup(stop)
-	return &stream{lines, stop}
+	followed := &stream{lines, stop}
+	if got := followed.next(s.t); got != `{"event":"accepted"}` {
+		s.t.Fatalf("got %s", got)
+	}
+	return followed
 }
 
 // next returns the next event, or nothing after the end.

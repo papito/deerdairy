@@ -1,0 +1,66 @@
+<script lang="ts">
+	import Button from "../../src/controls/Button.svelte";
+	import Dialog from "../../src/controls/Dialog.svelte";
+	import Field from "../../src/controls/Field.svelte";
+	import Message from "../../src/controls/Message.svelte";
+	import { dateAndTime } from "../../src/dates.ts";
+	import { m } from "../../src/paraglide/messages.js";
+
+	let asking = $state(false);
+	let lastChange = $state("");
+</script>
+
+<main>
+	<h1>{m.app_name()}</h1>
+
+	<section>
+		<Button look="primary">{m.setup_create()}</Button>
+		<Button>{m.locked_unlock()}</Button>
+		<Button look="quiet">{m.quit()}</Button>
+		<Button look="danger">{m.quit()}</Button>
+		<Button icon="lock">{m.lock()}</Button>
+		<Button icon="lock" label={m.lock()} />
+		<Button icon="lock" label={m.lock()} look="quiet" />
+	</section>
+
+	<Field label={m.app_name()} value={m.app_name()} />
+	<Field label={m.passphrase()} type="password" value="passphrase" hint={m.setup_passphrase_hint()} />
+	<Field label={m.passphrase()} type="password" error={m.error_wrong_secret()} />
+
+	<Message>{m.gone_text()}</Message>
+	<Message kind="warning">{m.settings_damaged()}</Message>
+	<Message>{m.error_too_early({ seconds: 1 })} {m.error_too_early({ seconds: 2 })}</Message>
+
+	<section>
+		<Button onclick={() => (asking = true)}>{m.quit()}</Button>
+	</section>
+	{#if asking}
+		<Dialog title={m.open_title()} onclose={() => (asking = false)}>
+			<p>{m.gone_text()}</p>
+			{#snippet actions(close)}
+				<Button onclick={close}>{m.lock()}</Button>
+				<Button look="danger" onclick={close}>{m.quit()}</Button>
+			{/snippet}
+		</Dialog>
+	{/if}
+
+	<Button look="quiet" onclick={() => (lastChange = dateAndTime(new Date("2026-12-24T18:05Z")))}>{m.open_title()}</Button>
+	<time>{lastChange}</time>
+</main>
+
+<style>
+	main {
+		display: flex;
+		flex-direction: column;
+		gap: var(--entry-gap);
+		max-width: 40em;
+		margin: auto;
+		padding: var(--page-margin);
+	}
+
+	section {
+		display: flex;
+		flex-wrap: wrap;
+		gap: calc(var(--unit) * 3);
+	}
+</style>

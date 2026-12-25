@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
@@ -186,9 +187,14 @@ func captureLog(t *testing.T) func() string {
 
 func checkHeaders(t *testing.T, response *http.Response) {
 	t.Helper()
+	checkHeadersOfFile(t, response, "no-store")
+}
+
+func checkHeadersOfFile(t *testing.T, response *http.Response, caching string) {
+	t.Helper()
 	for name, want := range map[string]string{
 		"Content-Security-Policy":      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
-		"Cache-Control":                "no-store",
+		"Cache-Control":                caching,
 		"X-Content-Type-Options":       "nosniff",
 		"Referrer-Policy":              "no-referrer",
 		"Cross-Origin-Resource-Policy": "same-origin",
@@ -214,11 +220,12 @@ func TestRequestsThatOtherSitesOrProgramsCanCauseAreRefused(t *testing.T) {
 	otherPort := fmt.Sprint(s.port%60000 + 1025)
 
 	anyMethod := []string{"GET", "HEAD", "OPTIONS", "POST", "PUT", "DELETE"}
-	pages := []string{"/", "/main.js"}
+	script := "/" + find(t, "assets/*.js")
+	pages := []string{"/", script}
 	others := []string{
-		"/api/state", "/api/session", "/api/tab", "/api/unknown", "/unknown", "/index.html", "/api", "/api/", "/api/state/", "/api/state?a=b", "/main.js/",
+		"/api/state", "/api/session", "/api/tab", "/api/unknown", "/unknown", "/index.html", "/api", "/api/", "/api/state/", "/api/state?a=b", "/assets", "/assets/", script + "/",
 		// The router would redirect or clean these.
-		"//api/state", "//main.js", "/./main.js", "/api/../main.js", "/api/../api/state", "/api//state", "/api/%2e%2e/main.js", "/api%2Fstate", "/%61pi/state", "/..", "//",
+		"//api/state", "/" + script, "/." + script, "/api/.." + script, "/api/../api/state", "/api//state", "/api/%2e%2e" + script, "/api%2Fstate", "/%61pi/state", "/..", "//",
 	}
 	for name, test := range map[string]struct {
 		headers []string
@@ -303,10 +310,10 @@ func TestAnswersToThePage(t *testing.T) {
 	host := s.hostHeader()
 	authorization := "Authorization: Bearer " + s.startSession().Reveal()
 	const (
-		html, script, JSON                 = "text/html; charset=utf-8", "text/javascript; charset=utf-8", "application/json"
+		html, JSON                         = "text/html; charset=utf-8", "application/json"
 		notFound, wrongMethod, noSuchTrust = `{"error":"not_found"}`, `{"error":"wrong_method"}`, `{"error":"unauthorized"}`
 	)
-	page, main := file(t, "index.html"), file(t, "main.js")
+	page, script := file(t, "index.html"), "/"+find(t, "assets/*.js")
 
 	for _, test := range []struct {
 		request   string
@@ -320,9 +327,8 @@ func TestAnswersToThePage(t *testing.T) {
 		{"GET /", []string{"Sec-Fetch-Site: none"}, 200, html, page, ""},
 		{"GET /?a=b", []string{"Sec-Fetch-Site: cross-site"}, 200, html, page, ""},
 		{"HEAD /", nil, 200, html, "", ""},
-		{"GET /main.js", []string{sameOrigin}, 200, script, main, ""},
 		{"POST /", []string{sameOrigin}, 405, JSON, wrongMethod, "GET"},
-		{"POST /main.js", []string{sameOrigin}, 405, JSON, wrongMethod, "GET"},
+		{"POST " + script, []string{sameOrigin}, 405, JSON, wrongMethod, "GET"},
 		{"OPTIONS /", []string{sameOrigin}, 405, JSON, wrongMethod, "GET"},
 		{"GET /api/state", []string{sameOrigin}, 401, JSON, noSuchTrust, ""},
 		{"GET /api/state", []string{sameOrigin, authorization}, 200, JSON, `{"journal":"none"}`, ""},
@@ -339,7 +345,7 @@ func TestAnswersToThePage(t *testing.T) {
 		{"GET /api/state/", []string{sameOrigin, authorization}, 404, JSON, notFound, ""},
 		{"GET //api/state", []string{sameOrigin, authorization}, 404, JSON, notFound, ""},
 		{"GET /api/../api/state", []string{sameOrigin, authorization}, 404, JSON, notFound, ""},
-		{"GET /api/../main.js", []string{sameOrigin}, 404, JSON, notFound, ""},
+		{"GET /api/.." + script, []string{sameOrigin}, 404, JSON, notFound, ""},
 		{"GET /../../../../etc/passwd", []string{sameOrigin}, 404, JSON, notFound, ""},
 		{"GET /..%2f..%2fui.go", []string{sameOrigin}, 404, JSON, notFound, ""},
 	} {
@@ -351,6 +357,71 @@ func TestAnswersToThePage(t *testing.T) {
 			checkHeaders(t, response)
 		})
 	}
+}
+
+func TestFilesWithAHashInTheirNameAreCached(t *testing.T) {
+	s := newServer(t, nil)
+	for pattern, mediaType := range map[string]string{
+		"assets/*.js":  "text/javascript; charset=utf-8",
+		"assets/*.css": "text/css; charset=utf-8",
+	} {
+		name := find(t, pattern)
+		response, body := s.sendRaw("GET /"+name+" HTTP/1.1", []string{s.hostHeader(), sameOrigin}, "")
+		if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != mediaType || body != file(t, name) {
+			t.Errorf("%s: got status %d, headers %v, body %q", name, response.StatusCode, response.Header, body)
+		}
+		checkHeadersOfFile(t, response, "private, max-age=31536000, immutable")
+	}
+}
+
+func TestPageHasTheLanguageAndThemeFromTheSettings(t *testing.T) {
+	for name, test := range map[string]struct{ settings, want string }{
+		"nothing chosen":    {`{}`, `<html lang="en">`},
+		"dark":              {`{"theme":"dark"}`, `<html lang="en" data-theme="dark">`},
+		"language":          {`{"language":"en-XA","theme":"light"}`, `<html lang="en-XA" data-theme="light">`},
+		"unknown language":  {`{"language":"tlh"}`, `<html lang="en">`},
+		"HTML as language":  {`{"language":"en\"><script>alert(1)</script>"}`, `<html lang="en">`},
+		"HTML as the theme": {`{"theme":"\"><script>alert(1)</script>"}`, `<html lang="en">`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			folder := t.TempDir()
+			if err := os.WriteFile(filepath.Join(folder, "settings.json"), []byte(test.settings), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s := newServerIn(t, folder, nil)
+			_, body := s.sendRaw("GET / HTTP/1.1", []string{s.hostHeader()}, "")
+			if want := strings.Replace(file(t, "index.html"), `<html lang="en">`, test.want, 1); body != want {
+				t.Errorf("got %q", body)
+			}
+		})
+	}
+}
+
+// The page shows a general message for codes that it does not know, so nobody would notice a missing one.
+func TestPageExplainsEveryKnownProblem(t *testing.T) {
+	texts, err := os.ReadFile("../../ui/src/errors.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems := []error{&securestore.NewerVersionError{}, tooEarly(time.Second)}
+	for _, k := range known {
+		problems = append(problems, k.err)
+	}
+	for _, problem := range problems {
+		if code := answerTo(problem).Code; !strings.Contains(string(texts), "\t"+code+": m.") {
+			t.Errorf("the page has no text for %s", code)
+		}
+	}
+}
+
+// find returns the name of the only file that matches the pattern.
+func find(t *testing.T, pattern string) string {
+	t.Helper()
+	names, err := fs.Glob(ui.Files(), pattern)
+	if err != nil || len(names) != 1 {
+		t.Fatalf("%s: found %q, error %v", pattern, names, err)
+	}
+	return names[0]
 }
 
 func file(t *testing.T, name string) string {
