@@ -168,10 +168,17 @@ const searchRequest = "search-now"
 func awaitSearch(t *testing.T, folder string) {
 	t.Helper()
 	request := filepath.Join(folder, searchRequest)
+	// Windows denies access to a file that was removed while someone still had it open.
+	denied := func(err error) bool { return errors.Is(err, fs.ErrPermission) }
 	err := os.WriteFile(request, nil, 0o600)
-	for err == nil {
+	for deadline := time.Now().Add(20 * time.Second); denied(err) && time.Now().Before(deadline); err = os.WriteFile(request, nil, 0o600) {
 		time.Sleep(time.Millisecond)
-		_, err = os.Stat(request)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); err == nil || denied(err) && time.Now().Before(deadline); _, err = os.Stat(request) {
+		time.Sleep(time.Millisecond)
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
