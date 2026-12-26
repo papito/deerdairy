@@ -7,12 +7,13 @@
 
 	type Props = {
 		format?: Format;
+		status?: string;
 		onaction: (action: Action) => void;
 		onlink: () => void;
 		onescape: () => void;
 	};
 
-	const { format, onaction, onlink, onescape }: Props = $props();
+	const { format, status, onaction, onlink, onescape }: Props = $props();
 
 	const block = $derived(format?.block);
 	/** Tools that do something once, such as the divider, are not here. */
@@ -71,6 +72,7 @@
 			{/each}
 		</span>
 	{/each}
+	{#if status}<span class="status">{status}</span>{/if}
 </div>
 
 <style>
@@ -89,5 +91,11 @@
 		padding-block: var(--unit);
 		background: var(--page);
 		color: var(--ink-soft);
+	}
+
+	.status {
+		align-self: center;
+		margin-inline: auto calc(var(--unit) * 2);
+		font-size: var(--small-size);
 	}
 </style>

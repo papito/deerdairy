@@ -94,6 +94,7 @@ var headers = map[string]string{
 	"Cross-Origin-Resource-Policy": "same-origin",
 	"Cross-Origin-Opener-Policy":   "same-origin",
 	"Permissions-Policy":           "microphone=(self), camera=(), geolocation=()",
+	"X-Dns-Prefetch-Control":       "off", // otherwise, browsers look up the name of a site before its link is opened
 }
 
 func (s *Server) ServeHTTP(writer http.ResponseWriter, r *http.Request) {

@@ -1,7 +1,7 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, ask, checkScreen, click, createJournal, editor, entries, expect, expectLocked, expectOpen, expectSaved, field, goBack, lock, looks,
+	addEntry, alert, allTags, ask, checkScreen, click, createJournal, editor, entries, expect, expectLocked, expectOpen, expectSaved, field, goBack, lock, looks,
 	openEntry, setVisibility, showAll, startEntry, storedTexts, tabTo, tagField, test,
 } from "./app.ts";
 
@@ -97,7 +97,7 @@ test("an entry can be written, formatted, linked, dated and tagged by keyboard a
 	await expect(page.locator("dialog")).toHaveCount(0);
 	await expect(editor(page)).toBeFocused();
 	const link = editor(page).getByRole("link");
-	await expect(link).toHaveAttribute("href", "https://example.com/red");
+	await expect(link).toHaveAttribute("data-href", "https://example.com/red");
 	await page.keyboard.press("ArrowLeft");
 	await expect(linkButton(page)).toBeVisible();
 	await page.keyboard.press("ControlOrMeta+k");
@@ -110,7 +110,7 @@ test("an entry can be written, formatted, linked, dated and tagged by keyboard a
 	await tabTo(page, field(page, m.link_address()), "Shift+Tab");
 	await field(page, m.link_address()).fill("me@example.com");
 	await page.keyboard.press("Enter");
-	await expect(link).toHaveAttribute("href", "mailto:me@example.com");
+	await expect(link).toHaveAttribute("data-href", "mailto:me@example.com");
 	await expect(page.locator("dialog")).toHaveCount(0);
 	await page.keyboard.press("ControlOrMeta+k");
 	await tabTo(page, page.getByRole("button", { name: m.link_remove() }));
@@ -243,6 +243,42 @@ const bring = (page: Page, kind: "paste" | "drop", content: Clipboard) =>
 		if (!event.defaultPrevented) throw new Error("the browser would handle this by itself");
 	}, { kind, content });
 
+/** The text with its line breaks, as the writer sees it. */
+const linesIn = (text: Locator) =>
+	text.evaluate((root) =>
+		[...root.children].map((block) =>
+			[...block.childNodes].map((node) => (node.nodeName !== "BR" ? node.textContent : (node as Element).className ? "" : "\n")).join(""),
+		).join("\n\n"),
+	);
+
+test("text that is pasted without formatting stays exactly as it was", async ({ openTab }) => {
+	const page = await open(openTab);
+	const text = [
+		"5*3*2 = 30 and __init__", "C:\\_new\\*x and \\\\server\\share", "    indented", "\ttab", "two  spaces  ", "# 1", "- 2", "1. 3", "", "", "", "> 4", "+ 5",
+		"<b>6</b> &amp; [7](javascript:x) <me@example.com>", "", "***", "", "```", "\\", "| a | b |", "|---|---|", "[8]: y", "Title", "=====", "[ ] end",
+	].join("\n");
+	await page.keyboard.down("Shift");
+	await bring(page, "paste", { text: text.replace("\n", "\r\n"), html: "<b>formatted</b>" });
+	await page.keyboard.up("Shift");
+	expect(await linesIn(editor(page))).toBe(text);
+	await expectSaved(page);
+	await goBack(page);
+	const shown = entries(page).locator(".text:not(.raw)");
+	await expect(shown).toBeVisible();
+	expect(await linesIn(shown)).toBe(text);
+
+	await startEntry(page);
+	await page.keyboard.type("Before  after");
+	for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowLeft");
+	await page.keyboard.down("Shift");
+	await bring(page, "paste", { text: "*one*\ntwo" });
+	await page.keyboard.up("Shift");
+	await page.keyboard.type("!");
+	expect(await linesIn(editor(page))).toBe("Before *one*\ntwo! after");
+	await bring(page, "paste", { text: "*three*" });
+	await expect(editor(page).locator("em")).toHaveText("three");
+});
+
 const webPage = `<meta charset="utf-8"><h1 id="session" onclick="x()">Title</h1><script>window.ran = 1</script><style>p { color: red }</style>
 	<p style="background: url(https://tracker.example/style.png)">Hello <span style="color: red; font-weight:700">bold</span> <img src="https://tracker.example/1.png" srcset="https://tracker.example/2.png 2x" onerror="window.ran = 1" alt="cat">
 	<a href="https://example.com/page">good</a> <a href="javascript:window.ran=1">bad</a> <a href="/relative">relative</a> <a href="file:///etc/passwd">file</a>
@@ -331,6 +367,70 @@ test("a name that cannot be a tag is explained, and does not hold back the text"
 	// If "fine" was really made, "FINE" is the same tag, so there is nothing to offer.
 	await tagField(page).fill("FINE");
 	await expect(page.getByRole("option")).toHaveCount(0);
+});
+
+const tagsOf = (page: Page) => page.getByRole("group", { name: m.tags() }).getByRole("button");
+
+test("a tag name that was typed but not confirmed is added when its field loses the focus", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	await addEntry(page, "Older", { newTags: ["Garden", "Reading"] });
+	await page.reload();
+	await startEntry(page);
+	await tagField(page).fill("Family");
+	await page.keyboard.press("Tab");
+	await expect(tagsOf(page)).toHaveAccessibleName(m.tag_remove({ name: "Family" }));
+	await tagField(page).fill(" garden");
+	await editor(page).click();
+	await expect(tagsOf(page)).toHaveCount(2);
+	await expect(tagField(page)).toHaveValue("");
+
+	// A click on a suggestion chooses only that one.
+	await tagField(page).fill("rea");
+	await page.getByRole("option", { name: "Reading" }).click();
+	await expect(tagsOf(page)).toHaveCount(3);
+	await tagField(page).fill("Nothing");
+	await page.keyboard.press("Escape");
+	await page.keyboard.press("Escape");
+	await expect(tagField(page)).toHaveValue("");
+	await page.keyboard.press("Tab");
+	// When the writer looks at another window, the field gets the focus back later.
+	await tagField(page).fill("Half");
+	await tagField(page).evaluate((input) => input.dispatchEvent(new FocusEvent("blur")));
+	await expect(tagField(page)).toHaveValue("Half");
+	await tagField(page).fill("");
+	await expectSaved(page);
+	await expect(tagsOf(page)).toHaveCount(3);
+	expect((await allTags(page)).tags.map(({ name }) => name).sort()).toEqual(["Family", "Garden", "Reading"]);
+});
+
+test("a writer who leaves right after typing a name that cannot be a tag learns why", async ({ openTab }) => {
+	const page = await open(openTab);
+	await page.keyboard.type("Words");
+	await tagField(page).fill("x".repeat(51));
+	await page.evaluate(() => history.back());
+	await expect(alert(page)).toHaveText(m.error_tag_name_too_long());
+	await goBack(page);
+	await expectOpen(page);
+	expect(await storedTexts(page)).toEqual(["Words\n"]);
+});
+
+test("a tag name is not cut off while an input method composes it", async ({ openTab, browserName }) => {
+	test.skip(browserName !== "chromium", "only Chromium lets a test use an input method");
+	const page = await open(openTab);
+	const session = await page.context().newCDPSession(page);
+	await page.keyboard.type("Words");
+	await tagField(page).focus();
+	for (const text of ["n", "に", "にほ", "にほん"]) {
+		await session.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+		await page.waitForTimeout(600);
+	}
+	await expectSaved(page);
+	await expect(tagsOf(page)).toHaveCount(0);
+	await editor(page).click();
+	await expect(tagsOf(page)).toHaveAccessibleName(m.tag_remove({ name: "にほん" }));
+	await expectSaved(page);
+	expect((await allTags(page)).tags.map(({ name }) => name)).toEqual(["にほん"]);
 });
 
 test("a save does not disturb a character that is still being composed", async ({ openTab }) => {

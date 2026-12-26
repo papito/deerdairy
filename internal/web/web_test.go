@@ -201,6 +201,7 @@ func checkHeadersOfFile(t *testing.T, response *http.Response, caching string) {
 		"Cross-Origin-Resource-Policy": "same-origin",
 		"Cross-Origin-Opener-Policy":   "same-origin",
 		"Permissions-Policy":           "microphone=(self), camera=(), geolocation=()",
+		"X-Dns-Prefetch-Control":       "off",
 	} {
 		if got := response.Header[name]; !slices.Equal(got, []string{want}) {
 			t.Errorf("%s is %q", name, got)

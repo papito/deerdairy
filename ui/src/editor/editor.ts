@@ -19,7 +19,7 @@ import { chainCommands } from "@milkdown/kit/prose/commands";
 import { gapCursor } from "@milkdown/kit/prose/gapcursor";
 import { InputRule } from "@milkdown/kit/prose/inputrules";
 import { keymap } from "@milkdown/kit/prose/keymap";
-import { Fragment, type Node, type Schema, Slice } from "@milkdown/kit/prose/model";
+import { Fragment, type Mark, type Node, type ResolvedPos, type Schema, Slice } from "@milkdown/kit/prose/model";
 import { splitListItem } from "@milkdown/kit/prose/schema-list";
 import { AllSelection, type Command, EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
@@ -34,6 +34,8 @@ type Options = {
 	text: string;
 	isEditable: () => boolean;
 	isSpellChecked: () => boolean;
+	/** How many pixels at the top of the window are covered. */
+	coveredHeight: () => number;
 	/** The document has changed. Reading it takes time, so it is not passed on. */
 	onchange: () => void;
 	onformat: (format: Format) => void;
@@ -175,6 +177,9 @@ const keys = (options: Options) => $prose((ctx) => {
 	});
 });
 
+const linesOf = (text: string, schema: Schema, marks?: readonly Mark[]) =>
+	text.split("\n").flatMap((line, i) => [...(i ? [schema.nodes.hardbreak!.create()] : []), ...(line ? [schema.text(line, marks)] : [])]);
+
 /** Pasted text that the editor does not format is ordinary text, which the writer can change. */
 function rawToText(fragment: Fragment, schema: Schema): Fragment {
 	const nodes: Node[] = [];
@@ -182,8 +187,7 @@ function rawToText(fragment: Fragment, schema: Schema): Fragment {
 		if (node.type.name === "raw") {
 			nodes.push(schema.text(node.attrs.value, node.marks));
 		} else if (node.type.name === "raw_block") {
-			const lines = (node.attrs.value as string).split("\n").flatMap((line, i) => [...(i ? [schema.nodes.hardbreak!.create()] : []), ...(line ? [schema.text(line)] : [])]);
-			nodes.push(schema.nodes.paragraph!.create(null, lines));
+			nodes.push(schema.nodes.paragraph!.create(null, linesOf(node.attrs.value, schema)));
 		} else {
 			nodes.push(node.isLeaf ? node : node.copy(rawToText(node.content, schema)));
 		}
@@ -195,31 +199,60 @@ const pastedText = $pasteRule(() => ({
 	run: (slice, { state }) => new Slice(rawToText(slice.content, state.schema), slice.openStart, slice.openEnd),
 }));
 
-const input = $prose(() => new Plugin({
-	props: {
-		transformPastedHTML: preparePasted,
-		// Otherwise, the browser itself would try to paste a picture, or the selected text would be replaced with nothing.
-		handlePaste: (_view, _event, slice) => slice.size === 0,
-		handleDOMEvents: {
-			/** Browsers replace a selected text with elements that have styles of their own, which the security policy forbids. */
-			beforeinput(view, event) {
-				const { inputType, data } = event;
-				const { from, to, empty } = view.state.selection;
-				if (empty || inputType !== "insertText" || !data) return false;
-				const insert = () => view.state.tr.insertText(data).scrollIntoView();
-				if (!view.someProp("handleTextInput", (handle) => handle(view, from, to, data, insert))) view.dispatch(insert());
-				event.preventDefault();
-				return true;
+/** Text without its formatting, with every character and line break. */
+function literally(text: string, position: ResolvedPos): Slice {
+	const { schema } = position.doc.type;
+	const paragraphs = text.replace(/\r\n?/g, "\n").split(/(?<=[^\n])\n\n/);
+	return new Slice(Fragment.from(paragraphs.map((lines) => schema.nodes.paragraph!.create(null, linesOf(lines, schema, position.marks())))), 1, 1);
+}
+
+const input = $prose(() => {
+	let isLiteral = false; // from reading the clipboard until its content is inserted
+	return new Plugin({
+		props: {
+			transformPastedHTML: preparePasted,
+			clipboardTextParser(text, position, isPlain) {
+				isLiteral = isPlain;
+				return isPlain ? literally(text, position) : (null as unknown as Slice);
+			},
+			handlePaste(view, _event, slice) {
+				if (isLiteral) view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+				// Otherwise, the browser itself would try to paste a picture, or the selected text would be replaced with nothing.
+				const isDone = isLiteral || slice.size === 0;
+				isLiteral = false;
+				return isDone;
+			},
+			handleDOMEvents: {
+				/** Browsers replace a selected text with elements that have styles of their own, which the security policy forbids. */
+				beforeinput(view, event) {
+					const { inputType, data } = event;
+					const { from, to, empty } = view.state.selection;
+					if (empty || inputType !== "insertText" || !data) return false;
+					const insert = () => view.state.tr.insertText(data).scrollIntoView();
+					if (!view.someProp("handleTextInput", (handle) => handle(view, from, to, data, insert))) view.dispatch(insert());
+					event.preventDefault();
+					return true;
+				},
 			},
 		},
-	},
-}));
+	});
+});
 
 const taskOf = (view: EditorView, box: EventTarget | null) =>
 	box instanceof HTMLInputElement ? findTask(view.state.doc.resolve(view.posAtDOM(box.nextElementSibling!, 0))) : undefined;
 
 const mouse = $prose(() => new Plugin({
 	props: {
+		markViews: {
+			/** Browsers connect to the address of a link as soon as the mouse is pressed, even if that only moves the cursor. */
+			link({ attrs: { href, title } }) {
+				const dom = document.createElement("a");
+				dom.setAttribute("role", "link");
+				dom.dataset.href = href;
+				dom.title = title ? `${title}\n${href}` : href;
+				return { dom };
+			},
+		},
 		handleDOMEvents: {
 			// Keeps the focus and the selection in the text.
 			mousedown: (_view, event) => event.target instanceof HTMLInputElement && (event.preventDefault(), true),
@@ -230,10 +263,8 @@ const mouse = $prose(() => new Plugin({
 			},
 			click(_view, event) {
 				const link = (event.target as Element).closest("a");
-				if (!link) return false;
-				event.preventDefault(); // one click puts the cursor into the link
-				if (event.metaKey || event.ctrlKey) open(link.href, "_blank", "noopener,noreferrer");
-				return true;
+				if (link && (event.metaKey || event.ctrlKey)) open(link.dataset.href, "_blank", "noopener,noreferrer");
+				return false;
 			},
 		},
 	},
@@ -255,6 +286,8 @@ export async function createEditor(root: HTMLElement, options: Options) {
 			ctx.set(rootCtx, root);
 			ctx.set(editorViewOptionsCtx, {
 				editable: options.isEditable,
+				scrollThreshold: { left: 0, right: 0, bottom: 0, get top() { return options.coveredHeight(); } },
+				scrollMargin: { left: 5, right: 5, bottom: 5, get top() { return options.coveredHeight() + 5; } },
 				attributes: ({ doc }) => ({
 					class: options.isEditable() && doc.childCount === 1 && doc.firstChild!.type.name === "paragraph" && doc.content.size === 2 ? "text empty" : "text",
 					"aria-label": m.editor_label(),
@@ -290,6 +323,13 @@ export async function createEditor(root: HTMLElement, options: Options) {
 		removeLink() {
 			ctx.get(commandsCtx).call(removeLinkCommand.key);
 			view.focus();
+		},
+		/** Must be called when more of the window is covered. If the cursor was visible before, it stays visible. */
+		keepCursorVisible() {
+			if (!view.hasFocus() || view.composing) return;
+			const { top, bottom } = view.coordsAtPos(view.state.selection.head);
+			// In some browsers, what covers the window has also pushed the text down.
+			if (bottom > 0 && top < innerHeight + options.coveredHeight()) view.dispatch(view.state.tr.scrollIntoView());
 		},
 		/** Must be called when the result of isEditable or isSpellChecked has changed. */
 		update: () => view.setProps({}),

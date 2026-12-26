@@ -25,7 +25,7 @@
 	let suggestion = $state.raw(server.suggestRecoveryKey());
 	let message = $state("");
 	let isTaken = false; // copied, printed, saved or written down
-	let mayWork = false; // the last step failed, but the key may have been set
+	let mayWork = false; // the last step is running, or has failed although the key may have been set
 	let leave = $state<() => void>(); // what the writer has chosen, but must confirm first
 	let typed = $state("");
 	let passphrase = $state("");
@@ -34,7 +34,15 @@
 	const number = 1 + (crypto.getRandomValues(new Uint8Array(1))[0]! % 7);
 	const made = m.key_paper_date({ date: today() });
 
-	$effect(() => () => URL.revokeObjectURL(file));
+	const { view } = server;
+
+	$effect(() => () => {
+		URL.revokeObjectURL(file);
+		// While effects end, Svelte still returns the view from before.
+		queueMicrotask(() => {
+			if (isTaken && server.view !== view && !server.isOpen) server.notice = mayWork ? "key_unsure" : "key_useless";
+		});
+	});
 
 	async function copy(recoveryKey: string) {
 		message = "";
@@ -88,10 +96,12 @@
 
 	async function finish(recoveryKey: string) {
 		await checkGroup(recoveryKey);
+		const mightWork = mayWork;
+		mayWork = true;
 		try {
 			await onfinish(recoveryKey, passphrase);
 		} catch (error) {
-			mayWork ||= !(error instanceof ServerError && error.path) || error.code === "internal";
+			mayWork = mightWork || !(error instanceof ServerError && error.path) || error.code === "internal";
 			throw error;
 		}
 	}

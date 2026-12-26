@@ -36,6 +36,8 @@ export class Writing {
 	status = $state<"empty" | "saving" | "saved">("empty");
 	/** The writer wants to leave, but the text cannot be saved. */
 	question = $state.raw<(leave: boolean) => void>();
+	/** Adds a tag whose name is typed but not confirmed. The field for tags sets this. */
+	confirmTag?: () => void;
 
 	#readText: () => string;
 	#countCharacters: () => number;
@@ -106,30 +108,37 @@ export class Writing {
 		this.#changeTags(this.#tagChanges.filter((change) => !("create" in change) || change.create !== name));
 	}
 
-	/** Saves until nothing is left to save. Returns false if a save fails. */
+	/** Saves until nothing is left to save. Returns false if that fails or takes too long. */
 	async finish(): Promise<boolean> {
+		this.confirmTag?.();
+		const end = performance.now() + steady;
 		while (!this.isSaved) {
-			if (!(await this.#save())) return false;
+			if (!(await this.#save()) && (this.failure || !server.isOpen || performance.now() > end)) return false;
 		}
 		return true;
 	}
 
-	/** Saves everything, or lets the writer decide what happens to a text that cannot be saved. Returns whether to leave. */
+	/**
+	 * Saves everything, or lets the writer decide what happens to a text that cannot be saved. Returns whether to leave, which is
+	 * also true if the text is saved while the writer is being asked.
+	 */
 	async mayLeave(): Promise<boolean> {
 		if (await this.finish()) return true;
 		this.question?.(false);
-		const leaves = await new Promise<boolean>((resolve) => (this.question = resolve));
-		this.question = undefined;
+		const { promise, resolve } = Promise.withResolvers<boolean>();
+		this.question = resolve;
+		const leaves = await promise;
+		if (this.question === resolve) this.question = undefined;
 		return leaves;
 	}
 
 	/**
 	 * Like mayLeave, for a writer who goes somewhere else in the open journal. If the last save has just shown that this tab is out
-	 * of date, the writer must see first where the text is now.
+	 * of date or that a tag cannot have its name, the writer must see that first.
 	 */
 	async mayGoOn(): Promise<boolean> {
-		const seen = this.outOfDate;
-		if (!(await this.mayLeave()) || this.outOfDate !== seen) return false;
+		const { outOfDate, tagFailure } = this;
+		if (!(await this.mayLeave()) || this.outOfDate !== outOfDate || (this.tagFailure && this.tagFailure !== tagFailure)) return false;
 		this.markSeen();
 		return true;
 	}
@@ -168,6 +177,7 @@ export class Writing {
 
 	#showSaved() {
 		this.status = this.#savedText.trim() || this.tags.length > 0 ? "saved" : "empty";
+		this.question?.(true);
 	}
 
 	#without = (id: string) => this.#tagChanges.filter((change) => !("add" in change && change.add === id) && !("remove" in change && change.remove === id));

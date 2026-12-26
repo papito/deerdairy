@@ -31,7 +31,8 @@ test("a list shows every example of CommonMark like the editor", async ({ contro
 		const problems: string[][] = [];
 		const simplify = (element: Element) => {
 			for (const helper of element.querySelectorAll("[class^=ProseMirror]")) helper.remove();
-			return element.innerHTML.replaceAll(/ (disabled|draggable|contenteditable)="[^"]*"/g, "");
+			const html = element.innerHTML.replaceAll(/ (disabled|draggable|contenteditable)="[^"]*"/g, "");
+			return html.replaceAll(/<a [^>]*?href="([^"]*)"[^>]*>/g, "<a $1>"); // the editor has no href, so that the browser does not know the address
 		};
 		for (const text of examples) {
 			const editor = await window.openEditor(text);

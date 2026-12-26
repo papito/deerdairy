@@ -12,11 +12,15 @@
 		spellcheck?: boolean;
 		/** Starts with the cursor in the text. */
 		autofocus?: boolean;
+		/** A short text at the end of the toolbar. */
+		status?: string;
+		/** How many pixels at the top of the window are covered. */
+		coveredHeight?: number;
 		onchange: () => void;
 		onescape: () => void;
 	};
 
-	const { text, editable, spellcheck = false, autofocus, onchange, onescape }: Props = $props();
+	const { text, editable, spellcheck = false, autofocus, status, coveredHeight = 0, onchange, onescape }: Props = $props();
 
 	let root: HTMLElement;
 	let editor: TextEditor | undefined;
@@ -34,6 +38,7 @@
 			text,
 			isEditable: () => editable,
 			isSpellChecked: () => spellcheck,
+			coveredHeight: () => coveredHeight,
 			onchange,
 			onformat: (now) => (format = now),
 			onlink: () => (isLinking = true),
@@ -51,6 +56,10 @@
 		editor?.update();
 	});
 
+	$effect(() => {
+		if (coveredHeight) editor?.keepCursorVisible();
+	});
+
 	/** A file that is dropped beside the text would replace the page. */
 	function ignoreFile(event: DragEvent) {
 		if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
@@ -63,7 +72,7 @@
 
 <div class="editor">
 	{#if editable}
-		<Toolbar {format} onaction={(action) => editor!.run(action)} onlink={() => (isLinking = true)} onescape={() => editor!.focus()} />
+		<Toolbar {format} {status} onaction={(action) => editor!.run(action)} onlink={() => (isLinking = true)} onescape={() => editor!.focus()} />
 	{/if}
 	<div bind:this={root}></div>
 </div>

@@ -20,6 +20,7 @@
 		key_changed: m.notice_key_changed,
 		key_kept: m.notice_key_kept,
 		key_unsure: m.notice_key_unsure,
+		key_useless: m.notice_key_useless,
 		aside: m.notice_aside,
 		text_unsaved: m.notice_text_unsaved,
 	};

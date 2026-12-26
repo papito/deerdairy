@@ -111,7 +111,7 @@ export type Kept = { entry: string; pastVersion?: string };
 export type Saved = { revision: number; tags?: string[]; outOfDate?: boolean; kept?: Kept };
 
 /** What the next screen must say about something that ended after its own screen was gone. */
-export type Notice = `${"passphrase" | "key"}_${"changed" | "kept" | "unsure"}` | "aside" | "text_unsaved";
+export type Notice = `${"passphrase" | "key"}_${"changed" | "kept" | "unsure"}` | "key_useless" | "aside" | "text_unsaved";
 
 const contactEvery = 60_000;
 const activityEvery = 30_000;
@@ -180,6 +180,7 @@ class Server {
 			this.#attend();
 		});
 		addEventListener("beforeunload", (event) => {
+			this.writing?.confirmTag?.();
 			if (this.writing?.needsWarning) event.preventDefault();
 			// Safari ends the stream before pagehide, and a save would then have to wait until the server has proved itself.
 			else this.writing?.hurry();
@@ -258,7 +259,7 @@ class Server {
 	}
 
 	async setRecoveryKey(passphrase: string, recoveryKey: string) {
-		await this.#change("key", "/api/recovery-key", { passphrase, recoveryKey });
+		await this.#change("key", "/api/recovery-key", { passphrase, recoveryKey }, "key_useless");
 	}
 
 	async removeRecoveryKey(passphrase: string) {
@@ -471,8 +472,8 @@ class Server {
 	 * If the journal is locked meanwhile, the next screen says how the change ended. The server finishes a change even if the
 	 * connection breaks, so nothing was changed only if it says so, or if this request was never sent.
 	 */
-	async #change(what: "passphrase" | "key", path: string, body: object) {
-		let end: "changed" | "kept" | "unsure" = "changed";
+	async #change(what: "passphrase" | "key", path: string, body: object, kept: Notice = `${what}_kept`) {
+		let notice: Notice = `${what}_changed`;
 		try {
 			await this.#send(path, { body, id: crypto.randomUUID() });
 			this.#unsure.delete(what);
@@ -482,10 +483,10 @@ class Server {
 				this.#unsure.add(what);
 				await this.#contact(this.#secret).catch(() => {}); // the journal may be locked by now
 			}
-			end = this.#unsure.has(what) ? "unsure" : "kept";
+			notice = this.#unsure.has(what) ? `${what}_unsure` : kept;
 			throw isKnown ? error : new ServerError(`${what}_unsure`);
 		} finally {
-			if (!this.isOpen) this.notice = `${what}_${end}`;
+			if (!this.isOpen) this.notice = notice;
 		}
 	}
 
@@ -557,13 +558,7 @@ class Server {
 
 	/** While this runs, the server still accepts changes. */
 	async #saveLast() {
-		const end = performance.now() + lastSaveLimit;
-		while (this.writing && !this.writing.isSaved) {
-			const rest = end - performance.now();
-			const isSaved = await Promise.race([this.writing.finish(), sleep(rest)]);
-			if (isSaved || rest <= 0 || this.writing?.failure) return;
-			await sleep(100);
-		}
+		await Promise.race([this.writing?.finish(), sleep(lastSaveLimit)]);
 	}
 
 	/**

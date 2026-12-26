@@ -41,6 +41,17 @@
 	// svelte-ignore state_referenced_locally
 	const writing = new Writing(entry, () => editor.readText(), () => editor.countCharacters());
 	const { outOfDate, failure } = $derived(writing);
+	let hasDeleted = false; // the writer asked for it, but it may have failed
+	let deleteFailure = $state.raw<unknown>();
+	const hasWarning = $derived(!entry.deleted && !!(outOfDate || isGone || failure || deleteFailure));
+	let warningHeight = $state(0);
+	const coveredHeight = $derived(hasWarning ? warningHeight : 0);
+	let isBarVisible = $state(true);
+	const status = $derived.by(() => {
+		if (outOfDate || isGone) return "";
+		if (failure) return m.entry_not_saved();
+		return { saving: m.entry_saving(), saved: m.entry_saved(), empty: "" }[writing.status];
+	});
 	const editable = $derived(!server.state.damage && !entry.deleted && !outOfDate && !isGone);
 	const written = $derived(entry.created?.slice(0, 10) ?? localDay());
 
@@ -53,23 +64,41 @@
 		};
 	});
 
+	/** Makes the browser scroll a control with the focus to where the warning does not cover it. */
+	$effect(() => {
+		const { style } = document.documentElement;
+		style.scrollPaddingTop = `${coveredHeight}px`;
+		return () => (style.scrollPaddingTop = "");
+	});
+
+	function watch(bar: HTMLElement) {
+		const observer = new IntersectionObserver((seen) => (isBarVisible = seen.at(-1)!.intersectionRatio > 0.9), { threshold: [0.9, 1] });
+		observer.observe(bar);
+		return () => observer.disconnect();
+	}
+
 	let wasCovered = false;
 	$effect(() => {
 		if (!server.covered && wasCovered) void untrack(look);
 		wasCovered = server.covered;
 	});
 
-	/** When the page is shown again, checks whether the entry was changed in another tab. */
+	/** Checks whether the entry was deleted, or changed in another tab. */
 	async function look() {
 		if (writing.status !== "saved" || !editable) return;
 		try {
 			const now = await server.readEntry(writing.id);
 			if (!writing.isSaved) return;
-			if (now.deleted) isGone = true;
+			if (now.deleted) leaveDeleted();
 			else if (now.revision !== writing.revision) onnewer(now, page.querySelector(".text")!.contains(document.activeElement));
 		} catch (error) {
-			if (writing.isSaved && error instanceof ServerError && error.code === "gone") isGone = true;
+			if (writing.isSaved && error instanceof ServerError && error.code === "gone") leaveDeleted();
 		}
+	}
+
+	function leaveDeleted() {
+		if (hasDeleted) leaveForGood();
+		else isGone = true;
 	}
 
 	async function copy() {
@@ -87,8 +116,12 @@
 		onopen(outOfDate?.kept?.entry ?? writing.id);
 	}
 
+	let hasLeft = false;
+
 	/** The entry is not here anymore, so Back in the browser must not lead to it. */
 	function leaveForGood() {
+		if (hasLeft) return;
+		hasLeft = true;
 		writing.stop();
 		writing.status = "empty";
 		if (server.writing === writing) onleave(); // otherwise, the writer has already gone somewhere else
@@ -96,23 +129,25 @@
 
 	async function remove() {
 		if (!(await writing.mayGoOn())) return;
+		deleteFailure = undefined;
+		if (writing.status === "empty" || !writing.revision) return leaveForGood();
+		hasDeleted = true;
 		try {
-			if (writing.status !== "empty" && writing.revision) await server.deleteEntry(writing.id);
+			await server.deleteEntry(writing.id);
 			leaveForGood();
 		} catch (error) {
-			writing.failure = error as ServerError;
+			await look(); // without a clear answer, the entry may have been deleted
+			if (!hasLeft) deleteFailure = error;
 		}
 	}
 </script>
 
 <article bind:this={page}>
-	<div class="bar">
+	<div class="bar" {@attach watch}>
 		<Button look="quiet" icon="back" aria-label={back && m.back_to({ place: back })} onclick={onleave}>
 			{#if back}<span translate="no">{back}</span>{:else}{m.back()}{/if}
 		</Button>
-		<span class="soft">
-			{#if outOfDate || isGone}{""}{:else if failure}{m.entry_not_saved()}{:else if writing.status === "saving"}{m.entry_saving()}{:else if writing.status === "saved"}{m.entry_saved()}{/if}
-		</span>
+		<span class="soft">{isBarVisible || !editable ? status : ""}</span>
 		{#if editable}<Button look="quiet" icon="bin" label={m.entry_delete()} onclick={remove} />{/if}
 	</div>
 
@@ -133,24 +168,26 @@
 				</div>
 			{/if}
 		</Message>
-	{:else if outOfDate}
-		<Message kind="warning">
-			<p>{outOfDate.kept?.pastVersion ? m.out_of_date_version() : outOfDate.kept ? m.out_of_date_deleted() : m.out_of_date_nothing()}</p>
-			<div class="actions">
-				<Button onclick={openInstead}>{outOfDate.kept && !outOfDate.kept.pastVersion ? m.out_of_date_open_new() : m.out_of_date_load()}</Button>
-				{@render copying()}
-			</div>
-		</Message>
-	{:else if isGone}
-		<Message kind="warning">
-			<p>{m.entry_gone()}</p>
-			<div class="actions">{@render copying()}</div>
-		</Message>
-	{:else if failure}
-		<Message kind="warning">
-			<p><strong>{m.entry_failed()}</strong> {["interrupted", "internal"].includes(failure.code) ? m.entry_keeps_trying() : errorText(failure)}</p>
-			<div class="actions">{@render copying()}</div>
-		</Message>
+	{:else if hasWarning}
+		<div class="warning" bind:offsetHeight={warningHeight}>
+			<Message kind="warning">
+				{#if outOfDate}
+					<p>{outOfDate.kept?.pastVersion ? m.out_of_date_version() : outOfDate.kept ? m.out_of_date_deleted() : m.out_of_date_nothing()}</p>
+					<div class="actions">
+						<Button onclick={openInstead}>{outOfDate.kept && !outOfDate.kept.pastVersion ? m.out_of_date_open_new() : m.out_of_date_load()}</Button>
+						{@render copying()}
+					</div>
+				{:else if isGone}
+					<p>{m.entry_gone()}</p>
+					<div class="actions">{@render copying()}</div>
+				{:else if failure}
+					<p><strong>{m.entry_failed()}</strong> {["interrupted", "internal"].includes(failure.code) ? m.entry_keeps_trying() : errorText(failure)}</p>
+					<div class="actions">{@render copying()}</div>
+				{:else}
+					<p><strong>{m.entry_not_deleted()}</strong> {errorText(deleteFailure)}</p>
+				{/if}
+			</Message>
+		</div>
 	{/if}
 
 	<header>
@@ -166,7 +203,12 @@
 		{editable}
 		spellcheck={server.settings?.spellChecker}
 		autofocus={inText}
-		onchange={() => writing.changeText()}
+		status={isBarVisible ? undefined : status}
+		{coveredHeight}
+		onchange={() => {
+			writing.changeText();
+			deleteFailure = undefined;
+		}}
 		onescape={() => title.focus()}
 		bind:this={editor!}
 	/>
@@ -227,6 +269,29 @@
 
 	.actions {
 		margin-top: calc(var(--unit) * 2);
+	}
+
+	/* It stays in the window, but leaves room for the text. */
+	.warning {
+		position: sticky;
+		top: 0;
+		z-index: 2;
+		max-height: 50dvh;
+		overflow-y: auto;
+		background: var(--page);
+	}
+
+	/* The buttons stay in reach if the warning is too long for a small window. */
+	.warning .actions {
+		position: sticky;
+		bottom: 0;
+		margin-block: 0 calc(var(--unit) * -2);
+		padding-block: calc(var(--unit) * 2);
+		background: var(--danger-soft);
+	}
+
+	.warning ~ :global(.editor [role="toolbar"]) {
+		position: static;
 	}
 
 	.bar > :global(:first-child) {

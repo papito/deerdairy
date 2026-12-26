@@ -107,6 +107,7 @@
 
 	a {
 		color: var(--accent);
+		text-decoration: underline; /* browsers do this only for links with an href, which the editor does not have */
 	}
 
 	.ProseMirror-selectednode {

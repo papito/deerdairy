@@ -348,6 +348,92 @@ for (const [name, path, button, notice, fill] of [
 	});
 }
 
+const useless = (page: Page) => status(page, m.notice_key_useless());
+
+test("a writer who has taken a new recovery key is told that it will never work if the journal is locked before the last step", async ({ openTab }) => {
+	const page = await openTab();
+	const key = await createJournalWithKey(page);
+	const lockAndUnlock = async (isTaken: boolean) => {
+		await lockElsewhere(page);
+		await expectLocked(page);
+		await expect(useless(page)).toHaveCount(isTaken ? 1 : 0);
+		if (isTaken) await checkScreen(page);
+		await unlock(page);
+		await expectOpen(page);
+	};
+	await openSettings(page);
+	await click(page, m.settings_key_replace());
+	await shownKey(page);
+	await lockAndUnlock(false);
+
+	await openSettings(page);
+	await click(page, m.settings_key_replace());
+	await shownKey(page);
+	await page.evaluate(() => Object.defineProperty(navigator.clipboard, "writeText", { value: () => Promise.resolve() }));
+	await click(page, m.key_copy());
+	await lockAndUnlock(true);
+
+	await fillKeyChange(page);
+	await lockAndUnlock(true);
+
+	await fillKeyChange(page);
+	await page.route("**/api/recovery-key", async (route) => {
+		await lockElsewhere(page);
+		await expectLocked(page);
+		await route.fulfill({ status: 401, json: { error: "locked" } });
+	});
+	await click(page, m.settings_key_replace());
+	await expect(useless(page)).toBeVisible();
+	await expectLocked(page);
+
+	await click(page, m.locked_forgot());
+	await unlockWithKey(page, key); // the old one still works
+	await expectScreen(page, m.new_passphrase_title());
+	await choosePassphrase(page, newPassphrase);
+	await click(page, m.passphrase_change());
+	await click(page, m.settings_key_replace());
+	await shownKey(page);
+	await click(page, m.continue());
+	await lockElsewhere(page);
+	await expectLocked(page);
+	await expect(useless(page)).toBeVisible();
+});
+
+test("a new recovery key that was added just before the journal was locked is not called useless", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournalWithKey(page);
+	await fillKeyChange(page);
+	await click(page, m.settings_key_replace());
+	await expectScreen(page, m.key_made_title());
+	await lockElsewhere(page);
+	await expectLocked(page);
+	await expect(page.getByRole("status").filter({ hasText: /\S/ })).toHaveCount(1); // only that the journal is locked
+
+	await unlock(page);
+	await fillKeyChange(page);
+	await page.route("**/api/recovery-key", async (route) => {
+		await letAppAnswer(route);
+		await route.abort();
+	});
+	await click(page, m.settings_key_replace());
+	await expect(page.getByText(m.notice_key_unsure())).toBeVisible();
+	await lockElsewhere(page);
+	await expectLocked(page);
+	await expect(status(page, m.notice_key_unsure())).toBeVisible();
+	await expect(useless(page)).toHaveCount(0);
+});
+
+test("a writer who has taken a recovery key during setup is told that it will never work if the app ends before the last step", async ({ openTab, app }) => {
+	const page = await openTab();
+	await choosePassphrase(page);
+	await click(page, m.continue());
+	await shownKey(page);
+	await click(page, m.continue());
+	await app.crash();
+	await expectGone(page);
+	await expect(useless(page)).toBeVisible();
+});
+
 test("a recovery key that may be the current one is not called useless", async ({ openTab }) => {
 	const page = await openTab();
 	await createJournalWithKey(page);

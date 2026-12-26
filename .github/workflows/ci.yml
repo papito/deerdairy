@@ -144,7 +144,7 @@ jobs:
         run: npm ci
 
       - name: Install the browser
-        run: npx playwright install --only-shell ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ matrix.browser }}
+        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ matrix.browser }}
 
       - name: Test
         run: npm test -- --project ${{ matrix.browser }}

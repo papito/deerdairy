@@ -335,6 +335,7 @@ Referrer-Policy: no-referrer
 Cross-Origin-Resource-Policy: same-origin
 Cross-Origin-Opener-Policy: same-origin
 Permissions-Policy: microphone=(self), camera=(), geolocation=()
+X-DNS-Prefetch-Control: off
 ```
 
 UI files with a hash in their name can be cached. Saved attachments are also sent with `Content-Disposition: attachment` and `Content-Security-Policy: sandbox`.

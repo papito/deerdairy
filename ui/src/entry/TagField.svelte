@@ -18,6 +18,7 @@
 	let typed = $state("");
 	let isOpen = $state(false);
 	let active = $state(-1);
+	let isComposing = false; // with an input method
 
 	const shown = $derived(writing.tags.flatMap((tagId) => tags.find((tag) => tag.id === tagId) ?? []));
 	const found = $derived(
@@ -33,6 +34,19 @@
 	$effect(() => {
 		if (failure && !typed) typed = failure.name;
 	});
+
+	$effect(() => {
+		writing.confirmTag = confirm;
+		return () => (writing.confirmTag = undefined);
+	});
+
+	/** Adds what is typed, unless it is unfinished or was just refused. */
+	function confirm() {
+		if (editable && !isComposing && typed.trim() && typed.trim() !== failure?.name) add(same);
+	}
+
+	/** If the whole window loses the focus, the field gets it back later. */
+	const isLeft = () => document.activeElement !== input;
 
 	function add(tag?: TagData) {
 		if (tag) writing.addTag(tag.id);
@@ -101,7 +115,15 @@
 					writing.tagFailure = undefined;
 				}}
 				onkeydown={press}
-				onblur={close}
+				onblur={() => {
+					close();
+					if (isLeft()) confirm();
+				}}
+				oncompositionstart={() => (isComposing = true)}
+				oncompositionend={() => {
+					isComposing = false;
+					if (isLeft()) confirm();
+				}}
 			/>
 			<!-- The focus stays in the field when a choice is clicked. -->
 			<div class="choices" id={`${id}-choices`} role="listbox" tabindex="-1" aria-label={m.tags()} hidden={!isOpen || count === 0} onmousedown={(event) => event.preventDefault()}>

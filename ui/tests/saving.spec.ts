@@ -1,7 +1,7 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, answerOf, type App, ask, breakConnections, click, createJournal, editor, entries, expect, expectGone, expectLocked, expectOpen, expectSaved,
+	addEntry, alert, allTags, answerOf, type App, ask, breakConnections, click, createJournal, editor, entries, expect, expectGone, expectLocked, expectOpen, expectSaved,
 	goBack, isCovered, lock, makeBreakable, openAddress, openEntry, recordRequests, setVisibility, startEntry, storedTexts, tagField, test, today, unlock,
 } from "./app.ts";
 
@@ -124,6 +124,21 @@ for (const [name, end] of Object.entries(endings)) {
 	}
 }
 
+for (const [name, end] of Object.entries(endings)) {
+	if (name === "the page is hidden") continue; // the writer may come back to the field
+	test(`a tag name that was typed but not confirmed is not lost if ${name}`, async ({ openTab, app, context }) => {
+		const [page, other] = await openTwo(openTab);
+		await startEntry(page);
+		await type(page, "Words");
+		await expectSaved(page);
+		await tagField(page).pressSequentially("Family");
+		await end(page, other, app);
+		if (name.includes("quits")) return expectReopened(app, context, ["Words\n"], ["Family"]);
+		if (name.includes("locks")) await openAfterLock(other);
+		await expect.poll(async () => (await allTags(other)).tags.map(({ name, entries }) => [name, entries])).toEqual([["Family", 1]]);
+	});
+}
+
 for (const [name, end] of [["locks the journal", (other: Page) => lock(other)], ["quits", (other: Page) => click(other, m.quit())]] as const) {
 	test(`nothing is lost if another tab ${name} while the page is connecting again`, async ({ openTab, app, context }) => {
 		const page = await openTab();
@@ -144,13 +159,14 @@ for (const [name, end] of [["locks the journal", (other: Page) => lock(other)], 
 }
 
 /** Starts the app again and checks what it has kept. */
-async function expectReopened(app: App, context: BrowserContext, texts: string[]) {
+async function expectReopened(app: App, context: BrowserContext, texts: string[], tags: string[] = []) {
 	await app.ended();
 	app.start();
 	const page = await context.newPage();
 	await openAddress(page, await app.nextAddress());
 	await openAfterLock(page);
 	expect(await storedTexts(page)).toEqual(texts);
+	expect((await allTags(page)).tags.map(({ name }) => name)).toEqual(tags);
 }
 
 test("a killed app loses only what was typed after the last save, and the page says so", async ({ openTab, app, context }) => {
@@ -498,4 +514,204 @@ test("a page that learns of the lock while all connections break does not stay b
 	await page.route("**/api/state", (route) => route.abort(), { times: 1 });
 	await setVisibility(page, "hidden");
 	await expectLocked(page);
+});
+
+const diskFull = (route: Route) => route.fulfill({ status: 507, json: { error: "disk_full" } });
+
+/** Fails if something on the page covers the cursor, or if the cursor is outside the window. */
+const expectCursorVisible = (page: Page) =>
+	expect(async () => {
+		const seen = await editor(page).evaluate((root) => {
+			const { left, top, bottom } = getSelection()!.getRangeAt(0).getClientRects()[0] ?? getSelection()!.anchorNode!.parentElement!.getBoundingClientRect();
+			return [top + 1, bottom - 1].map((y) => root.contains(document.elementFromPoint(Math.max(left - 1, root.getBoundingClientRect().left + 1), y)));
+		});
+		expect(seen).toEqual([true, true]);
+	}).toPass();
+
+const problems: Record<string, { cause: (page: Page, id: string) => Promise<unknown>; text: () => string; goesOn?: boolean }> = {
+	"nothing can be saved": {
+		cause: async (page) => {
+			await page.route(savePath, diskFull);
+			await type(page, " and on");
+		},
+		text: m.error_disk_full,
+		goesOn: true,
+	},
+	"the server refuses the text": {
+		cause: async (page) => {
+			await page.route(savePath, (route) => route.fulfill({ status: 400, json: { error: "link_not_allowed", address: `javascript:${"x".repeat(200)}` } }));
+			await type(page, " and on");
+		},
+		text: () => "javascript:",
+	},
+	"the tab is out of date": {
+		cause: async (page, id) => {
+			const { revision } = await ask(page, "/api/entries/read", { id });
+			await ask(page, "/api/entries/save", { entry: id, session: "f".repeat(32), number: 1, base: revision, date: today(), text: "Newer" });
+			await type(page, " and on");
+		},
+		text: m.out_of_date_version,
+	},
+	"the entry was deleted elsewhere": {
+		cause: async (page, id) => {
+			await ask(page, "/api/entries/delete", { id });
+			await setVisibility(page, "hidden");
+			await setVisibility(page, "visible");
+		},
+		text: m.entry_gone,
+	},
+};
+
+for (const [name, { cause, text, goesOn }] of Object.entries(problems)) {
+	for (const [size, textSize] of [[{ width: 1280, height: 720 }, "normal"], [{ width: 320, height: 568 }, "very large"], [{ width: 640, height: 300 }, "large"]] as const) {
+		test(`a writer at the end of a long entry sees that ${name}, in a window ${size.width} px wide`, async ({ openTab }) => {
+			const page = await openTab();
+			await createJournal(page);
+			const paragraphs = Array.from({ length: 40 }, (_, i) => `Paragraph ${i} of an ordinary evening`);
+			const id = await addEntry(page, paragraphs.join("\n\n"));
+			await ask(page, "/api/settings", { interfaceTextSize: textSize, writingTextSize: textSize });
+			await page.setViewportSize(size);
+			await page.reload();
+			await openEntry(page, "Paragraph 0");
+			await editor(page).focus();
+			await page.keyboard.press("ControlOrMeta+a");
+			await page.keyboard.press("ArrowRight");
+			await type(page, " I went on");
+			await expectSaved(page);
+			await expect(page.getByText(m.entry_saved(), { exact: true })).toBeInViewport({ ratio: 1 });
+			await expectCursorVisible(page);
+
+			await cause(page, id);
+			await expect(alert(page)).toContainText(text());
+			await expect(page.getByRole("button", { name: m.entry_copy() })).toBeInViewport({ ratio: 1 });
+			await expect(alert(page)).toBeInViewport();
+			const coveredBy = await page.evaluate(() => {
+				const isWarning = (y: number) => !!document.elementFromPoint(innerWidth - 60, y)?.closest("[role=alert]");
+				return [isWarning(20), isWarning(innerHeight / 2 + 1)];
+			});
+			expect(coveredBy).toEqual([true, false]);
+			if (!goesOn) return;
+			await expectCursorVisible(page);
+			for (let i = 0; i < 25; i++) {
+				await page.keyboard.press("ArrowUp");
+				await expectCursorVisible(page);
+			}
+			await page.unroute(savePath);
+			await expectSaved(page);
+			await expect(page.getByText(m.entry_saved(), { exact: true })).toBeInViewport({ ratio: 1 });
+			await expect(alert(page)).toHaveCount(0);
+			await page.evaluate(() => scrollBy(0, getSelection()!.getRangeAt(0).getBoundingClientRect().top - 60)); // where the warning will be
+			await cause(page, id);
+			await expect(alert(page)).toBeInViewport();
+			await expectCursorVisible(page);
+		});
+	}
+}
+
+const deletePath = "**/api/entries/delete";
+
+for (const [name, fail, text] of [
+	["never arrives", (route: Route) => route.abort(), m.error_unknown],
+	["is refused", diskFull, m.error_disk_full],
+] as const) {
+	test(`a deletion that ${name} is not called a failed save, and can be tried again`, async ({ openTab }) => {
+		const page = await openTab();
+		await createJournal(page);
+		await startEntry(page);
+		await type(page, "Unwanted");
+		await expectSaved(page);
+		await page.route(deletePath, fail, { times: 1 });
+		await click(page, m.entry_delete());
+		await expect(alert(page)).toContainText(m.entry_not_deleted());
+		await expect(alert(page)).toContainText(text());
+		await expect(alert(page)).not.toContainText(m.entry_failed());
+		await expectSaved(page);
+		expect(await storedTexts(page)).toEqual(["Unwanted\n"]);
+		await click(page, m.entry_delete());
+		await expectOpen(page);
+		expect(await storedTexts(page)).toEqual([]);
+	});
+}
+
+for (const [name, lose] of [["is lost", lostAnswer], ["is not clear", unsureAnswer]] as const) {
+	test(`a deletion whose answer ${name} ends like any other`, async ({ openTab }) => {
+		const page = await openTab();
+		await createJournal(page);
+		await addEntry(page, "Stays");
+		await page.reload();
+		await startEntry(page);
+		await type(page, "Unwanted");
+		await expectSaved(page);
+		await page.route(deletePath, lose, { times: 1 });
+		const warned = alert(page).waitFor().then(() => "warned", () => "quiet");
+		await click(page, m.entry_delete());
+		await expectOpen(page);
+		await expect(entries(page)).toHaveCount(1);
+		expect((await ask(page, "/api/recently-deleted")).total).toBe(1);
+		await page.waitForTimeout(500); // going back twice would show another screen
+		await expectOpen(page);
+		await page.close();
+		expect(await warned).toBe("quiet");
+	});
+}
+
+const exits: Record<string, (page: Page) => Promise<unknown>> = {
+	"goes back": (page) => goBack(page),
+	locks: (page) => lock(page),
+	quits: (page) => click(page, m.quit()),
+};
+
+for (const [name, leave] of Object.entries(exits)) {
+	const expectLeft = async (page: Page, app: App, context: BrowserContext, text: string) => {
+		if (name === "quits") return expectReopened(app, context, [text]);
+		if (name === "locks") {
+			await expectLocked(page);
+			await expect(page.getByText(m.notice_text_unsaved())).toHaveCount(0);
+			await unlock(page);
+		}
+		await expectOpen(page);
+		expect(await storedTexts(page)).toEqual([text]);
+	};
+
+	test(`one lost request does not bother a writer who ${name}`, async ({ openTab, app, context }) => {
+		const page = await openTab();
+		await createJournal(page);
+		await startEntry(page);
+		await page.route(savePath, (route) => route.abort(), { times: 1 });
+		await type(page, "Last words");
+		const asked = page.getByRole("dialog", { name: m.leave_title() }).waitFor().then(() => "asked", () => "quiet");
+		await leave(page);
+		await expectLeft(page, app, context, "Last words\n");
+		await page.close();
+		expect(await asked).toBe("quiet");
+	});
+
+	test(`a writer who ${name} is no longer asked once the text is saved`, async ({ openTab, app, context }) => {
+		const page = await openTab();
+		await createJournal(page);
+		await startEntry(page);
+		await page.route(savePath, diskFull);
+		await type(page, "Last words");
+		await leave(page);
+		await expect(page.getByRole("dialog", { name: m.leave_title() })).toBeVisible({ timeout: 3000 });
+		await page.unroute(savePath);
+		await expectLeft(page, app, context, "Last words\n");
+	});
+}
+
+test("a writer who chooses another way out while being asked is asked again", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	await startEntry(page);
+	await page.route(savePath, diskFull);
+	await type(page, "Lost");
+	await expect(alert(page)).toBeVisible();
+	await click(page, m.entry_delete());
+	const dialog = page.getByRole("dialog", { name: m.leave_title() });
+	await expect(dialog).toBeVisible();
+	await page.evaluate(() => history.back());
+	await page.waitForTimeout(500);
+	await expect(dialog).toBeVisible();
+	await click(page, m.leave_confirm());
+	await expectOpen(page);
 });

@@ -1,6 +1,7 @@
 import { m } from "./paraglide/messages.js";
 
 const isMac = navigator.platform.startsWith("Mac");
+const isSafari = navigator.vendor.startsWith("Apple");
 const symbols: Record<string, string> = { Mod: "⌘", Alt: "⌥", Shift: "⇧" };
 
 /** Writes keys such as "Mod+Shift+B" as they are called on this computer. */
@@ -37,6 +38,7 @@ export const editorKeys: Shortcut[] = [
 	{ keys: "Mod+]", label: m.key_indent },
 	{ keys: "Mod+[", label: m.key_outdent },
 	{ keys: "Mod+Enter", label: m.key_task },
+	{ keys: isSafari ? "Mod+Alt+Shift+V" : "Mod+Shift+V", label: m.key_paste_plain },
 	{ keys: "Mod+Z", label: m.key_undo },
 	{ keys: "Mod+Shift+Z", label: m.key_redo },
 	{ keys: "Escape", label: m.key_leave },
