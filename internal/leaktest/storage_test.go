@@ -43,10 +43,12 @@ func TestNothingReadableReachesTheDisk(t *testing.T) {
 		}
 	}, func(found, searched map[string]bool) {
 		for place := range found {
-			t.Errorf("readable: %s", place)
+			if !strings.HasPrefix(place, exportsFolder) {
+				t.Errorf("readable: %s", place)
+			}
 		}
 		files := strings.Join(slices.Sorted(maps.Keys(searched)), "\n")
-		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", "journal/journal.db.tmp", "attachments/[0-9a-f]+.tmp", "copy/journal.db", "logs/", "settings.json", "settings.damaged.json", "app/running", "app/journal/journal.db", "entries/journal.db-journal"} {
+		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", "journal/journal.db.tmp", "attachments/[0-9a-f]+.tmp", "copy/journal.db", "logs/", "settings.json", "settings.damaged.json", "app/running", "app/journal/journal.db", "entries/journal.db-journal", exportsFolder + "/Deer Dairy export [-0-9]+/2026/2026-12-24.md"} {
 			if !regexp.MustCompile(name).MatchString(files) {
 				t.Errorf("%s was not searched. These files were:\n%s", name, files)
 			}

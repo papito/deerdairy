@@ -117,7 +117,8 @@ func useServer(t *testing.T, folder string) {
 	post("/api/recovery-key", second, `{"passphrase":"the quiet `+recognizable+`","recoveryKey":"`+secondRecoveryKey+`"}`, http.StatusNoContent)
 	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"`+recognizable+`"}`, http.StatusBadRequest)
 	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"another `+recognizable+`"}`, http.StatusNoContent)
-	useEntries(t, func(method, path, body string, want int) string {
+	must(os.Mkdir(filepath.Join(folder, exportsFolder), 0o700))
+	useEntries(t, filepath.Join(folder, exportsFolder), func(method, path, body string, want int) string {
 		t.Helper()
 		status, answer := send(method, path, second, "same-origin", jsonType, body)
 		if status != want {
@@ -172,8 +173,11 @@ func useServer(t *testing.T, folder string) {
 	must(errors.Join(<-ended, claim.Close()))
 }
 
-// useEntries uses every route for entries and tags.
-func useEntries(t *testing.T, send func(method, path, body string, want int) string) {
+// exportsFolder is the only place where the text may be readable, because the writer chose it for an export.
+const exportsFolder = "exports of " + recognizable
+
+// useEntries uses every route for entries and tags, and exports them.
+func useEntries(t *testing.T, exports string, send func(method, path, body string, want int) string) {
 	const (
 		day     = `"date":"2026-12-24"`
 		session = `"entry":"0123456789abcdef0123456789abcdef","session":"fedcba9876543210fedcba9876543210",` + day
@@ -209,6 +213,13 @@ func useEntries(t *testing.T, send func(method, path, body string, want int) str
 	send("POST", "/api/tags/change", change+`,"name":"The `+recognizable+`"}`, noContent)
 	send("POST", "/api/tags/change", change+`,"emoji":"`+recognizable+`"}`, http.StatusBadRequest)
 	send("POST", "/api/tags/merge", change+`,"into":"0123456789abcdef0123456789abcdef"}`, http.StatusNotFound)
+	for chosen, want := range map[string]int{exports: ok, filepath.Join(exports, "missing"): http.StatusBadRequest} {
+		body, err := json.Marshal(map[string]string{"folder": chosen})
+		if err != nil {
+			t.Fatal(err)
+		}
+		send("POST", "/api/export", string(body), want)
+	}
 	for _, path := range []string{"/api/tags/delete", "/api/tags/restore", "/api/tags/delete", "/api/tags/delete-for-good"} {
 		send("POST", path, tag, noContent)
 	}

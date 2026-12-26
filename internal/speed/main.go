@@ -1,4 +1,4 @@
-// Command speed measures how fast this computer opens and changes a full-size journal. To build it for another
+// Command speed measures how fast this computer opens, changes and exports a full-size journal. To build it for another
 // computer, set GOOS and GOARCH:
 //
 //	GOOS=windows GOARCH=amd64 go build -o speed.exe ./internal/speed
@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/papito/deerdairy/internal/export"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
@@ -72,8 +73,10 @@ func run(ctx context.Context) (err error) {
 }
 
 type speed struct {
-	passphraseKey, check, save, flush, changePassphrase timing
-	inDays                                              []inDays
+	passphraseKey, check, save, flush, changePassphrase, export timing
+	// stopExport is the time from stopping an export halfway until its files are gone.
+	stopExport time.Duration
+	inDays     []inDays
 }
 
 type timing struct{ median, average, slowest time.Duration }
@@ -86,10 +89,13 @@ Check and read all records:     %v (limit %v)
 Save an entry:                  %v (limit %v), slowest %v
 Flush a new file to the disk:   %v on average (a save needs up to %d flushes)
 Change the passphrase:          %v
-The passphrase was changed only once. The other times, except the slowest save, are medians of several runs.
+Export all entries:             %v
+Stop an export halfway:         %v
+The passphrase was changed and the entries were exported only once. The other times, except the slowest save, are medians of
+several runs.
 `, entries, pastVersions, runtime.GOOS, runtime.GOARCH, runtime.NumCPU(),
 		round(s.passphraseKey.median), round(s.check.median), checkLimit, round(s.save.median), saveLimit, round(s.save.slowest),
-		round(s.flush.average), flushesPerSave, round(s.changePassphrase.median))
+		round(s.flush.average), flushesPerSave, round(s.changePassphrase.median), round(s.export.median), round(s.stopExport))
 	for _, found := range s.inDays {
 		report += fmt.Sprintf("Questions about %d entries %s (limit %v)\n", entries, found.shape.name, questionLimit)
 		for _, q := range found.questions {
@@ -165,8 +171,45 @@ func measureStorage(ctx context.Context, folder string) (found speed, err error)
 	if err := repeat(100, task{&found.save, save}, task{&found.flush, func() error { return flushNewFile(folder) }}); err != nil {
 		return found, err
 	}
-	err = repeat(1, task{&found.changePassphrase, func() error { return store.ChangePassphrase(ctx, passphrase, passphrase) }})
+	if err := repeat(1, task{&found.changePassphrase, func() error { return store.ChangePassphrase(ctx, passphrase, passphrase) }}); err != nil {
+		return found, err
+	}
+	opened, err := journal.Open(ctx, paths, recoveryKey, time.Now())
+	if err != nil {
+		return found, err
+	}
+	defer func() { err = errors.Join(err, opened.Close()) }()
+	exports := filepath.Join(folder, exportsFolder)
+	write := func(ctx context.Context) error {
+		_, err := export.Write(ctx, opened, exports, time.Now(), "")
+		return err
+	}
+	if err := errors.Join(os.Mkdir(exports, 0o700), repeat(1, task{&found.export, func() error { return write(ctx) }})); err != nil {
+		return found, err
+	}
+	found.stopExport, err = stopHalfway(ctx, exports, write)
 	return found, err
+}
+
+const exportsFolder = "exports"
+
+// stopHalfway stops an export when it has written the entries of half of the years, and returns how long it then takes to end.
+func stopHalfway(ctx context.Context, exports string, write func(context.Context) error) (time.Duration, error) {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	stopped := make(chan time.Time, 1)
+	go func() {
+		for ; ctx.Err() == nil; time.Sleep(time.Millisecond) {
+			if years, _ := filepath.Glob(filepath.Join(exports, "*.tmp", "[0-9]*")); len(years) > shapes[0].days/365/2 {
+				stopped <- time.Now()
+				stop()
+			}
+		}
+	}()
+	if err := write(ctx); !errors.Is(err, context.Canceled) {
+		return 0, fmt.Errorf("an export that should be stopped ended with: %w", err)
+	}
+	return time.Since(<-stopped), nil
 }
 
 // flushNewFile writes about as much data as a save writes per flush.
