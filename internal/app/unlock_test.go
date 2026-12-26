@@ -716,6 +716,28 @@ func TestLockingTakesNoLongerThanNeeded(t *testing.T) {
 	}
 }
 
+func TestStoppableJobLearnsAtOnceThatLockingBegins(t *testing.T) {
+	inBubble(t, func(t *testing.T, a *testApp) {
+		const removal = 800 * time.Millisecond // how long the job takes to remove what it has made
+		h, start, result := a.unlock(), time.Now(), make(chan error, 1)
+		var stoppedAfter time.Duration
+		go func() {
+			result <- h.StoppableJob(t.Context(), func(ctx context.Context, _ *journal.Journal) error {
+				<-ctx.Done()
+				stoppedAfter = time.Since(start)
+				time.Sleep(removal)
+				return context.Cause(ctx)
+			})
+		}()
+		synctest.Wait()
+		a.Lock(app.ReasonLock)
+		took := time.Since(start)
+		if err := <-result; !errors.Is(err, app.ErrLocked) || stoppedAfter != 0 || took != removal {
+			t.Errorf("the job was stopped after %v and returned %v, and locking took %v", stoppedAfter, err, took)
+		}
+	})
+}
+
 // showPage follows the app as a visible page does, and says goodbye some time after it is told to.
 func (a *testApp) showPage(h *app.Handle, delay time.Duration) (told []app.Event) {
 	ctx, stop := context.WithCancel(a.t.Context())

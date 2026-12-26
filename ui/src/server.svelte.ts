@@ -450,6 +450,11 @@ class Server {
 		await this.#send("/api/kept/told", { body: { kept, offset: offset() } });
 	}
 
+	/** Returns the path of the new folder. Aborting the signal stops the export, and the server then removes what it has written. */
+	async exportJournal(folder: string, signal: AbortSignal): Promise<string> {
+		return (await this.#ask("/api/export", { folder, offset: offset() }, { keepalive: false, signal })).folder;
+	}
+
 	/** Like quit, this never fails: when the server does not do it, the page either shows why or stays as it was. */
 	async lock() {
 		if (this.writing && !(await this.writing.mayLeave())) return;

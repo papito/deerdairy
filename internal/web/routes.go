@@ -102,6 +102,8 @@ func (s *Server) routes() []route {
 		{"POST /api/tags/delete", changeOne(s, (*journal.Journal).DeleteTag)},
 		{"POST /api/tags/restore", changeOne(s, (*journal.Journal).RestoreTag)},
 		{"POST /api/tags/delete-for-good", changeOne(s, (*journal.Journal).DeleteTagForGood)},
+
+		{"POST /api/export", withOpenJournal(s.exportJournal)},
 	}
 }
 

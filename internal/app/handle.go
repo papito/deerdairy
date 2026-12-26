@@ -106,6 +106,30 @@ func (h *Handle) Job(ctx context.Context, do func(context.Context, *journal.Jour
 	})
 }
 
+// StoppableJob is Job for work that removes what it has made when it is stopped, such as an export. Its context ends as soon
+// as locking begins, which leaves the time that locking takes for the removal. Quitting waits until it has returned, for up to
+// removingLimit.
+func (h *Handle) StoppableJob(ctx context.Context, do func(context.Context, *journal.Journal) error) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	go func() {
+		select {
+		case <-h.locking:
+			stop(ErrLocked)
+		case <-ctx.Done():
+		}
+	}()
+	h.app.mu.Lock()
+	h.app.stoppable.count++
+	h.app.mu.Unlock()
+	defer func() {
+		h.app.mu.Lock()
+		defer h.app.mu.Unlock()
+		h.app.stoppable.leave()
+	}()
+	return h.Job(ctx, do)
+}
+
 func (h *Handle) countJob(change int) {
 	h.app.mu.Lock()
 	defer h.app.mu.Unlock()

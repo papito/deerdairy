@@ -28,6 +28,8 @@ export const isUnsure = (error: unknown) => !(error instanceof ServerError) || u
 const fields: Record<string, string> = {
 	backup_folder_missing: "folder",
 	backup_folder_not_writable: "folder",
+	export_folder_missing: "folder",
+	export_folder_not_writable: "folder",
 	folder_not_absolute: "folder",
 	passphrase_common: "new",
 	passphrase_mismatch: "repeated",
@@ -46,6 +48,8 @@ const texts: Record<string, (details: Details) => string> = {
 	backup_not_readable: m.error_backup_not_readable,
 	damaged: m.error_damaged,
 	disk_full: m.error_disk_full,
+	export_folder_missing: m.error_export_folder_missing,
+	export_folder_not_writable: m.error_export_folder_not_writable,
 	folder_not_absolute: m.error_folder_not_absolute,
 	gone: m.error_gone,
 	image_not_allowed: ({ address = "" }) => m.error_image_not_allowed({ address: shorten(address) }),

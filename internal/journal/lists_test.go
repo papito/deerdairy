@@ -204,3 +204,28 @@ func TestPageEndsAfterMuchText(t *testing.T) {
 		t.Errorf("entries on each page: %v and %v, want %v", sizes, listed, want)
 	}
 }
+
+func TestEntriesAreReadOneByOneWhileTheJournalChanges(t *testing.T) {
+	d := sitDown(t)
+	d.taggedOn("2026-12-24", "second", "Work")
+	d.taggedOn("2025-01-01", "first", "Home", "Gone")
+	deletedMeanwhile := d.taggedOn("2026-12-25", "deleted meanwhile")
+	last := d.taggedOn("2027-01-01", "last", "Work")
+	d.must(d.Delete(t.Context(), d.taggedOn("2026-12-24", "deleted before").save.Entry, d.time()))
+	d.must(d.deleteTag("Gone"))
+	var got []string
+	for found, err := range d.Entries() {
+		d.must(err)
+		e := found.Reveal()
+		line := string(e.Date) + " " + e.Text
+		for _, look := range e.Looks {
+			line += " #" + look.Name
+		}
+		if got = append(got, line); len(got) == 1 {
+			d.mustAll(d.rename("Work", "Job"), d.Delete(t.Context(), deletedMeanwhile.save.Entry, d.time()))
+			last.retag("New")
+			d.taggedOn("2026-12-26", "added meanwhile")
+		}
+	}
+	d.expect("entries", got, "2025-01-01 first #Home", "2026-12-24 second #Job", "2027-01-01 last #Job #New")
+}
