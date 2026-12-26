@@ -13,28 +13,20 @@ import (
 
 // Duplicate copies the journal with all its files, as it is on the disk, damage included. It makes sure that the duplicate can be
 // opened. The folder of the new database must exist, but the database must not. What the disk fails to read is replaced with
-// zeros. After an error, a part of the duplicate can be left.
+// zeros. After an error, a part of the duplicate can be left. The journal can be read and closed meanwhile, however slow the disk
+// is, but must not be changed.
 func (s *Store) Duplicate(ctx context.Context, to Paths) error {
-	if err := s.duplicate(ctx, to); err != nil {
-		return err
+	if err := duplicateFile(ctx, s.path, to.Database); err != nil {
+		return ExplainFileError(err)
+	}
+	if err := errors.Join(s.duplicateFiles(ctx, to.Attachments), disk.FlushFolder(filepath.Dir(to.Database))); err != nil {
+		return ExplainFileError(err)
 	}
 	duplicate, err := OpenCopy(ctx, to, s)
 	if err != nil {
 		return err
 	}
 	return duplicate.Close()
-}
-
-func (s *Store) duplicate(ctx context.Context, to Paths) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.settle(s.db); err != nil {
-		return err
-	}
-	if err := duplicateFile(ctx, s.path, to.Database); err != nil {
-		return ExplainFileError(err)
-	}
-	return ExplainFileError(errors.Join(s.duplicateFiles(ctx, to.Attachments), disk.FlushFolder(filepath.Dir(to.Database))))
 }
 
 // linkFile is a variable because tests cannot find a disk without links on every system.

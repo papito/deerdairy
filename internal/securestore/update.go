@@ -84,13 +84,13 @@ func (s *Store) save(ctx context.Context, changedAt time.Time, repair bool, chan
 	}
 	err = commit(db)
 	if err == nil && target != s.db {
-		err = s.replaceDatabase(target)
+		err = s.replaceDatabase(ctx, target)
 	}
 	if err == nil {
 		s.keep(tx.opened)
 	} else {
 		s.unsure = &tx.opened
-		if s.settle(s.db) != nil {
+		if s.settle(s.db) != nil || errors.Is(err, ErrUnsure) {
 			return fmt.Errorf("%w: %w", ErrUnsure, s.explain(err))
 		} else if s.summary != tx.summary {
 			return s.explain(err)

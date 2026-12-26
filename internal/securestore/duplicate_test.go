@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/papito/deerdairy/internal/disk/disktest"
 )
@@ -78,4 +79,30 @@ func TestDuplicateThatFails(t *testing.T) {
 	if !maps.Equal(contentOfFolder(t, filepath.Dir(paths.Database)), before) {
 		t.Error("the journal was changed")
 	}
+}
+
+func TestJournalCanBeReadAndClosedWhileItIsDuplicated(t *testing.T) {
+	store := openJournal(t, damagedJournal(t, true), sampleKey)
+	closed := make(chan struct{})
+	doAtSteps(t, func(step int) {
+		if step != 1 {
+			return
+		}
+		go func() {
+			defer close(closed)
+			_, err := store.Record(intactRecord)
+			if err := errors.Join(err, store.Close()); err != nil {
+				t.Error(err)
+			}
+		}()
+		select {
+		case <-closed:
+		case <-time.After(10 * time.Second):
+			t.Error("reading and closing the journal had to wait for the duplicate")
+		}
+	})
+	if err := store.Duplicate(t.Context(), Paths{filepath.Join(t.TempDir(), "journal.db"), filepath.Join(t.TempDir(), "attachments")}); err == nil {
+		t.Error("got no error, although the journal was closed")
+	}
+	<-closed
 }

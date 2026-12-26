@@ -324,3 +324,29 @@ func TestFailedRepairLeavesTheJournalAsItWas(t *testing.T) {
 		})
 	}
 }
+
+func TestCopyStaysIfItIsUnknownWhetherTheRepairWasSaved(t *testing.T) {
+	a, damaged := appWithDamage(t, "a broken database")
+	h, away, isWritten := a.unlock(), filepath.Join(t.TempDir(), "journal.db"), false
+	atRepairStep(t, func() {
+		_, err := os.Stat(a.database() + ".tmp")
+		if err == nil {
+			isWritten = true
+		} else if isWritten { // the repaired database has just replaced the broken one
+			isWritten = false
+			if err := os.Rename(a.database(), away); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err := h.Repair(t.Context()); !errors.Is(err, securestore.ErrUnsure) {
+		t.Errorf("got %v", err)
+	}
+	a.Lock(app.ReasonLock)
+	if err := os.Rename(away, a.database()); err != nil {
+		t.Fatal(err)
+	}
+	if !a.expectOldOrNew(damaged) {
+		t.Error("the journal was not repaired")
+	}
+}
