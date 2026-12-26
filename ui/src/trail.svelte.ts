@@ -39,6 +39,9 @@ export class Trail {
 	#browserAt = 0;
 	/** What happens once the writer may leave. */
 	#next?: (isGone: boolean) => void;
+	/** The browser goes back a moment after it is told to. Until then, a new place has to wait. */
+	#isGoingBack = false;
+	#waiting?: Place;
 	#listings = new Map<string, Listing<any>>();
 	/** What is on the right side now. */
 	screen = $state.raw<Screen>();
@@ -70,6 +73,10 @@ export class Trail {
 
 	/** Stays if the writer does not want to leave an entry that cannot be saved. */
 	go(place: Place) {
+		if (this.#isGoingBack) {
+			this.#waiting = place;
+			return;
+		}
 		if (place.screen !== "entry" && isSame(place, this.current.place)) return;
 		void this.#leave((isGone) => {
 			const step = { number: ++lastNumber, place };
@@ -87,11 +94,20 @@ export class Trail {
 	}
 
 	back() {
+		this.#isGoingBack = true;
 		history.back();
 	}
 
 	/** Goes where the browser has gone. */
 	follow(number: unknown) {
+		this.#follow(number);
+		this.#isGoingBack = false;
+		const place = this.#waiting;
+		this.#waiting = undefined;
+		if (place) this.go(place);
+	}
+
+	#follow(number: unknown) {
 		const to = this.#steps.findIndex((step) => step.number === number);
 		if (to < 0) {
 			// This is a step from before the last lock or reload, or an entry that is gone. There is nothing to show for it.

@@ -140,6 +140,26 @@ test("a writer who goes somewhere else while an entry is being deleted stays the
 	await expect(title(page)).toHaveText(m.deleted_title());
 });
 
+test("a writer who goes somewhere else while the browser is still going back gets there", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	await addEntry(page, "Entry");
+	await page.reload();
+	await openEntry(page, "Entry");
+	await page.evaluate(() => {
+		const back = history.back.bind(history);
+		history.back = () => Object.assign(window, { goBack: back });
+	});
+	await click(page, m.entry_delete());
+	await page.waitForFunction(() => "goBack" in window);
+	await click(page, m.deleted_title());
+	await page.evaluate(() => (window as any).goBack());
+	await expect(entries(page)).toHaveText([/Entry/]);
+	await expect(title(page)).toHaveText(m.deleted_title());
+	await page.goBack();
+	await expect(page.getByText(m.journal_empty())).toBeVisible();
+});
+
 test("restoring an entry with nothing but a deleted tag says first what else returns", async ({ openTab }) => {
 	const page = await openTab();
 	await createJournal(page);
