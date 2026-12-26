@@ -21,6 +21,7 @@
 		key_kept: m.notice_key_kept,
 		key_unsure: m.notice_key_unsure,
 		aside: m.notice_aside,
+		text_unsaved: m.notice_text_unsaved,
 	};
 
 	// Without this, the focus would be lost when the previous screen disappears.

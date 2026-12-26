@@ -3,23 +3,11 @@ import { text } from "node:stream/consumers";
 import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	choosePassphrase, click, createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, field, openAddress, passphrase,
-	setVisibility, test, unlock,
+	breakConnections, choosePassphrase, click, createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, field, isCovered, lock,
+	makeBreakable, openAddress, passphrase, recordRequests, setVisibility, test, unlock,
 } from "./app.ts";
 
-function recordRequests(page: Page, path: string) {
-	const bodies: (string | null)[] = [];
-	page.on("request", (request) => {
-		if (new URL(request.url()).pathname === path) bodies.push(request.postData());
-	});
-	return bodies;
-}
-
-const lock = (page: Page) => click(page, m.lock());
 const quit = (page: Page) => click(page, m.quit());
-
-const isCovered = (page: Page) =>
-	page.getByRole("main").evaluate((main) => getComputedStyle(main.parentElement!).opacity === "0");
 
 test("an open tab stays open after a reload and in a copy, and locking it locks all", async ({ openTab, context }) => {
 	const first = await openTab();
@@ -234,35 +222,6 @@ test("the page never sends the server's proof", async ({ openTab }) => {
 	expect(proof).toMatch(/^[\w-]{43}$/);
 	expect(sent.join()).not.toContain(proof);
 });
-
-/** Lets the test break the connections of a page, as the browser does when the computer changes its network. */
-async function makeBreakable(page: Page) {
-	await page.addInitScript(() => {
-		const original = window.fetch;
-		const running = new Set<AbortController>();
-		let failing = 0;
-		window.fetch = async (path, options) => {
-			if (failing > 0) {
-				failing--;
-				throw new TypeError("broken by the test");
-			}
-			const controller = new AbortController();
-			running.add(controller);
-			options?.signal?.addEventListener("abort", () => controller.abort());
-			return original(path, { ...options, signal: controller.signal });
-		};
-		Object.assign(window, {
-			breakConnections(more: number) {
-				failing = more;
-				for (const controller of running) controller.abort();
-				running.clear();
-			},
-		});
-	});
-	await page.reload();
-}
-
-const breakConnections = (page: Page, more: number) => page.evaluate((more) => (window as any).breakConnections(more), more);
 
 test("a page survives a brief loss of all connections, and hides its content meanwhile", async ({ openTab }) => {
 	const page = await openTab();

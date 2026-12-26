@@ -28,8 +28,9 @@
 </div>
 
 <style>
-	/* Unlike display and visibility, opacity keeps the focus. */
-	.covered {
+	/* Unlike display and visibility, opacity keeps the focus. The opacity of its parents does not affect an open dialog. */
+	.covered,
+	.covered :global(dialog) {
 		opacity: 0;
 	}
 </style>

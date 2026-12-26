@@ -1,33 +1,7 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
-import { checkScreen, controlsFolder, expect, expectScreen, looks, test as base } from "./app.ts";
-
-/** The page with every control is not part of the app, so the tests serve it from the app's address, with the same headers, language and theme. */
-const test = base.extend<{ controls: Page }>({
-	controls: async ({ openTab }, use) => {
-		const page = await openTab();
-		await page.route("**/controls/**", async (route) => {
-			const { pathname, origin } = new URL(route.request().url());
-			const real = await route.fetch({ url: `${origin}/` });
-			const name = path.basename(pathname);
-			const headers = { ...real.headers() };
-			delete headers["content-length"];
-			if (pathname.includes("/assets/")) {
-				headers["content-type"] = name.endsWith(".js") ? "text/javascript" : "text/css";
-				await route.fulfill({ headers, body: await readFile(path.join(controlsFolder, "assets", name)) });
-				return;
-			}
-			const [tag] = /<html[^>]*>/.exec(await real.text())!;
-			const page = await readFile(path.join(controlsFolder, "index.html"), "utf8");
-			await route.fulfill({ headers, body: page.replace(/<html[^>]*>/, tag) });
-		});
-		await page.goto(new URL("/controls/", page.url()).href);
-		await expectScreen(page, m.app_name());
-		await use(page);
-	},
-});
+import { checkScreen, expect, looks } from "./app.ts";
+import { test } from "./controls.ts";
 
 const quit = (page: Page) => page.getByRole("button", { name: m.quit() }).last();
 const dialog = (page: Page) => page.getByRole("dialog", { name: m.open_title() });
@@ -46,7 +20,7 @@ for (const look of looks) {
 		test("colors have enough contrast", async ({ controls }) => {
 			const text = {
 				"--ink": ["--page", "--paper", "--hover", "--button", "--button-hover", "--accent-soft", "--danger-soft", "--found"],
-				"--ink-soft": ["--page", "--paper"],
+				"--ink-soft": ["--page", "--paper", "--hover"],
 				"--ink-faint": ["--page", "--paper"],
 				"--accent": ["--page", "--paper"],
 				"--accent-ink": ["--accent", "--accent-hover"],

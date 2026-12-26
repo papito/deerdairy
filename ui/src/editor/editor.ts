@@ -1,0 +1,298 @@
+import { commandsCtx, Editor, editorViewCtx, editorViewOptionsCtx, rootCtx } from "@milkdown/kit/core";
+import type { Ctx } from "@milkdown/kit/ctx";
+import { clipboard } from "@milkdown/kit/plugin/clipboard";
+import { history } from "@milkdown/kit/plugin/history";
+import {
+	codeLineEndPlugin, type CommonmarkFormat, createCodeBlockCommand, createCodeBlockInputRule, emphasisStarInputRule,
+	emphasisUnderscoreInputRule, getCommonmarkFormat, hardbreakClearMarkPlugin, hardbreakFilterNodes, hardbreakFilterPlugin,
+	headingBreakPlugin, inlineCodeInputRule, insertHardbreakCommand, liftFirstListItemCommand,
+	bulletListSchema, liftListItemCommand, listItemSchema, removeLinkCommand, setLinkCommand, sinkListItemCommand, strongInputRule,
+	toggleBlockquoteCommand, toggleBulletListCommand, toggleEmphasisCommand, toggleInlineCodeCommand, toggleList, toggleOrderedListCommand,
+	toggleStrongCommand, turnIntoTextCommand, wrapInBlockquoteInputRule, wrapInBulletListInputRule, wrapInHeadingCommand,
+	wrapInHeadingInputRule, wrapInOrderedListInputRule,
+} from "@milkdown/kit/preset/commonmark";
+import {
+	strikethroughInputRule, strikethroughSchema, toggleStrikethroughCommand, toggleTaskCheckedCommand, wrapInTaskListInputRule,
+} from "@milkdown/kit/preset/gfm";
+import { findParent, isMarkActive } from "@milkdown/kit/prose";
+import { chainCommands } from "@milkdown/kit/prose/commands";
+import { gapCursor } from "@milkdown/kit/prose/gapcursor";
+import { InputRule } from "@milkdown/kit/prose/inputrules";
+import { keymap } from "@milkdown/kit/prose/keymap";
+import { Fragment, type Node, type Schema, Slice } from "@milkdown/kit/prose/model";
+import { splitListItem } from "@milkdown/kit/prose/schema-list";
+import { AllSelection, type Command, EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
+import type { EditorView } from "@milkdown/kit/prose/view";
+import { type $Command, $inputRule, $pasteRule, $prose } from "@milkdown/kit/utils";
+import { m } from "../paraglide/messages.js";
+import { markdown, readText, preparePasted, withText } from "./markdown.ts";
+
+/** What the toolbar shows about the selection. */
+export type Format = CommonmarkFormat & { strikethrough: boolean; isTask: boolean };
+
+type Options = {
+	text: string;
+	isEditable: () => boolean;
+	/** The document has changed. Reading it takes time, so it is not passed on. */
+	onchange: () => void;
+	onformat: (format: Format) => void;
+	onlink: () => void;
+	onescape: () => void;
+};
+
+const commands = [
+	toggleStrongCommand, toggleEmphasisCommand, toggleStrikethroughCommand, toggleInlineCodeCommand, setLinkCommand, removeLinkCommand,
+	turnIntoTextCommand, wrapInHeadingCommand, toggleBulletListCommand, toggleOrderedListCommand, sinkListItemCommand, liftListItemCommand,
+	liftFirstListItemCommand, toggleTaskCheckedCommand, toggleBlockquoteCommand, createCodeBlockCommand, insertHardbreakCommand,
+];
+
+const behavior = [codeLineEndPlugin, hardbreakClearMarkPlugin, hardbreakFilterNodes, hardbreakFilterPlugin, headingBreakPlugin];
+
+const findTask = findParent((node) => node.type.name === "list_item" && node.attrs.checked !== null);
+
+/** Selecting everything selects the document itself, and not the text in it. */
+function textIn({ selection }: EditorState): Selection {
+	return selection instanceof AllSelection ? TextSelection.between(selection.$from, selection.$to) : selection;
+}
+
+function readFormat(ctx: Ctx): Format {
+	const current = ctx.get(editorViewCtx).state;
+	const state = EditorState.create({ doc: current.doc, storedMarks: current.storedMarks, selection: textIn(current) });
+	return {
+		...getCommonmarkFormat(ctx, state),
+		strikethrough: isMarkActive(state, strikethroughSchema.type(ctx)),
+		isTask: !!findTask(state.selection.$from),
+	};
+}
+
+/** Puts a divider after the block with the cursor, or in place of an empty one, and the cursor after it. */
+function putDivider(tr: Transaction): Transaction {
+	const { $to } = tr.selection;
+	const { hr, paragraph } = tr.doc.type.schema.nodes;
+	const isReplaced = $to.parent.type === paragraph && $to.parent.childCount === 0 && !($to.node(-1).type.name === "list_item" && $to.index(-1) === 0);
+	const from = isReplaced ? $to.before() : $to.depth ? $to.after() : $to.pos;
+	tr.replaceWith(from, isReplaced ? $to.after() : from, [hr!.create(), paragraph!.create()]);
+	return tr.setSelection(TextSelection.create(tr.doc, from + 2));
+}
+
+const typedDivider = $inputRule(() => new InputRule(/^(---|___|\*\*\*)$/, ({ tr }, _match, start, end) => putDivider(tr.delete(start, end))));
+
+const typingRules = [
+	wrapInHeadingInputRule, wrapInBlockquoteInputRule, wrapInBulletListInputRule, wrapInOrderedListInputRule, wrapInTaskListInputRule,
+	createCodeBlockInputRule, strongInputRule, emphasisStarInputRule, emphasisUnderscoreInputRule,
+	strikethroughInputRule, inlineCodeInputRule, typedDivider,
+];
+
+/** What the writer can do with the selected text. */
+function actionsOf(ctx: Ctx) {
+	const commands = ctx.get(commandsCtx);
+	const call = <T>({ key }: $Command<T>, payload?: T) => commands.call(key, payload);
+	const toggleTasks = toggleList(listItemSchema.type(ctx), {
+		listType: bulletListSchema.type(ctx),
+		convertList: false,
+		isKind: (item) => item.attrs.checked !== null,
+		itemAttrs: ({ attrs }) => ({ ...attrs, checked: attrs.checked ?? false }),
+	});
+	const toggleHeading = (level: number) => () =>
+		readFormat(ctx).headingLevel === level ? call(turnIntoTextCommand) : call(wrapInHeadingCommand, level);
+	// Only a paragraph can become part of a list.
+	const orAsParagraph = (toggle: () => boolean) => () => toggle() || (call(turnIntoTextCommand) && toggle());
+	return {
+		heading1: toggleHeading(1),
+		heading2: toggleHeading(2),
+		heading3: toggleHeading(3),
+		bold: () => call(toggleStrongCommand),
+		italic: () => call(toggleEmphasisCommand),
+		strikethrough: () => call(toggleStrikethroughCommand),
+		code: () => call(toggleInlineCodeCommand),
+		bulletList: orAsParagraph(() => call(toggleBulletListCommand)),
+		orderedList: orAsParagraph(() => call(toggleOrderedListCommand)),
+		taskList: orAsParagraph(() => commands.inline(toggleTasks)),
+		quote: () => call(toggleBlockquoteCommand),
+		codeBlock: () => (readFormat(ctx).block === "code_block" ? call(turnIntoTextCommand) : call(createCodeBlockCommand)),
+		divider: () => commands.inline((state, dispatch) => (dispatch?.(putDivider(state.tr).scrollIntoView()), true)),
+	};
+}
+
+export type Action = keyof ReturnType<typeof actionsOf>;
+
+/** Returns a function that runs an action. That function returns false if the action is not possible here. */
+function runnerOf(ctx: Ctx) {
+	const actions = actionsOf(ctx);
+	return (action: Action) => {
+		const { state, dispatch } = ctx.get(editorViewCtx);
+		if (state.selection instanceof AllSelection) dispatch(state.tr.setSelection(textIn(state)));
+		return actions[action]();
+	};
+}
+
+/** Without this, a new item after a finished task would be finished too. */
+const splitTask: Command = (state, dispatch, view) => {
+	const task = findTask(state.selection.$from);
+	return !!task && splitListItem(task.node.type, { ...task.node.attrs, checked: false })(state, dispatch, view);
+};
+
+/** After a code block at the end, there would be no place to go on writing. */
+const leaveLastBlock: Command = ({ doc, selection, schema, tr }, dispatch) => {
+	const { $to } = selection;
+	if ($to.parent.type.name === "paragraph" || $to.end() !== doc.content.size - $to.depth) return false;
+	tr.insert(doc.content.size, schema.nodes.paragraph!.create());
+	dispatch?.(tr.setSelection(Selection.atEnd(tr.doc)).scrollIntoView());
+	return true;
+};
+
+const backToParagraph = (ctx: Ctx): Command => ({ selection: { empty, $from } }) =>
+	empty && $from.parentOffset === 0 && ["heading", "code_block"].includes($from.parent.type.name) && ctx.get(commandsCtx).call(turnIntoTextCommand.key);
+
+const keys = (options: Options) => $prose((ctx) => {
+	const run = runnerOf(ctx);
+	const on = (action: Action) => () => run(action);
+	const call = ({ key }: $Command<any>): Command => () => ctx.get(commandsCtx).call(key);
+	return keymap({
+		"Mod-b": on("bold"),
+		"Mod-i": on("italic"),
+		"Mod-e": on("code"),
+		"Mod-Alt-x": on("strikethrough"),
+		"Mod-k": () => (options.onlink(), true),
+		"Mod-Alt-0": call(turnIntoTextCommand),
+		"Mod-Alt-1": on("heading1"),
+		"Mod-Alt-2": on("heading2"),
+		"Mod-Alt-3": on("heading3"),
+		"Mod-Alt-7": on("orderedList"),
+		"Mod-Alt-8": on("bulletList"),
+		"Mod-Alt-9": on("taskList"),
+		"Mod-Alt-c": on("codeBlock"),
+		"Mod-Shift-b": on("quote"),
+		"Mod-]": call(sinkListItemCommand),
+		"Mod-[": call(liftListItemCommand),
+		"Mod-Enter": call(toggleTaskCheckedCommand),
+		"Shift-Enter": call(insertHardbreakCommand),
+		Enter: chainCommands(splitTask, (state, dispatch, view) => splitListItem(listItemSchema.type(ctx))(state, dispatch, view)),
+		Backspace: chainCommands(backToParagraph(ctx), call(liftFirstListItemCommand)),
+		ArrowDown: leaveLastBlock,
+		Escape: () => (options.onescape(), true),
+	});
+});
+
+/** Pasted text that the editor does not format is ordinary text, which the writer can change. */
+function rawToText(fragment: Fragment, schema: Schema): Fragment {
+	const nodes: Node[] = [];
+	fragment.forEach((node) => {
+		if (node.type.name === "raw") {
+			nodes.push(schema.text(node.attrs.value, node.marks));
+		} else if (node.type.name === "raw_block") {
+			const lines = (node.attrs.value as string).split("\n").flatMap((line, i) => [...(i ? [schema.nodes.hardbreak!.create()] : []), ...(line ? [schema.text(line)] : [])]);
+			nodes.push(schema.nodes.paragraph!.create(null, lines));
+		} else {
+			nodes.push(node.isLeaf ? node : node.copy(rawToText(node.content, schema)));
+		}
+	});
+	return Fragment.from(nodes);
+}
+
+const pastedText = $pasteRule(() => ({
+	run: (slice, { state }) => new Slice(rawToText(slice.content, state.schema), slice.openStart, slice.openEnd),
+}));
+
+const input = $prose(() => new Plugin({
+	props: {
+		transformPastedHTML: preparePasted,
+		// Otherwise, the browser itself would try to paste a picture, or the selected text would be replaced with nothing.
+		handlePaste: (_view, _event, slice) => slice.size === 0,
+		handleDOMEvents: {
+			/** Browsers replace a selected text with elements that have styles of their own, which the security policy forbids. */
+			beforeinput(view, event) {
+				const { inputType, data } = event;
+				const { from, to, empty } = view.state.selection;
+				if (empty || inputType !== "insertText" || !data) return false;
+				const insert = () => view.state.tr.insertText(data).scrollIntoView();
+				if (!view.someProp("handleTextInput", (handle) => handle(view, from, to, data, insert))) view.dispatch(insert());
+				event.preventDefault();
+				return true;
+			},
+		},
+	},
+}));
+
+const taskOf = (view: EditorView, box: EventTarget | null) =>
+	box instanceof HTMLInputElement ? findTask(view.state.doc.resolve(view.posAtDOM(box.nextElementSibling!, 0))) : undefined;
+
+const mouse = $prose(() => new Plugin({
+	props: {
+		handleDOMEvents: {
+			// Keeps the focus and the selection in the text.
+			mousedown: (_view, event) => event.target instanceof HTMLInputElement && (event.preventDefault(), true),
+			change(view, { target }) {
+				const task = taskOf(view, target);
+				if (task) view.dispatch(view.state.tr.setNodeAttribute(task.from, "checked", !task.node.attrs.checked));
+				return !!task;
+			},
+			click(_view, event) {
+				const link = (event.target as Element).closest("a");
+				if (!link) return false;
+				event.preventDefault(); // one click puts the cursor into the link
+				if (event.metaKey || event.ctrlKey) open(link.href, "_blank", "noopener,noreferrer");
+				return true;
+			},
+		},
+	},
+}));
+
+const reports = ({ onchange, onformat }: Options) => $prose((ctx) => new Plugin({
+	view: () => ({
+		update({ state }, before) {
+			if (!state.doc.eq(before.doc)) onchange();
+			onformat(readFormat(ctx));
+		},
+	}),
+}));
+
+export async function createEditor(root: HTMLElement, options: Options) {
+	const editor = await Editor.make()
+		.config(withText(options.text))
+		.config((ctx) => {
+			ctx.set(rootCtx, root);
+			ctx.set(editorViewOptionsCtx, {
+				editable: options.isEditable,
+				attributes: ({ doc }) => ({
+					class: doc.childCount === 1 && doc.firstChild!.type.name === "paragraph" && doc.content.size === 2 ? "text empty" : "text",
+					"aria-label": m.editor_label(),
+					"aria-readonly": String(!options.isEditable()),
+					"data-placeholder": m.editor_placeholder(),
+					// Browsers can send text to a server to check, translate or complete it.
+					spellcheck: "false",
+					translate: "no",
+					writingsuggestions: "false",
+					autocorrect: "off",
+				}),
+			});
+		})
+		.use([keys(options), ...behavior, ...typingRules, ...commands, input, clipboard, pastedText, mouse, reports(options)].flat())
+		.use([...markdown, ...history, $prose(() => gapCursor())])
+		.create();
+	const { ctx } = editor;
+	const view = ctx.get(editorViewCtx);
+	const run = runnerOf(ctx);
+	return {
+		readText: () => readText(ctx),
+		focus: () => view.focus(),
+		run(action: Action) {
+			run(action);
+			view.focus();
+		},
+		/** Without a selected text, the address becomes the text of the link. */
+		setLink(href: string) {
+			ctx.get(commandsCtx).call(setLinkCommand.key, { href });
+			view.focus();
+		},
+		removeLink() {
+			ctx.get(commandsCtx).call(removeLinkCommand.key);
+			view.focus();
+		},
+		/** Must be called when the result of isEditable has changed. */
+		update: () => view.setProps({}),
+		destroy: () => editor.destroy(),
+	};
+}
+
+export type TextEditor = Awaited<ReturnType<typeof createEditor>>;

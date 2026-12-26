@@ -26,12 +26,17 @@ export const looks = [
 /** App is the real program with an empty data folder of its own. */
 export class App {
 	readonly #folder: string;
-	readonly #process: ChildProcess;
-	readonly #addresses: AsyncIterator<string>;
+	#process!: ChildProcess;
+	#addresses!: AsyncIterator<string>;
 	lastAddress = "";
 
 	constructor(folder: string) {
 		this.#folder = folder;
+		this.start();
+	}
+
+	/** Starts the app, for the first time or after it has ended. */
+	start() {
 		this.#process = this.#run("inherit");
 		this.#addresses = createInterface(this.#process.stdout!)[Symbol.asyncIterator]();
 	}
@@ -42,16 +47,19 @@ export class App {
 		return this.lastAddress;
 	}
 
+	/** Waits until the app has ended. */
+	async ended() {
+		if (this.#process.exitCode === null && this.#process.signalCode === null) await once(this.#process, "exit");
+	}
+
 	/** Starts the app a second time, which makes the running copy open another tab. */
 	async startAgain() {
 		await once(this.#run("ignore"), "exit");
 	}
 
 	async crash() {
-		if (this.#process.exitCode === null && this.#process.signalCode === null) {
-			this.#process.kill("SIGKILL");
-			await once(this.#process, "exit");
-		}
+		this.#process.kill("SIGKILL");
+		await this.ended();
 	}
 
 	log() {
@@ -140,6 +148,7 @@ export async function openAddress(page: Page, address: string) {
 }
 
 export const click = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
+export const lock = (page: Page) => click(page, m.lock());
 export const field = (page: Page, label: string) => page.getByLabel(label, { exact: true });
 
 export async function choosePassphrase(page: Page, text = passphrase, repeated = text) {
@@ -202,14 +211,62 @@ export async function expectError(page: Page, label: string, error: string) {
 }
 
 /** Moves the focus with the keyboard. */
-export async function tabTo(page: Page, target: Locator) {
+export async function tabTo(page: Page, target: Locator, key: "Tab" | "Shift+Tab" = "Tab") {
 	// On macOS, Safari reaches buttons only with the Option key.
 	const isSafari = page.context().browser()!.browserType().name() === "webkit" && process.platform === "darwin";
 	for (let count = 0; count < 30; count++) {
 		if (await target.evaluate((element) => element === document.activeElement)) return;
-		await page.keyboard.press(isSafari ? "Alt+Tab" : "Tab");
+		await page.keyboard.press(isSafari ? `Alt+${key}` : key);
 	}
 	throw new Error("the keyboard does not reach this");
+}
+
+/** Asks the server directly, with the secret of an unlocked page. */
+export function ask(page: Page, path: string, body: object = {}): Promise<any> {
+	return page.evaluate(async ([path, body]) => {
+		const response = await fetch(path, {
+			method: "POST",
+			headers: { Authorization: `Bearer ${sessionStorage.getItem("journal")}`, "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+		return response.status === 204 ? undefined : response.json();
+	}, [path, body] as const);
+}
+
+let lastId = 0;
+/** Another identifier each time. */
+export const newId = () => (++lastId).toString(16).padStart(32, "0");
+
+/** Puts an entry into the journal without the page. Returns its identifier. */
+export async function addEntry(page: Page, text: string, more: object = {}): Promise<string> {
+	const entry = newId();
+	await ask(page, "/api/entries/save", { entry, session: newId(), number: 1, date: "2026-12-24", text, ...more });
+	return entry;
+}
+
+export const editor = (page: Page) => page.getByRole("textbox", { name: m.editor_label() });
+
+export const tagField = (page: Page) => page.getByRole("combobox", { name: m.tag_add() });
+/** A message that the page shows by itself. */
+export const alert = (page: Page) => page.getByRole("alert").filter({ hasText: /\S/ });
+export const expectSaved = (page: Page) => expect(page.getByText(m.entry_saved(), { exact: true })).toBeVisible();
+
+export async function startEntry(page: Page) {
+	await click(page, m.entry_new());
+	await expect(editor(page)).toBeFocused();
+}
+
+/** Opens the entry with this first line from the list. */
+export async function openEntry(page: Page, firstLine: string) {
+	await page.getByRole("button", { name: firstLine }).click();
+	await expect(editor(page)).toBeVisible();
+}
+
+/** The texts of all entries, as they are stored. */
+export async function storedTexts(page: Page): Promise<string[]> {
+	const { entries } = await ask(page, "/api/entries/list");
+	const texts = await Promise.all(entries.map(async ({ id }: { id: string }) => (await ask(page, "/api/entries/read", { id })).text));
+	return texts.sort();
 }
 
 export const expectOpen = (page: Page) => expectScreen(page, m.open_title());
@@ -217,7 +274,8 @@ export const expectLocked = (page: Page) => expectScreen(page, m.locked_title())
 export const expectGone = (page: Page) => expectScreen(page, m.gone_title());
 
 export async function expectScreen(page: Page, title: string) {
-	await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+	// Playwright ignores that a heading in the text of an entry is on a lower level.
+	await expect(page.getByRole("heading", { level: 1 }).first()).toHaveText(title);
 }
 
 /** Browsers under test treat every tab as visible, so this only tells the page that it is hidden. */
@@ -227,6 +285,47 @@ export async function setVisibility(page: Page, state: DocumentVisibilityState) 
 		document.dispatchEvent(new Event("visibilitychange"));
 	}, state);
 }
+
+export const isCovered = (page: Page) =>
+	page.getByRole("main").evaluate((main) => getComputedStyle(main.parentElement!).opacity === "0");
+
+/** Collects the bodies of all requests to a path. */
+export function recordRequests(page: Page, path: string) {
+	const bodies: (string | null)[] = [];
+	page.on("request", (request) => {
+		if (new URL(request.url()).pathname === path) bodies.push(request.postData());
+	});
+	return bodies;
+}
+
+/** Lets the test break the connections of a page, as the browser does when the computer changes its network. */
+export async function makeBreakable(page: Page) {
+	await page.addInitScript(() => {
+		const original = window.fetch;
+		const running = new Set<AbortController>();
+		let failing = 0;
+		window.fetch = async (path, options) => {
+			if (failing > 0) {
+				failing--;
+				throw new TypeError("broken by the test");
+			}
+			const controller = new AbortController();
+			running.add(controller);
+			options?.signal?.addEventListener("abort", () => controller.abort());
+			return original(path, { ...options, signal: controller.signal });
+		};
+		Object.assign(window, {
+			breakConnections(more: number) {
+				failing = more;
+				for (const controller of running) controller.abort();
+				running.clear();
+			},
+		});
+	});
+	await page.reload();
+}
+
+export const breakConnections = (page: Page, more: number) => page.evaluate((more) => (window as any).breakConnections(more), more);
 
 /** Checks the rules that every screen must meet. Call it for each new screen, and for each state that looks different. */
 export async function checkScreen(page: Page) {
@@ -246,7 +345,8 @@ function findProblems(): string[] {
 	const problems: string[] = [];
 	if (document.documentElement.scrollWidth > innerWidth) problems.push("the page scrolls sideways");
 	if (document.getAnimations().length > 0) problems.push("something moves although the system asks for less motion");
-	for (const element of document.querySelectorAll<HTMLElement>("a, button, input, select, summary, textarea, [role=button], [tabindex='0']")) {
+	// Links in a text are as small as the text.
+	for (const element of document.querySelectorAll<HTMLElement>("a:not(.text a), button, input, select, summary, textarea, [role=button], [tabindex='0']")) {
 		const { width, height } = element.getBoundingClientRect();
 		if (width === 0 && height === 0) continue; // not shown
 		if (width < 24 || height < 24) problems.push(`${width} by ${height} px is too small to click: ${element.outerHTML}`);

@@ -8,5 +8,6 @@ export default defineConfig({
 		assetsInlineLimit: 0, // the security policy forbids data: addresses
 		modulePreload: { polyfill: false },
 		reportCompressedSize: false,
+		chunkSizeWarningLimit: 1000,
 	},
 });

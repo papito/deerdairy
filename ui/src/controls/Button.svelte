@@ -65,6 +65,10 @@
 		background: var(--hover);
 	}
 
+	.quiet[aria-pressed="true"] {
+		background: var(--accent-soft);
+	}
+
 	.danger {
 		color: var(--danger);
 	}

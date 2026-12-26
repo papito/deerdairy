@@ -36,13 +36,13 @@ const texts: Record<string, (details: Details) => string> = {
 	damaged: m.error_damaged,
 	disk_full: m.error_disk_full,
 	gone: m.error_gone,
-	image_not_allowed: ({ address = "" }) => m.error_image_not_allowed({ address }),
+	image_not_allowed: ({ address = "" }) => m.error_image_not_allowed({ address: shorten(address) }),
 	in_use: m.error_in_use,
 	journal_exists: m.error_journal_exists,
 	journal_open: m.error_journal_open,
 	key_slots_damaged: m.error_key_slots_damaged,
 	key_unsure: m.notice_key_unsure,
-	link_not_allowed: ({ address = "" }) => m.error_link_not_allowed({ address }),
+	link_not_allowed: ({ address = "" }) => m.error_link_not_allowed({ address: shorten(address) }),
 	locked: m.error_locked,
 	newer: m.error_newer,
 	no_permission: m.error_no_permission,
@@ -66,6 +66,8 @@ const texts: Record<string, (details: Details) => string> = {
 	wrong_passphrase: m.error_wrong_passphrase,
 	wrong_recovery_key: m.error_wrong_recovery_key,
 };
+
+const shorten = (address: string) => (address.length > 100 ? `${address.slice(0, 100)}…` : address);
 
 function typoText({ unusable, group, characters }: Details) {
 	if (unusable) return m.key_typo_unusable({ characters: [...unusable].join(" ") });

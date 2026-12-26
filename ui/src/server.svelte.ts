@@ -1,5 +1,7 @@
 import { flushSync } from "svelte";
 import { ServerError } from "./errors.ts";
+import { newId } from "./ids.ts";
+import type { Writing } from "./writing.svelte.ts";
 
 type JournalState = "none" | "locked" | "open" | "problem";
 type View = "starting" | "no_session" | JournalState | "new_passphrase" | "gone";
@@ -18,13 +20,48 @@ export type State = {
 export type Secret = { passphrase: string } | { recoveryKey: string };
 export type Settings = { lockAfterMinutes: number; lockChoices: number[]; hasRecoveryKey: boolean };
 
+export type Entry = {
+	id: string;
+	revision: number;
+	text: string;
+	date: string;
+	tags?: string[];
+	created: string;
+	writtenOnAnotherDay?: boolean;
+	/** Only in Recently deleted. */
+	deleted?: string;
+};
+export type ListedEntry = { id: string; firstLine: string; date: string; tags?: string[] };
+export type Tag = { id: string; name: string; color?: string; emoji?: string };
+
+/** Fields that are missing have not changed. */
+export type Save = {
+	entry: string;
+	session: string;
+	number: number;
+	base: number;
+	date: string;
+	text?: string;
+	addTags: string[];
+	removeTags: string[];
+	newTags: string[];
+};
+/** Where the text of an out-of-date save is now: in a past version, or in a new entry if the original was deleted. */
+export type Kept = { entry: string; pastVersion?: string };
+export type Saved = { revision: number; tags?: string[]; outOfDate?: boolean; kept?: Kept };
+
 /** What the next screen must say about something that ended after its own screen was gone. */
-export type Notice = `${"passphrase" | "key"}_${"changed" | "kept" | "unsure"}` | "aside";
+export type Notice = `${"passphrase" | "key"}_${"changed" | "kept" | "unsure"}` | "aside" | "text_unsaved";
 
 const contactEvery = 60_000;
 const activityEvery = 30_000;
 /** Pauses between the tries to reach the server, before the page gives up. Together, they take two seconds. */
 const contactPauses = [100, 300, 600, 1000];
+
+/** The server waits two seconds for the last save before it locks the journal. */
+const lastSaveLimit = 2000;
+/** A server that needs longer for a save may still do it, but the page tries again. */
+const saveLimit = 30_000;
 
 /** Only these can go to a server that has not proved yet that it is Deer Dairy. They contain nothing from the writer. */
 const presencePaths = ["/api/events", "/api/contact", "/api/goodbye"];
@@ -44,7 +81,10 @@ class Server {
 	/** How many seconds are left before a passphrase or recovery key can be tried again. */
 	wait = $state(0);
 
-	#page = crypto.randomUUID().replaceAll("-", ""); // for this load of the page. A duplicated tab is another page.
+	/** What the writer is changing. It is saved before the journal is closed in this page. */
+	writing?: Writing;
+
+	#page = newId(); // for this load of the page. A duplicated tab is another page.
 	#first = sessionStorage.getItem("session");
 	#second = sessionStorage.getItem("journal"); // only while the journal is unlocked in this tab
 	/** The server repeats this to prove that it is still the same one. It must never be sent, because another program could receive it. */
@@ -52,7 +92,7 @@ class Server {
 	#left = false; // the page was closed, or the browser keeps it for the Back button
 	#stream?: AbortController;
 	#contactTimer?: number;
-	#contacting?: Promise<void>;
+	#confirming?: Promise<void>;
 	#activityTimer?: number;
 	#moreActivity = false;
 	#unsure = new Set<string>(); // secrets that may have been changed by a request whose outcome is unknown
@@ -67,7 +107,16 @@ class Server {
 		addEventListener("pageshow", () => {
 			if (this.#left) location.reload();
 		});
-		document.addEventListener("visibilitychange", () => this.#attend());
+		document.addEventListener("visibilitychange", () => {
+			// This comes first, because without a stream, a save has to wait until the server has proved itself.
+			if (document.visibilityState === "hidden") this.writing?.hurry();
+			this.#attend();
+		});
+		addEventListener("beforeunload", (event) => {
+			// Safari ends the stream before pagehide, and a save would then have to wait until the server has proved itself.
+			this.writing?.hurry();
+			if (this.writing?.needsWarning) event.preventDefault();
+		});
 		for (const type of ["input", "keydown", "pointerdown", "scroll"]) {
 			addEventListener(type, () => this.#noteActivity(), { capture: true, passive: true });
 		}
@@ -156,8 +205,39 @@ class Server {
 		await this.#send("/api/settings", { body: changed });
 	}
 
+	async readEntry(id: string): Promise<Entry> {
+		return await this.#ask("/api/entries/read", { id });
+	}
+
+	async listEntries(after?: unknown): Promise<{ entries: ListedEntry[]; next?: unknown }> {
+		return await this.#ask("/api/entries/list", { after });
+	}
+
+	/** If survives is set, the browser finishes the request even if the page is closed. */
+	async saveEntry(save: Save, survives: boolean): Promise<Saved> {
+		return await this.#ask("/api/entries/save", { ...save, offset: offset() }, { keepalive: survives, signal: AbortSignal.timeout(saveLimit) });
+	}
+
+	async deleteEntry(id: string) {
+		await this.#send("/api/entries/delete", { body: { id, offset: offset() } });
+	}
+
+	async tags(): Promise<Tag[]> {
+		return (await (await this.#send("/api/tags", { method: "GET" })).json()).tags;
+	}
+
+	/** Texts from out-of-date tabs that the writer has not been told about yet. */
+	async keptTexts(): Promise<Kept[]> {
+		return await (await this.#send("/api/kept", { method: "GET" })).json();
+	}
+
+	async toldAboutKept(kept: Kept[]) {
+		await this.#send("/api/kept/told", { body: { kept, offset: offset() } });
+	}
+
 	/** Like quit, this never fails: when the server does not do it, the page either shows why or stays as it was. */
 	async lock() {
+		if (this.writing && !(await this.writing.mayLeave())) return;
 		const second = this.#second;
 		try {
 			await this.#send("/api/lock");
@@ -166,6 +246,7 @@ class Server {
 	}
 
 	async quit() {
+		if (this.writing && !(await this.writing.mayLeave())) return;
 		await this.#send("/api/quit").catch(() => {});
 	}
 
@@ -179,8 +260,8 @@ class Server {
 		}
 	}
 
-	async #ask(path: string, body?: object): Promise<any> {
-		return await (await this.#send(path, { body })).json();
+	async #ask(path: string, body?: object, options?: { keepalive: boolean; signal: AbortSignal }): Promise<any> {
+		return await (await this.#send(path, { body, ...options })).json();
 	}
 
 	async #open(path: string, body: object, isNew = false) {
@@ -219,7 +300,10 @@ class Server {
 			this.#unsure.delete(what);
 		} catch (error) {
 			const isKnown = error instanceof ServerError && error.path === path && !["internal", "repeated"].includes(error.code);
-			if (!isKnown) this.#unsure.add(what);
+			if (!isKnown) {
+				this.#unsure.add(what);
+				await this.#contact(this.#secret).catch(() => {}); // the journal may be locked by now
+			}
 			end = this.#unsure.has(what) ? "unsure" : "kept";
 			throw isKnown ? error : new ServerError(`${what}_unsure`);
 		} finally {
@@ -259,7 +343,7 @@ class Server {
 			void this.#follow();
 			return;
 		}
-		const contact = () => void this.#contact().catch(() => {});
+		const contact = () => void this.#contact(this.#secret).catch(() => {});
 		contact();
 		this.#contactTimer = window.setInterval(contact, contactEvery);
 	}
@@ -274,17 +358,39 @@ class Server {
 				if (event === "accepted") {
 					if (proof !== this.#proof) return this.#endSession("gone");
 					this.covered = false;
+					continue;
 				}
-				if (event === "lock") return this.#closeJournal();
-				if (event === "quit") return this.#endSession("gone");
+				await this.#saveLast();
+				if (signal.aborted) return;
+				return event === "lock" ? this.#closeJournal() : this.#endSession("gone");
 			}
 			if (signal.aborted) return;
 			this.covered = true;
-			await this.#contact();
+			await this.#confirm();
 		} catch (error) {
 			if (!signal.aborted && !(error instanceof ServerError && error.code === "interrupted")) this.#endSession("gone");
 		}
 		if (!signal.aborted) this.#attend();
+	}
+
+	/** While this runs, the server still accepts changes. */
+	async #saveLast() {
+		const end = performance.now() + lastSaveLimit;
+		while (this.writing && !this.writing.isSaved) {
+			const rest = end - performance.now();
+			const isSaved = await Promise.race([this.writing.finish(), sleep(rest)]);
+			if (isSaved || rest <= 0 || this.writing?.failure) return;
+			await sleep(100);
+		}
+	}
+
+	/**
+	 * Makes sure that the server is still there, and still the same one. This uses the first secret, which works even while the
+	 * journal is being locked, so that a last save can follow.
+	 */
+	#confirm(): Promise<void> {
+		this.#confirming ??= this.#contact(this.#first).finally(() => (this.#confirming = undefined));
+		return this.#confirming;
 	}
 
 	/**
@@ -292,15 +398,10 @@ class Server {
 	 * that the server is gone: browsers end all requests when the computer changes its network, even those that never leave
 	 * the computer.
 	 */
-	#contact(): Promise<void> {
-		this.#contacting ??= this.#tryContact().finally(() => (this.#contacting = undefined));
-		return this.#contacting;
-	}
-
-	async #tryContact() {
+	async #contact(secret: string | null) {
 		for (const pause of [...contactPauses, 0]) {
 			try {
-				const { proof } = await (await this.#send("/api/contact", { body: { page: this.#page }, keepalive: true })).json();
+				const { proof } = await (await this.#send("/api/contact", { secret, body: { page: this.#page }, keepalive: true })).json();
 				if (proof === this.#proof) return;
 				break;
 			} catch (error) {
@@ -308,7 +409,7 @@ class Server {
 				if (this.#left || code === "unauthorized" || code === "locked") throw error;
 				if (code !== "interrupted") break;
 			}
-			await new Promise((resolve) => setTimeout(resolve, pause));
+			await sleep(pause);
 		}
 		this.#endSession("gone");
 		throw new ServerError("gone");
@@ -333,6 +434,7 @@ class Server {
 
 	#leave() {
 		if (!this.#first) return;
+		this.writing?.hurry();
 		this.#show("starting");
 		this.#left = true;
 		this.#attend();
@@ -382,6 +484,7 @@ class Server {
 
 	#show(view: View) {
 		if (this.#left) return;
+		if (view !== "open" && this.writing && !this.writing.isSaved) this.notice = "text_unsaved";
 		this.view = view;
 		flushSync(); // what was visible must be gone before the page does anything else
 	}
@@ -397,7 +500,7 @@ class Server {
 	async #send(path: string, { secret = this.#secret, body, id, ...options }: { secret?: string | null; body?: object; id?: string } & Omit<RequestInit, "body"> = {}) {
 		this.#refuseIfGone();
 		if (body && this.covered && !presencePaths.includes(path)) {
-			await this.#contact().catch((error) => {
+			await this.#confirm().catch((error) => {
 				throw new ServerError(error.code, error.details, undefined, path);
 			});
 		}
@@ -412,7 +515,7 @@ class Server {
 		} catch {
 			if (!this.#left && !options.signal?.aborted && path !== "/api/contact") {
 				this.covered = true;
-				await this.#contact();
+				await this.#confirm();
 				this.#attend(); // the new stream confirms that the journal is still open
 			}
 			throw new ServerError("interrupted");
@@ -421,6 +524,7 @@ class Server {
 		if (response.ok) return response;
 		const { error, ...details } = await response.json();
 		if (details.seconds) this.#startWaiting(details.seconds);
+		if (response.status === 401 && path === "/api/contact" && secret === this.#second) await this.#saveLast();
 		if (response.status === 401 && secret && secret === this.#second) {
 			this.#keep(this.#first, null);
 			this.#show("starting");
@@ -432,6 +536,11 @@ class Server {
 		throw new ServerError(error, details, undefined, path);
 	}
 }
+
+const sleep = (time: number) => new Promise<void>((resolve) => setTimeout(resolve, time));
+
+/** How many minutes the time here is ahead of UTC. */
+const offset = () => -new Date().getTimezoneOffset();
 
 async function* lines(body: ReadableStream<BufferSource>) {
 	const reader = body.pipeThrough(new TextDecoderStream()).getReader();

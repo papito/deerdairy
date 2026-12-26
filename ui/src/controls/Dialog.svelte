@@ -4,7 +4,7 @@
 	type Props = {
 		title: string;
 		onclose: () => void; // must stop showing the dialog
-		children: Snippet;
+		children: Snippet<[close: () => void]>;
 		actions: Snippet<[close: () => void]>;
 	};
 
@@ -21,7 +21,7 @@
 
 <dialog bind:this={dialog} aria-labelledby={id} {onclose}>
 	<h2 {id}>{title}</h2>
-	{@render children()}
+	{@render children(() => dialog.close())}
 	<footer>{@render actions(() => dialog.close())}</footer>
 </dialog>
 
