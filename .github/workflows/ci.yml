@@ -121,6 +121,12 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
         browser: [chromium, firefox, webkit]
+        shard: [1/1]
+        exclude:
+          - { os: ubuntu-latest, browser: webkit }
+        include:
+          - { os: ubuntu-latest, browser: webkit, shard: 1/2 }
+          - { os: ubuntu-latest, browser: webkit, shard: 2/2 }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -147,4 +153,4 @@ jobs:
         run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ matrix.browser }}
 
       - name: Test
-        run: npm test -- --project ${{ matrix.browser }}
+        run: npm test -- --project ${{ matrix.browser }} --shard ${{ matrix.shard }}
