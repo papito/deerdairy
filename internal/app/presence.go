@@ -33,6 +33,10 @@ type page struct {
 	streams int
 	last    moment // of contact
 	left    bool   // after its goodbye, which is final
+	// returning is true if the last stream has ended, and the page has not said that it is hidden or closed. Its connection
+	// may be broken, and it may have something to save.
+	returning bool
+	awaited   bool // locking counts a stream for the page, although it is not back yet
 }
 
 // lockIfDue needs a.mu. Call it before anything that depends on the time, because after a sleep, a request can arrive before
@@ -62,6 +66,16 @@ func (h *Handle) isDeserted(now moment) bool {
 		}
 	}
 	return len(h.pages) == 0
+}
+
+// awaitPages makes locking wait for pages that are connecting again, as if they were following already.
+func (h *Handle) awaitPages(now moment) {
+	for _, p := range h.pages {
+		if p.returning && now.since(p.last) < pagesLimit {
+			p.awaited = true
+			h.streams.count++
+		}
+	}
 }
 
 func (a *App) tick() {
@@ -101,12 +115,13 @@ func (a *App) Contact(id securestore.ID, h *Handle) error {
 		if !p.left {
 			p.last = now
 		}
+		p.returning = false
 	})
 }
 
 // Goodbye notes that a page was closed. Nothing can bring the same page back.
 func (a *App) Goodbye(id securestore.ID, h *Handle) error {
-	return a.meet(id, h, func(p *page, now moment) { p.last, p.left = now, true })
+	return a.meet(id, h, func(p *page, now moment) { p.last, p.left, p.returning = now, true, false })
 }
 
 func (a *App) meet(id securestore.ID, h *Handle, change func(*page, moment)) error {
@@ -145,7 +160,8 @@ const (
 
 // Follow tells a visible page what happens, until its context ends or there is nothing more to tell. The page counts as
 // present meanwhile. If the journal was not unlocked in the page, the handle is nil, and Follow says nothing about the
-// journal. Locking waits up to two seconds for pages with a handle to stop following.
+// journal. Locking waits up to two seconds for pages with a handle to stop following,
+// also for those that have just lost their connection.
 //
 // Follow calls accepted first. From then on, the page can rely on being told before the handle ends. If the handle has
 // already ended, Follow fails with ErrLocked instead.
@@ -196,10 +212,13 @@ func (a *App) join(id securestore.ID, h *Handle) (leave func(), err error) {
 	a.streams++
 	p := &page{}
 	if h != nil {
-		h.streams.count++
 		p = h.page(id)
+		if !p.awaited {
+			h.streams.count++
+		}
 	}
 	p.streams++
+	p.returning, p.awaited = false, false
 	return func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -210,7 +229,7 @@ func (a *App) join(id securestore.ID, h *Handle) (leave func(), err error) {
 			h.streams.leave()
 		}
 		if p.streams--; !p.left {
-			p.last = now
+			p.last, p.returning = now, p.streams == 0
 		}
 	}, nil
 }

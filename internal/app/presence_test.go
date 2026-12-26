@@ -232,7 +232,11 @@ func TestFirstRequestAfterASleepLocksTheJournal(t *testing.T) {
 				a.t.Error("still open")
 			}
 		},
-		"the end of a stream and activity": func(_ *testApp, h *app.Handle, p *tab) { p.hide(); _ = h.Active() },
+		"the end of a stream and activity": func(_ *testApp, h *app.Handle, p *tab) {
+			p.hide()
+			_ = h.Active()
+			time.Sleep(2 * time.Second) // while locking waits for the page
+		},
 		"unlocking": func(a *testApp, h *app.Handle, _ *tab) {
 			if a.unlock() == h {
 				a.t.Error("the old handle still works")

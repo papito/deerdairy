@@ -197,6 +197,7 @@ func (a *App) startLocking(reason Reason) {
 	if a.handle != nil && a.busy == nil {
 		a.busy = make(chan struct{})
 		close(a.handle.locking)
+		a.handle.awaitPages(a.moment())
 		go a.lock(a.handle, reason)
 	}
 }

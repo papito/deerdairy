@@ -124,6 +124,25 @@ for (const [name, end] of Object.entries(endings)) {
 	}
 }
 
+for (const [name, end] of [["locks the journal", (other: Page) => lock(other)], ["quits", (other: Page) => click(other, m.quit())]] as const) {
+	test(`nothing is lost if another tab ${name} while the page is connecting again`, async ({ openTab, app, context }) => {
+		const page = await openTab();
+		await makeBreakable(page);
+		await page.reload();
+		await createJournal(page);
+		const other = await openTab();
+		await unlock(other);
+		await expectOpen(other);
+		await startEntry(page);
+		await type(page, "Last words.");
+		await breakConnections(page, 2);
+		await end(other);
+		if (name === "quits") return expectReopened(app, context, ["Last words.\n"]);
+		await openAfterLock(other);
+		expect(await storedTexts(other)).toEqual(["Last words.\n"]);
+	});
+}
+
 /** Starts the app again and checks what it has kept. */
 async function expectReopened(app: App, context: BrowserContext, texts: string[]) {
 	await app.ended();

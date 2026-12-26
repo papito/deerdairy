@@ -731,6 +731,43 @@ func TestLockingWaitsForAPageThatWasJustAccepted(t *testing.T) {
 	})
 }
 
+func TestLockingWaitsForAPageThatIsConnectingAgain(t *testing.T) {
+	for name, test := range map[string]struct {
+		before func(*tab)    // what happens after the stream has ended, and before locking begins
+		back   time.Duration // when the page follows again after locking has begun, or never
+		want   time.Duration
+	}{
+		"a page that comes back":          {func(*tab) {}, 400 * time.Millisecond, 900 * time.Millisecond},
+		"a page that does not come back":  {func(*tab) {}, 0, 2 * time.Second},
+		"a page that said goodbye":        {(*tab).goodbye, 0, 0},
+		"a page that is hidden":           {func(p *tab) { _ = p.contact() }, 0, 0},
+		"a page that ended some time ago": {func(*tab) { time.Sleep(2 * time.Second) }, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, a *testApp) {
+				h := a.unlock()
+				p := a.openTab(h)
+				p.hide()
+				test.before(p)
+				start := time.Now()
+				if test.back > 0 {
+					time.AfterFunc(test.back, func() {
+						ctx, stop := context.WithCancel(t.Context())
+						defer stop()
+						if err := a.Follow(ctx, p.id, h, func() {}, func(app.Event) { time.AfterFunc(500*time.Millisecond, stop) }); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				a.Lock(app.ReasonLock)
+				if took := time.Since(start); took != test.want {
+					t.Errorf("took %v, want %v", took, test.want)
+				}
+			})
+		})
+	}
+}
+
 func TestJournalCanBeUsedUntilThePagesHaveSaved(t *testing.T) {
 	inBubble(t, func(t *testing.T, a *testApp) {
 		h := a.unlock()

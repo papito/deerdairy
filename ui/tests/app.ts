@@ -96,7 +96,7 @@ export const test = base.extend<Fixtures>({
 	settings: [{}, { option: true }],
 	files: [{}, { option: true }],
 
-	app: async ({ settings, files }, use) => {
+	app: async ({ settings, files }, use, testInfo) => {
 		overwriteGetLocale(() => settings.language ?? "en");
 		const folder = await mkdtemp(path.join(tmpdir(), "deerdairy-"));
 		for (const [name, content] of Object.entries({ "settings.json": JSON.stringify(settings), ...files })) {
@@ -106,6 +106,7 @@ export const test = base.extend<Fixtures>({
 		const app = new App(folder);
 		await use(app);
 		await app.crash();
+		if (testInfo.status !== testInfo.expectedStatus) console.log(`The app's log for "${testInfo.title}":\n${await app.log().catch(String)}`);
 		await rm(folder, { recursive: true, maxRetries: 10 });
 	},
 
