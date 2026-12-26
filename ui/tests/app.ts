@@ -285,6 +285,14 @@ export async function showAll(page: Page) {
 /** Goes back from an entry to the list. */
 export const goBack = (page: Page) => page.getByRole("button", { name: m.back_to({ place: "" }).slice(0, -1) }).click();
 
+/** When Back does not leave a place, the browser returns to it a moment later. Until then, it would mix up another Back. */
+export async function staysInHistory(page: Page, action: () => Promise<unknown>) {
+	const step = () => page.evaluate(() => history.state);
+	const before = await step();
+	await action();
+	await expect.poll(step).toBe(before);
+}
+
 export async function startEntry(page: Page) {
 	await page.getByRole("button", { name: m.entry_new() }).first().click();
 	await expect(editor(page)).toBeFocused();

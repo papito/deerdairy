@@ -558,6 +558,8 @@ class Server {
 
 	/** While this runs, the server still accepts changes. */
 	async #saveLast() {
+		this.writing?.confirmTag?.();
+		this.writing?.hurry(); // an earlier save could take all of this time
 		await Promise.race([this.writing?.finish(), sleep(lastSaveLimit)]);
 	}
 

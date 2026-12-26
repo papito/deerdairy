@@ -150,7 +150,7 @@ export class Writing {
 
 	/** Starts a save that does not wait for an earlier one, because the page may not live for much longer. */
 	hurry() {
-		if (!this.isSaved && this.#lastSave !== this.#edits) void this.#send(true);
+		if (!this.isSaved && this.#lastSave !== this.#edits) void (this.#saving ? this.#send(true) : this.#save(true));
 	}
 
 	/**
@@ -203,8 +203,8 @@ export class Writing {
 	}
 
 	/** Only one save runs at a time, except for the last one of a page. */
-	#save(): Promise<boolean> {
-		return (this.#saving ??= this.#send().finally(() => (this.#saving = undefined)));
+	#save(isLast = false): Promise<boolean> {
+		return (this.#saving ??= this.#send(isLast).finally(() => (this.#saving = undefined)));
 	}
 
 	#compose(): Save {

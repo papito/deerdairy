@@ -162,7 +162,7 @@ test("settings that are still being saved are not lost when the journal is locke
 	const page = await openSettings(openTab);
 	const released = Promise.withResolvers<void>();
 	await page.route("**/api/settings", async (route) => {
-		await released.promise;
+		if (route.request().method() === "POST") await released.promise; // the page sends them only after it has loaded the settings
 		await route.continue();
 	});
 	const locks = recordRequests(page, "/api/lock");

@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
 	addEntry, alert, allTags, answerOf, ask, checkScreen, click, createJournal, editor, entries, expect, expectLocked, expectOpen, expectSaved, goBack, lock, looks,
-	newId, openEntry, setVisibility, showAll, sidebar, startEntry, type Tags, tabTo, tagField, test, unlock,
+	newId, openEntry, setVisibility, showAll, sidebar, startEntry, staysInHistory, type Tags, tabTo, tagField, test, unlock,
 } from "./app.ts";
 
 const colors = ["red", "orange", "yellow", "lime", "green", "teal", "sky", "blue", "indigo", "purple", "pink", "brown"];
@@ -391,14 +391,6 @@ test("Back in the browser asks before it gives up a new recovery key", async ({ 
 	await click(page, m.key_leave_confirm());
 	await expect(title(page)).toHaveText(m.settings());
 });
-
-/** When Back does not leave a place, the browser returns to it a moment later. Until then, it would mix up another Back. */
-async function staysInHistory(page: Page, action: () => Promise<unknown>) {
-	const step = () => page.evaluate(() => history.state);
-	const before = await step();
-	await action();
-	await expect.poll(step).toBe(before);
-}
 
 const ways: Record<string, (page: Page) => Promise<unknown>> = {
 	"Back in the app": goBack,

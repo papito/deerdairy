@@ -158,6 +158,19 @@ for (const [name, end] of [["locks the journal", (other: Page) => lock(other)], 
 	});
 }
 
+test("the last words are saved before the journal is locked, even if an earlier save is slow", async ({ openTab }) => {
+	const [page, other] = await openTwo(openTab);
+	await startEntry(page);
+	const held = page.waitForRequest(savePath);
+	await page.route(savePath, (route) => setTimeout(() => void route.continue().catch(() => {}), 4000), { times: 1 });
+	await type(page, "First.");
+	await held;
+	await type(page, " Last words.");
+	await lock(other);
+	await openAfterLock(other);
+	expect(await storedTexts(other)).toEqual(["First. Last words.\n"]);
+});
+
 /** Starts the app again and checks what it has kept. */
 async function expectReopened(app: App, context: BrowserContext, texts: string[], tags: string[] = []) {
 	await app.ended();

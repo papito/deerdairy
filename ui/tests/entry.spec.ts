@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
 	addEntry, alert, allTags, ask, checkScreen, click, createJournal, editor, entries, expect, expectLocked, expectOpen, expectSaved, field, goBack, lock, looks,
-	openEntry, setVisibility, showAll, startEntry, storedTexts, tabTo, tagField, test,
+	openEntry, setVisibility, showAll, startEntry, staysInHistory, storedTexts, tabTo, tagField, test,
 } from "./app.ts";
 
 const toolbar = (page: Page) => page.getByRole("toolbar", { name: m.format_title() });
@@ -408,8 +408,10 @@ test("a writer who leaves right after typing a name that cannot be a tag learns 
 	const page = await open(openTab);
 	await page.keyboard.type("Words");
 	await tagField(page).fill("x".repeat(51));
-	await page.evaluate(() => history.back());
-	await expect(alert(page)).toHaveText(m.error_tag_name_too_long());
+	await staysInHistory(page, async () => {
+		await page.evaluate(() => history.back());
+		await expect(alert(page)).toHaveText(m.error_tag_name_too_long());
+	});
 	await goBack(page);
 	await expectOpen(page);
 	expect(await storedTexts(page)).toEqual(["Words\n"]);

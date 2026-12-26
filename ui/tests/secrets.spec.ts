@@ -382,7 +382,9 @@ test("a writer who has taken a new recovery key is told that it will never work 
 		await expectLocked(page);
 		await route.fulfill({ status: 401, json: { error: "locked" } });
 	});
+	const answered = page.waitForResponse("**/api/recovery-key");
 	await click(page, m.settings_key_replace());
+	await answered;
 	await expect(useless(page)).toBeVisible();
 	await expectLocked(page);
 
@@ -519,7 +521,9 @@ test("a page that is not certain about a change stays so when a second try is re
 		await expectLocked(page);
 		await route.fulfill({ status: 401, json: { error: "locked" } });
 	});
+	const answered = page.waitForResponse("**/api/recovery-key");
 	await click(page, m.settings_key_replace());
+	await answered;
 	await expect(status(page, m.notice_key_unsure())).toBeVisible();
 	await expectLocked(page);
 });
