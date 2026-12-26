@@ -57,7 +57,7 @@
 					{#if older.setAside}<li>{m.older_set_aside({ number: older.setAside })}</li>{/if}
 				</ul>
 			</div>
-			{#if older.setAside}<Message kind="warning">{m.older_set_aside_text()}</Message>{/if}
+			<Message kind="warning">{m.older_only_copy()}</Message>
 			<p>{m.delete_final()}</p>
 			<p class="soft">{m.older_elsewhere()}</p>
 		{/if}

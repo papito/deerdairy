@@ -18,11 +18,11 @@ import (
 type OlderCopies struct {
 	Backups  int
 	SetAside int // copies of this journal
-	// Unidentified is how many journals that were set aside are too damaged to tell whose copies they are. They are kept.
+	// Unidentified journals were set aside too, but are too damaged or too new to tell whose copies they are. They are kept.
 	Unidentified int
 }
 
-// OlderCopies fails if the backup folder cannot be used now.
+// OlderCopies fails if the backup folder or a journal that was set aside cannot be read now.
 func (h *Handle) OlderCopies(ctx context.Context) (found OlderCopies, err error) {
 	chosen := h.app.chosenBackupFolder()
 	if err := h.app.checkBackupFolder(chosen); err != nil {
@@ -64,16 +64,20 @@ func (h *Handle) DeleteOlderCopies(ctx context.Context) error {
 	})
 }
 
-// copiesAside returns the names of the journals that were set aside and have this identifier.
+// copiesAside returns the names of the journals that were set aside and have this identifier. An error means that there can be more.
 func (a *App) copiesAside(id securestore.ID) (names []string, unidentified int, err error) {
 	aside, err := a.JournalsAside()
 	for _, name := range aside {
-		header, err := securestore.Inspect(pathsIn(filepath.Join(a.AsideFolder(), name)))
-		if err != nil {
-			slog.Info("could not identify a journal that was set aside", "error", err)
-			unidentified++
-		} else if header.JournalID == id {
+		header, inspectErr := securestore.Inspect(pathsIn(filepath.Join(a.AsideFolder(), name)))
+		var newer *securestore.NewerVersionError
+		switch {
+		case inspectErr == nil && header.JournalID == id:
 			names = append(names, name)
+		case errors.Is(inspectErr, securestore.ErrUnreadable), errors.Is(inspectErr, securestore.ErrKeySlotsDamaged), errors.As(inspectErr, &newer):
+			slog.Info("could not identify a journal that was set aside", "error", inspectErr)
+			unidentified++
+		default:
+			err = errors.Join(err, inspectErr)
 		}
 	}
 	return names, unidentified, err
@@ -82,6 +86,9 @@ func (a *App) copiesAside(id securestore.ID) (names []string, unidentified int, 
 // deleteCopiesAside also deletes what a crash has left of a restore, or of an earlier deletion. The journal must be open, because
 // then nothing is restored, and no journal is moved.
 func (a *App) deleteCopiesAside(ctx context.Context, id securestore.ID) (deleted int, err error) {
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
 	deleting := filepath.Join(a.folder, "deleting")
 	err = errors.Join(os.RemoveAll(filepath.Join(a.folder, "restoring")), os.RemoveAll(deleting))
 	names, _, listErr := a.copiesAside(id)

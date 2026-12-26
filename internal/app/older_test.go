@@ -232,6 +232,11 @@ func TestLockOrQuitWhileOlderCopiesAreDeletedLeavesThemOrTheNewBackup(t *testing
 					}()
 					<-reached
 					test.stop(a)
+					// A restore can begin as soon as the journal is locked.
+					restoring := filepath.Join(a.data(), "restoring")
+					if err := os.Mkdir(restoring, 0o700); err != nil {
+						t.Fatal(err)
+					}
 					close(stopped)
 					<-ended
 					synctest.Wait()
@@ -240,6 +245,9 @@ func TestLockOrQuitWhileOlderCopiesAreDeletedLeavesThemOrTheNewBackup(t *testing
 						t.Errorf("left %v, and before %v", left, older)
 					}
 					a.checkAside(a.now().Format(time.DateOnly))
+					if _, err := os.Stat(restoring); err != nil {
+						t.Errorf("the folder of a restore: %v", err)
+					}
 					disktest.CheckNothingOpen(t, a.data())
 					if !test.again {
 						return
@@ -259,23 +267,39 @@ func TestLockOrQuitWhileOlderCopiesAreDeletedLeavesThemOrTheNewBackup(t *testing
 	}
 }
 
-func TestCopyThatCannotBeDeletedIsReported(t *testing.T) {
-	a := appWithJournal(t)
-	a.addOlderCopies()
-	h := a.unlock()
-	restore := app.ReplaceMoveFolder(func(string, string) error { return disk.ErrInUse })
-	err := h.DeleteOlderCopies(t.Context())
-	restore()
-	if !errors.Is(err, backup.ErrNotAllDeleted) || !errors.Is(err, disk.ErrInUse) {
-		t.Errorf("got %v", err)
+func TestCopyThatIsLeftIsReported(t *testing.T) {
+	for name, test := range map[string]struct {
+		prepare func(a *testApp) (undo func())
+		want    error
+	}{
+		"because it cannot be moved": {func(*testApp) func() {
+			return app.ReplaceMoveFolder(func(string, string) error { return disk.ErrInUse })
+		}, disk.ErrInUse},
+		"because it cannot be read": {func(a *testApp) func() {
+			database := filepath.Join(a.aside(must(a.JournalsAside())[0]), "journal.db")
+			disktest.SetRights(a.t, database, disktest.NoRights)
+			return func() { disktest.SetRights(a.t, database, disktest.AllRights) }
+		}, securestore.ErrNoPermission},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := appWithJournal(t)
+			a.addOlderCopies()
+			h := a.unlock()
+			undo := test.prepare(a)
+			err := h.DeleteOlderCopies(t.Context())
+			undo()
+			if !errors.Is(err, backup.ErrNotAllDeleted) || !errors.Is(err, test.want) {
+				t.Errorf("got %v, want %v", err, test.want)
+			}
+			for _, want := range []app.OlderCopies{{Backups: 1, SetAside: 1}, {Backups: 1}} {
+				if found, err := h.OlderCopies(t.Context()); err != nil || found != want {
+					t.Errorf("found %+v, %v, want %+v", found, err, want)
+				}
+				if err := h.DeleteOlderCopies(t.Context()); err != nil {
+					t.Error(err)
+				}
+			}
+			a.Lock(app.ReasonLock)
+		})
 	}
-	for _, want := range []app.OlderCopies{{Backups: 1, SetAside: 1}, {Backups: 1}} {
-		if found, err := h.OlderCopies(t.Context()); err != nil || found != want {
-			t.Errorf("found %+v, %v, want %+v", found, err, want)
-		}
-		if err := h.DeleteOlderCopies(t.Context()); err != nil {
-			t.Error(err)
-		}
-	}
-	a.Lock(app.ReasonLock)
 }

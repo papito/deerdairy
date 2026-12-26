@@ -111,6 +111,7 @@ for (const look of looks) {
 			await rename(`${drive} 2`, drive);
 			await dialog.getByRole("button", { name: m.try_again() }).click();
 			await expect(dialog).toContainText(m.older_backups({ number: 2 }));
+			await expect(alert(page)).toHaveText(m.older_only_copy());
 			await checkScreen(page);
 
 			await rename(drive, `${drive} 2`);

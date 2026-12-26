@@ -597,7 +597,7 @@
 			}
 		}
 	],
-	"older_set_aside_text": "When you restore a backup, the journal you had before is set aside. It can have entries that this journal does not have.",
+	"older_only_copy": "First make sure that this journal has everything you want to keep. If you restored a backup, or part of your journal was damaged, older backups and copies may have entries that are missing here.",
 	"older_elsewhere": "Backups in folders that you used earlier are not deleted. If your backup folder is synced, the sync service may keep deleted files for some time.",
 	"older_unidentified": [
 		{
