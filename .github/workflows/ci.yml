@@ -32,7 +32,7 @@ jobs:
           python -m pip install --require-hashes --only-binary :all: -r docs/format/requirements.txt
 
       - name: Test
-        run: PYTHON=python go test $(go list ./... | grep -v /internal/speed)
+        run: PYTHON=python go test -timeout 20m $(go list ./... | grep -v /internal/speed)
 
       # Runs alone, because other tests would slow it down.
       - name: Check the speed with a full-size journal

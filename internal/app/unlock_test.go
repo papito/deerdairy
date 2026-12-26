@@ -350,28 +350,24 @@ func TestLockingDoesNotWaitForASlowKey(t *testing.T) {
 	}
 	a := appWithJournal(t)
 	var others sync.WaitGroup
+	defer others.Wait()
+	var isMeasured atomic.Bool
+	defer isMeasured.Store(true)
 	for range 20 {
 		other := appWithJournal(t)
-		others.Go(func() {
-			_, _ = other.Unlock(t.Context(), passphrase)
-			other.Lock(app.ReasonLock) // Windows does not delete open files
-		})
+		other.unlock()
+		others.Go(func() { other.queueForKeys(&isMeasured) })
 	}
-	time.Sleep(500 * time.Millisecond) // until they wait for their keys
+	awaitKeys("queueForKeys", 18)
 	unlocked := make(chan error, 1)
-	go func() {
-		_, err := a.Unlock(t.Context(), passphrase)
-		unlocked <- err
-	}()
-	for !a.Opening() {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(100 * time.Millisecond) // until it waits for the key
+	go a.unlockInQueue(unlocked)
+	awaitKeys("unlockInQueue", 1)
 	start := time.Now()
 	a.Lock(app.ReasonLock)
 	if took := time.Since(start); took < 900*time.Millisecond || took > 1500*time.Millisecond {
 		t.Errorf("took %v", took)
 	}
+	isMeasured.Store(true)
 	stopped, stop := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer stop()
 	if _, err := a.InspectJournal(stopped); !errors.Is(err, context.DeadlineExceeded) {
@@ -381,7 +377,33 @@ func TestLockingDoesNotWaitForASlowKey(t *testing.T) {
 		t.Errorf("unlocking during locking: %v", err)
 	}
 	a.checkUnlocks()
-	others.Wait()
+}
+
+func (a *testApp) unlockInQueue(unlocked chan<- error) {
+	_, err := a.Unlock(a.t.Context(), passphrase)
+	unlocked <- err
+}
+
+func (a *testApp) queueForKeys(isEnough *atomic.Bool) {
+	for !isEnough.Load() {
+		_, _ = a.Unlock(a.t.Context(), passphrase)
+	}
+	a.Lock(app.ReasonLock) // Windows does not delete open files
+}
+
+// awaitKeys waits until so many calls of a function are making a key or waiting for their turn, which only the stacks show.
+func awaitKeys(function string, calls int) {
+	for stacks := make([]byte, 1<<20); ; time.Sleep(time.Millisecond) {
+		found := 0
+		for stack := range strings.SplitSeq(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
+			if strings.Contains(stack, "."+function+"(") && strings.Contains(stack, "securestore.Passphrase.key(") {
+				found++
+			}
+		}
+		if found >= calls {
+			return
+		}
+	}
 }
 
 func (a *testApp) checkUnlocksUnlessQuitting() {
