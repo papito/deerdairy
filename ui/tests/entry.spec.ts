@@ -32,6 +32,7 @@ for (const look of looks) {
 			const [red] = [await ask(page, "/api/entries/save", { entry: "a".repeat(32), session: "b".repeat(32), number: 1, date: "2026-12-24", text: everyFormat, newTags: ["Red", "A tag with a name of fifty characters, as they say"] })];
 			await ask(page, "/api/tags/change", { id: red.tags[0], color: "red", emoji: "🦌" });
 			await page.reload();
+			await expect(page.getByRole("listitem")).toHaveCount(1);
 			await checkScreen(page);
 			await openEntry(page, "One");
 			await expect(page.getByText(m.entry_written({ date: "" }).replace(/\W+$/, ""))).toBeVisible();
