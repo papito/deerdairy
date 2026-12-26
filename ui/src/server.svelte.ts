@@ -296,7 +296,7 @@ class Server {
 		}
 	}
 
-	/** Requests about settings run one after the other. Otherwise, the first of two quick changes could arrive last. */
+	/** Runs requests one after the other, so that the last of two quick changes to the settings wins and locking loses neither. */
 	#inTurn<Result>(request: () => Promise<Result>): Promise<Result> {
 		const answer = this.#settingsQueue.then(request);
 		this.#settingsQueue = answer.catch(() => {});
@@ -409,14 +409,14 @@ class Server {
 		if (this.writing && !(await this.writing.mayLeave())) return;
 		const second = this.#second;
 		try {
-			await this.#send("/api/lock");
+			await this.#inTurn(() => this.#send("/api/lock"));
 			if (second === this.#second) this.#closeJournal();
 		} catch {}
 	}
 
 	async quit() {
 		if (this.writing && !(await this.writing.mayLeave())) return;
-		await this.#send("/api/quit").catch(() => {});
+		await this.#inTurn(() => this.#send("/api/quit")).catch(() => {});
 	}
 
 	async #startSession(token: string) {

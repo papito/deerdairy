@@ -54,7 +54,6 @@ test("every choice of every setting is accepted, applies at once and is still th
 		[m.settings_font(), "serif"], [m.settings_writing_font(), "monospace"], [m.settings_size(), "large"], [m.settings_writing_size(), "small"], [m.settings_first_day(), "saturday"],
 	] as const) await select(page, label).selectOption(value);
 	await page.getByRole("checkbox", { name: m.settings_spell() }).check();
-	await saved(page);
 	await click(page, m.back());
 	const expectChosen = async () => {
 		await expect(firstDay(page)).toHaveAttribute("abbr", "Saturday");
@@ -159,6 +158,29 @@ test("quick changes and changes in two tabs never undo each other", async ({ ope
 	}
 });
 
+test("settings that are still being saved are not lost when the journal is locked", async ({ openTab }) => {
+	const page = await openSettings(openTab);
+	const released = Promise.withResolvers<void>();
+	await page.route("**/api/settings", async (route) => {
+		await released.promise;
+		await route.continue();
+	});
+	const locks = recordRequests(page, "/api/lock");
+	const held = page.waitForRequest((request) => request.url().endsWith("/api/settings") && request.method() === "POST");
+	await select(page, m.settings_font()).selectOption("serif");
+	await page.getByRole("checkbox", { name: m.settings_spell() }).check();
+	await held;
+	await click(page, m.back());
+	await lock(page);
+	await expectOpen(page);
+	expect(locks).toEqual([]);
+	released.resolve();
+	await expectLocked(page);
+	await unlock(page);
+	await expectOpen(page);
+	expect(await storedSettings(page)).toMatchObject({ interfaceFont: "serif", spellChecker: true });
+});
+
 test("a setting that cannot be saved goes back to what it was, and says why", async ({ openTab }) => {
 	const page = await openSettings(openTab);
 	await page.route("**/api/settings", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 507, json: { error: "disk_full" } }) : route.continue()));
@@ -187,7 +209,7 @@ for (const [language, chosen] of [["en", "very large"], ["en-XA", "very large"],
 			const page = await openSettings(openTab);
 			for (const label of [m.settings_size(), m.settings_writing_size()]) await select(page, label).selectOption(chosen);
 			await select(page, m.settings_font()).selectOption("monospace");
-			await saved(page);
+			await expect.poll(() => storedSettings(page)).toMatchObject({ interfaceFont: "monospace" });
 			await checkScreen(page);
 			await click(page, m.back());
 			await addEntry(page, `# One\n\n${"a_long_word".repeat(20)}\n\n- [ ] task`, { newTags: ["Work", "A tag with a name of fifty characters, as they say"] });
