@@ -1102,7 +1102,7 @@ func TestContentPrintsAsHidden(t *testing.T) {
 	} {
 		for _, format := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
 			for _, printed := range []string{fmt.Sprintf(format, value), fmt.Errorf("saving "+format+": %w", value, errors.ErrUnsupported).Error()} {
-				for _, secret := range []string{private, fmt.Sprintf("%x", private), "1987"} {
+				for _, secret := range []string{private, fmt.Sprintf("%x", private), string(day)} {
 					if strings.Contains(printed, secret) {
 						t.Errorf("%s as %s: %s", name, format, printed)
 					}
