@@ -277,7 +277,8 @@ func (j *Journal) MarkTold(ctx context.Context, kept []KeptAt) error {
 	})
 }
 
-// cleanUp removes what was deleted or replaced at least KeepFor ago. If that fails, it is tried again at the next unlock.
+// cleanUp removes what was deleted or replaced at least KeepFor ago, except text from an out-of-date tab that the writer has not
+// been told about yet. If that fails, it is tried again at the next unlock.
 func (j *Journal) cleanUp(ctx context.Context, now time.Time) {
 	if j.Damage() != (Damage{}) {
 		return
@@ -288,7 +289,7 @@ func (j *Journal) cleanUp(ctx context.Context, now time.Time) {
 	err := j.update(ctx, time.Time{}, func(tx *transaction) error {
 		waiting := make(map[securestore.ID]bool) // entries with a past version that has to stay
 		for id, p := range j.pastVersions {
-			if now.Sub(p.Kept) < KeepFor {
+			if p.WriterNotTold || now.Sub(p.Kept) < KeepFor {
 				waiting[p.Entry] = true
 				continue
 			}
@@ -298,7 +299,7 @@ func (j *Journal) cleanUp(ctx context.Context, now time.Time) {
 			}
 		}
 		for id, e := range j.entries {
-			if !e.isDeleted() || now.Sub(e.Deleted) < KeepFor || waiting[id] {
+			if !e.isDeleted() || e.WriterNotTold || now.Sub(e.Deleted) < KeepFor || waiting[id] {
 				continue
 			}
 			entries++

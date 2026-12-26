@@ -917,6 +917,32 @@ func TestDeletedEntryWaitsForItsPastVersions(t *testing.T) {
 	d.expect("Recently deleted", d.deleted())
 }
 
+func TestTextFromAnOutOfDateTabStaysUntilTheWriterIsTold(t *testing.T) {
+	d := sitDown(t)
+	id := d.newEntry().write("original").save.Entry
+	late := d.edit(id)
+	d.edit(id).write("newer")
+	kept := []journal.KeptAt{late.writeTooLate("mine")}
+	d.must(d.Delete(t.Context(), id, d.time()))
+	copied := d.edit(d.newEntry().write("copied").save.Entry)
+	d.must(d.Delete(t.Context(), copied.save.Entry, d.time()))
+	kept = append(kept, copied.writeTooLate("kept as an entry"))
+	d.must(d.Delete(t.Context(), kept[1].Entry, d.time()))
+	d.now = d.now.Add(2 * journal.KeepFor)
+	for range 2 {
+		d.lock()
+		d.expect("past versions", d.pastTexts(id), "mine")
+		d.expect("Recently deleted", d.deleted(), "2026-12-25 kept as an entry", "2026-12-25 newer")
+		if got := must(d.NotYetTold())(t); len(got) != len(kept) || !slices.Contains(got, kept[0]) || !slices.Contains(got, kept[1]) {
+			t.Errorf("not told yet: %+v, want %+v", got, kept)
+		}
+	}
+	d.must(d.MarkTold(t.Context(), kept))
+	d.lock()
+	d.expect("past versions", d.pastTexts(id))
+	d.expect("Recently deleted", d.deleted())
+}
+
 func TestDamagedJournalCanBeReadButNotChanged(t *testing.T) {
 	d := sitDown(t)
 	intact := d.newEntry().write("intact").save.Entry

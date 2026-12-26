@@ -338,7 +338,7 @@ A `past version` also has these fields:
 | `entry` | The identifier of the entry, in hex |
 | `kept` | When this became a past version. If it is the same moment as `edited`, the text was never the current text of the entry: it was written in a browser tab that was out of date |
 
-The app removes a deleted entry or a past version when it opens the journal at least 30 days after `deleted` or `kept`. A deleted entry stays until all its past versions can be removed too. Nothing is removed while the journal is damaged.
+The app removes a deleted entry or a past version when it opens the journal at least 30 days after `deleted` or `kept`. A deleted entry stays until all its past versions can be removed too. A deleted entry or past version with `writerNotTold` stays until the writer has been told where the text is. Nothing is removed while the journal is damaged.
 
 ```text
 content of a past version = {"kind":"past version","entry":"202122232425262728292a2b2c2d2e2f","kep
