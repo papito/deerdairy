@@ -63,6 +63,8 @@ var known = []struct {
 	{app.ErrBackupFolderMissing, &problem{status: http.StatusConflict, Code: "backup_folder_missing"}},
 	{app.ErrBackupFolderNotWritable, &problem{status: http.StatusConflict, Code: "backup_folder_not_writable"}},
 	{backup.ErrDamaged, &problem{status: http.StatusConflict, Code: "backup_not_readable"}},
+	{backup.ErrMissing, &problem{status: http.StatusNotFound, Code: "backup_missing"}},
+	{backup.ErrUnusable, &problem{status: http.StatusConflict, Code: "backup_unusable"}},
 	{disk.ErrInUse, &problem{status: http.StatusConflict, Code: "in_use"}},
 	{journal.ErrPassphraseTooShort, &problem{status: http.StatusBadRequest, Code: "passphrase_too_short"}},
 	{journal.ErrPassphraseCommon, &problem{status: http.StatusBadRequest, Code: "passphrase_common"}},
@@ -93,7 +95,7 @@ func answerTo(err error) *problem {
 		return errInternal // the other codes would mean that nothing was changed
 	}
 	var newer *securestore.NewerVersionError
-	if errors.As(err, &newer) {
+	if errors.As(err, &newer) && !errors.Is(err, backup.ErrUnusable) {
 		return &problem{status: http.StatusConflict, Code: "newer"}
 	}
 	var typo *securestore.RecoveryKeyTypoError

@@ -16,6 +16,7 @@ export type State = {
 	needsApp?: string;
 	settings?: "damaged" | "unreadable";
 	setAside?: { folder: string; names: string[] };
+	backupFolder?: string;
 };
 
 export type Secret = { passphrase: string } | { recoveryKey: string };
@@ -40,6 +41,10 @@ export type Theme = "" | "light" | "dark";
 export type Settings = JournalSettings & { theme?: Theme; lockChoices: number[]; hasRecoveryKey: boolean };
 /** Without a folder, backups stay on this computer. The problem is an error code. */
 export type Backups = { folder?: string; last?: string; overdue?: boolean; problem?: string };
+
+export type Backup = { journal: string; made: string };
+/** The newest first. The current journal is missing if there is none, or if it cannot be identified. */
+export type BackupList = { backups: Backup[]; current?: string };
 
 export type Entry = {
 	id: string;
@@ -220,6 +225,15 @@ class Server {
 
 	async switchTo(name: string) {
 		await this.#move("/api/switch", { name });
+	}
+
+	async listBackups(folder: string): Promise<BackupList> {
+		return await this.#ask("/api/backups/list", { folder });
+	}
+
+	/** Unlocks the restored journal in this tab. */
+	async restoreBackup(folder: string, backup: Backup, secret: Secret) {
+		await this.#open("/api/restore", { folder, ...backup, ...secret });
 	}
 
 	async suggestPassphrase(): Promise<string> {

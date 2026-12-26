@@ -73,31 +73,35 @@ func (a *App) SwitchTo(ctx context.Context, name string) error {
 		if !slices.Contains(names, name) {
 			return securestore.ErrNotFound
 		}
-		chosen := filepath.Join(a.AsideFolder(), name)
-		if err := a.checkMove(chosen); err != nil {
-			return err
-		}
-		previous := ""
-		if _, err = os.Lstat(a.journalFolder()); err == nil {
-			if err := a.checkMove(a.journalFolder()); err != nil {
-				return err
-			}
-			previous, err = a.moveAside()
-		} else if errors.Is(err, fs.ErrNotExist) {
-			err = nil
-		}
-		if err == nil {
-			err = moveFolder(chosen, a.journalFolder())
-		}
-		if err != nil && previous != "" {
-			err = errors.Join(err, moveFolder(previous, a.journalFolder())) // does nothing if there is a journal
-		}
-		if err != nil {
+		if err := a.replaceJournal(filepath.Join(a.AsideFolder(), name)); err != nil {
 			return err
 		}
 		slog.Info("switched to a journal that was set aside")
 		return nil
 	})
+}
+
+func (a *App) replaceJournal(chosen string) error {
+	if err := a.checkMove(chosen); err != nil {
+		return err
+	}
+	previous := ""
+	_, err := os.Lstat(a.journalFolder())
+	if err == nil {
+		if err := a.checkMove(a.journalFolder()); err != nil {
+			return err
+		}
+		previous, err = a.moveAside()
+	} else if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	if err == nil {
+		err = moveFolder(chosen, a.journalFolder())
+	}
+	if err != nil && previous != "" {
+		err = errors.Join(err, moveFolder(previous, a.journalFolder())) // does nothing if there is a journal
+	}
+	return err
 }
 
 func (a *App) moveJournals(ctx context.Context, move func() error) (err error) {

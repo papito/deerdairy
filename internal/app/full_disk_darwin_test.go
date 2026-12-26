@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -51,4 +52,24 @@ func TestFullBackupDiskIsNotMistakenForAnotherProblem(t *testing.T) {
 		}
 	}
 	a.Lock(app.ReasonLock)
+}
+
+func TestNoBackupIsRestoredToAFullDisk(t *testing.T) {
+	data := disktest.SmallDisk(t, "4m")
+	c := new(clock)
+	a := &testApp{must(app.Start(data, c.now)), c, t, filepath.Join(data, "journal")}
+	a.addJournal(10)
+	chosen := a.backUpAndChange()
+	free := disktest.Fill(t, data)
+	_, err := a.Restore(t.Context(), chosen, recoveryKey)
+	free()
+	if !errors.Is(err, securestore.ErrDiskFull) {
+		t.Errorf("got %v", err)
+	}
+	if got := a.lockTime(); got != 30 {
+		t.Errorf("another journal is in use, which locks after %d minutes", got)
+	}
+	if _, err := os.Stat(filepath.Join(data, "restoring")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the temporary folder: %v", err)
+	}
 }

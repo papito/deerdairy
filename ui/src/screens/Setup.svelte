@@ -8,9 +8,10 @@
 	import JournalsAside from "./JournalsAside.svelte";
 	import NewPassphraseFields from "./NewPassphraseFields.svelte";
 	import NewRecoveryKey from "./NewRecoveryKey.svelte";
+	import Restore from "./Restore.svelte";
 	import Screen from "./Screen.svelte";
 
-	let step = $state<"passphrase" | "key" | "skip" | "aside">("passphrase");
+	let step = $state<"passphrase" | "key" | "skip" | "aside" | "restore">("passphrase");
 	let passphrase = $state("");
 	let repeated = $state("");
 	let busy = $state(false);
@@ -46,6 +47,7 @@
 				<NewPassphraseFields {errorOf} bind:passphrase bind:repeated />
 			{/snippet}
 		</Form>
+		<Button look="quiet" onclick={() => (step = "restore")}>{m.restore_backup()}</Button>
 		{#if server.state.setAside}
 			<Button look="quiet" onclick={() => (step = "aside")}>{m.setup_aside()}</Button>
 		{/if}
@@ -65,6 +67,8 @@
 		<Button look="primary" onclick={() => (step = "key")}>{m.key_skip_back()}</Button>
 		<Button look="danger" aria-disabled={busy} onclick={createWithoutKey}>{m.key_skip_confirm()}</Button>
 	</Screen>
-{:else}
+{:else if step === "aside"}
 	<JournalsAside onback={() => (step = "passphrase")} />
+{:else}
+	<Restore onback={() => (step = "passphrase")} />
 {/if}

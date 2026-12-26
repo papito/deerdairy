@@ -1,0 +1,35 @@
+{
+  "passphrase": "crème brûlée at ½ past 7",
+  "recoveryKey": "VT9C-960W-YZZG-D1QQ-NQBC-8KF0-DZ0N",
+  "settings": {
+    "lockAfterMinutes": 30,
+    "interfaceFont": "automatic",
+    "writingFont": "serif",
+    "interfaceTextSize": "normal",
+    "writingTextSize": "normal",
+    "firstDayOfWeek": "sunday",
+    "spellChecker": false,
+    "shortcuts": true
+  },
+  "entries": [
+    {
+      "date": "2026-12-24",
+      "text": "# Grüße aus Łódź 🦌\n\nThe first *snow* of the year."
+    },
+    {
+      "date": "2026-12-25",
+      "text": "今日は鹿を見た。",
+      "tags": [
+        {
+          "name": "Forêt",
+          "color": "green",
+          "emoji": "🌲"
+        }
+      ]
+    },
+    {
+      "date": "2026-12-26",
+      "text": "The deer came down to the fence."
+    }
+  ]
+}

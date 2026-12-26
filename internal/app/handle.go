@@ -119,15 +119,19 @@ func (h *Handle) StoppableJob(ctx context.Context, do func(context.Context, *jou
 		case <-ctx.Done():
 		}
 	}()
-	h.app.mu.Lock()
-	h.app.stoppable.count++
-	h.app.mu.Unlock()
-	defer func() {
-		h.app.mu.Lock()
-		defer h.app.mu.Unlock()
-		h.app.stoppable.leave()
-	}()
+	defer h.app.countStoppable()()
 	return h.Job(ctx, do)
+}
+
+func (a *App) countStoppable() (done func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stoppable.count++
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.stoppable.leave()
+	}
 }
 
 func (h *Handle) countJob(change int) {

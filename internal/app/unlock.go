@@ -36,8 +36,9 @@ const (
 
 func (a *App) journalFolder() string { return filepath.Join(a.folder, "journal") }
 
-func (a *App) journalPaths() securestore.Paths {
-	folder := a.journalFolder()
+func (a *App) journalPaths() securestore.Paths { return pathsIn(a.journalFolder()) }
+
+func pathsIn(folder string) securestore.Paths {
 	return securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
 }
 
@@ -94,7 +95,8 @@ func (a *App) settle() {
 }
 
 // CreateJournal makes a new journal and unlocks it. The recovery key can be nil.
-func (a *App) CreateJournal(ctx context.Context, passphrase journal.ChosenPassphrase, recoveryKey *securestore.RecoveryKey) (*Handle, error) {
+func (a *App) CreateJournal(ctx context.Context, passphrase journal.ChosenPassphrase, recoveryKey *securestore.RecoveryKey) (_ *Handle, err error) {
+	defer func() { logNotUnlocked(err) }()
 	return a.open(ctx, func(ctx context.Context) (*journal.Journal, error) {
 		return journal.Create(ctx, a.journalPaths(), passphrase, recoveryKey, a.now())
 	}, func(context.Context, *Handle) error { return securestore.ErrJournalExists })
@@ -102,7 +104,8 @@ func (a *App) CreateJournal(ctx context.Context, passphrase journal.ChosenPassph
 
 // Unlock opens the journal. If it is already open, Unlock only checks the passphrase or recovery key. If locking or
 // quitting begins meanwhile, it fails with ErrLocked or ErrQuitting.
-func (a *App) Unlock(ctx context.Context, secret securestore.Secret) (*Handle, error) {
+func (a *App) Unlock(ctx context.Context, secret securestore.Secret) (_ *Handle, err error) {
+	defer func() { logNotUnlocked(err) }()
 	return a.open(ctx, func(ctx context.Context) (*journal.Journal, error) {
 		return journal.Open(ctx, a.journalPaths(), secret, a.now())
 	}, func(ctx context.Context, h *Handle) error {
@@ -113,12 +116,13 @@ func (a *App) Unlock(ctx context.Context, secret securestore.Secret) (*Handle, e
 	})
 }
 
+func logNotUnlocked(err error) {
+	if err != nil {
+		slog.Info("did not unlock the journal", "error", err)
+	}
+}
+
 func (a *App) open(ctx context.Context, open func(context.Context) (*journal.Journal, error), whenOpen func(context.Context, *Handle) error) (h *Handle, err error) {
-	defer func() {
-		if err != nil {
-			slog.Info("did not unlock the journal", "error", err)
-		}
-	}()
 	a.mu.Lock()
 	a.lockIfDue(a.moment())
 	attempts := a.attempts

@@ -47,23 +47,31 @@ func (t *tries) try(ctx context.Context, check func() error) error {
 			slog.Info("did not check a passphrase or recovery key", "error", err)
 			return err
 		}
-		wrong := t.journals[journal]
-		if wait := wrong.next.Sub(t.now()); wait > 0 {
-			return tooEarly(wait)
-		}
-		err = check()
-		if err == nil {
-			delete(t.journals, journal)
-		} else if errors.Is(err, securestore.ErrWrongSecret) {
-			if wrong.count++; wrong.count >= freeTries {
-				wait := min(time.Second<<min(wrong.count-freeTries, 5), longestWait)
-				wrong.next = t.now().Add(wait)
-				err = &wrongTry{wait}
-			}
-			t.journals[journal] = wrong
-		}
-		return err
+		return t.count(journal, check)
 	})
+}
+
+func (t *tries) tryFor(ctx context.Context, journal securestore.ID, check func() error) error {
+	return t.between(ctx, func() error { return t.count(journal, check) })
+}
+
+func (t *tries) count(journal securestore.ID, check func() error) error {
+	wrong := t.journals[journal]
+	if wait := wrong.next.Sub(t.now()); wait > 0 {
+		return tooEarly(wait)
+	}
+	err := check()
+	if err == nil {
+		delete(t.journals, journal)
+	} else if errors.Is(err, securestore.ErrWrongSecret) {
+		if wrong.count++; wrong.count >= freeTries {
+			wait := min(time.Second<<min(wrong.count-freeTries, 5), longestWait)
+			wrong.next = t.now().Add(wait)
+			err = &wrongTry{wait}
+		}
+		t.journals[journal] = wrong
+	}
+	return err
 }
 
 // between calls do while no try is running. Everything that puts another journal in use needs it, because a wrong try would

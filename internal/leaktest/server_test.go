@@ -154,6 +154,23 @@ func useServer(t *testing.T, folder string) {
 	post("/api/journal", first, `{"passphrase":"a new `+recognizable+`"}`, http.StatusOK)
 	post("/api/lock", newest(), "", http.StatusNoContent)
 	post("/api/switch", first, `{"name":"`+aside[0]+`"}`, http.StatusNoContent)
+
+	for path, want := range map[string]int{recognizable: http.StatusBadRequest, filepath.Join(drive, recognizable): http.StatusConflict} {
+		post("/api/backups/list", first, fmt.Sprintf(`{"folder":%q}`, path), want)
+	}
+	inFolder := fmt.Sprintf(`{"folder":%q`, filepath.Join(data, "backups"))
+	_, listed := send("POST", "/api/backups/list", first, "same-origin", jsonType, inFolder+"}")
+	backups := regexp.MustCompile(`"journal":"[0-9a-f]+","made":"[^"]+"`).FindAllString(listed, -1)
+	if backups == nil {
+		t.Fatalf("listed %s", listed)
+	}
+	chosen := inFolder + "," + backups[len(backups)-1] + ","
+	post("/api/restore", first, inFolder+`,"journal":"`+recognizable+`","made":"`+recognizable+`",`+passphrase[1:], http.StatusBadRequest)
+	post("/api/restore", first, chosen+wrong[1:], http.StatusForbidden)
+	backupStep = func() { awaitSearch(t, folder) }
+	post("/api/restore", first, chosen+passphrase[1:], http.StatusOK)
+	backupStep = func() {}
+	post("/api/lock", newest(), "", http.StatusNoContent)
 	post("/api/unlock", first, passphrase, http.StatusOK)
 
 	for _, secret := range []string{first, newest(), launchToken, recognizable} {

@@ -145,7 +145,7 @@ func TestExportThatIsStoppedLeavesNothing(t *testing.T) {
 			w.mu.Lock()
 			w.slept = 8 * time.Hour
 			w.mu.Unlock()
-			w.expect("GET", "/api/state", w.secret, "", 200, stateLocked)
+			w.expect("GET", "/api/state", w.secret, "", 200, w.stateLocked())
 			w.app.Lock(app.ReasonLock) // waits until the journal is closed
 		}},
 		"by the page": {stop: func(_ writer, connection net.Conn, request context.Context) {

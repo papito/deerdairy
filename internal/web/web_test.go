@@ -28,9 +28,10 @@ import (
 // server runs the whole app without a browser.
 type server struct {
 	*Server
-	t    *testing.T
-	port int
-	tab  secret
+	t      *testing.T
+	folder string // with the data
+	port   int
+	tab    secret
 
 	mu     sync.Mutex
 	clock  time.Time     // for tokens and wrong tries
@@ -47,7 +48,7 @@ func newServer(t *testing.T, prepare func(*Server)) *server {
 
 func newServerIn(t *testing.T, folder string, prepare func(*Server)) *server {
 	t.Helper()
-	s := &server{t: t, clock: time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)}
+	s := &server{t: t, folder: folder, clock: time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)}
 	a, err := app.Start(folder, func() time.Time {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -517,9 +518,10 @@ func TestWhatASessionWithLimitsCanDo(t *testing.T) {
 	for needed, want := range map[access][]string{
 		// A locked session, or one that has used the recovery key and needs a new passphrase
 		session: {
-			"GET /api/state", "POST /api/contact", "POST /api/events", "POST /api/goodbye", "POST /api/journal",
+			"GET /api/state", "POST /api/backups/list", "POST /api/contact", "POST /api/events", "POST /api/goodbye", "POST /api/journal",
 			"POST /api/passphrase/check", "POST /api/passphrase/suggestion", "POST /api/quit",
-			"POST /api/recovery-key/read", "POST /api/recovery-key/suggestion", "POST /api/set-aside", "POST /api/switch", "POST /api/unlock",
+			"POST /api/recovery-key/read", "POST /api/recovery-key/suggestion", "POST /api/restore", "POST /api/set-aside", "POST /api/switch",
+			"POST /api/unlock",
 		},
 		// Only a session that needs a new passphrase
 		limitedJournal: {"POST /api/activity", "POST /api/lock", "POST /api/passphrase"},
@@ -660,6 +662,7 @@ func TestStateExplainsProblems(t *testing.T) {
 		"an unreadable one":    {[]byte("x"), nil, `{"journal":"problem","problem":"unreadable"}`},
 		"half a journal":       {sample[:len(sample)/2], nil, `{"journal":"problem","problem":"unreadable"}`},
 		"with broken settings": {sample, []byte("{"), `{"journal":"locked","settings":"damaged"}`},
+		"with a chosen backup folder that is missing": {nil, []byte(`{"backupFolder":"/unplugged"}`), `{"journal":"none","backupFolder":"/unplugged"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			folder := t.TempDir()

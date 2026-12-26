@@ -58,6 +58,8 @@ func (s *Server) routes() []route {
 		{"POST /api/unlock", inSession(s.unlock)},
 		{"POST /api/set-aside", inSession(s.setAside)},
 		{"POST /api/switch", inSession(s.switchJournal)},
+		{"POST /api/backups/list", inSession(s.listBackups)},
+		{"POST /api/restore", inSession(s.restoreBackup)},
 		{"POST /api/lock", withLimitedJournal(s.lock)},
 		{"POST /api/quit", inSession(s.quit)},
 
@@ -162,9 +164,10 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 		// These are for a locked one.
 		Problem string `json:"problem,omitzero"`
 		// NeedsApp is the oldest app version that can open the journal, if this one is too old.
-		NeedsApp string           `json:"needsApp,omitzero"`
-		Settings settings.Problem `json:"settings,omitzero"`
-		SetAside setAside         `json:"setAside,omitzero"`
+		NeedsApp     string           `json:"needsApp,omitzero"`
+		Settings     settings.Problem `json:"settings,omitzero"`
+		SetAside     setAside         `json:"setAside,omitzero"`
+		BackupFolder string           `json:"backupFolder,omitzero"`
 	}
 	if handle != nil && handle.Open() {
 		err := handle.Use(r.Context(), func(_ context.Context, j *journal.Journal) error {
@@ -178,7 +181,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 			return err
 		}
 	}
-	state.Settings = s.app.Settings().Problem()
+	state.Settings, state.BackupFolder = s.app.Settings().Problem(), s.app.BackupFolder()
 	_, err := s.app.InspectJournal(r.Context())
 	switch {
 	case r.Context().Err() != nil:
