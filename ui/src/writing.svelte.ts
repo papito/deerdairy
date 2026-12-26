@@ -38,6 +38,7 @@ export class Writing {
 	question = $state.raw<(leave: boolean) => void>();
 
 	#readText: () => string;
+	#countCharacters: () => number;
 	#session = newId();
 	#number = 0;
 	#answered = 0; // the highest number with an answer
@@ -58,13 +59,14 @@ export class Writing {
 	#isOver = false;
 
 	/** For a new entry, only the date is given. */
-	constructor(entry: Pick<Entry, "date"> & Partial<Entry>, readText: () => string) {
+	constructor(entry: Pick<Entry, "date"> & Partial<Entry>, readText: () => string, countCharacters: () => number) {
 		this.id = entry.id ?? newId();
 		this.date = this.#savedDate = entry.date;
 		this.#base = entry.revision ?? 0;
 		this.#savedTags = entry.tags ?? [];
 		this.#savedText = entry.text ?? "";
 		this.#readText = readText;
+		this.#countCharacters = countCharacters;
 		this.#showSaved();
 	}
 
@@ -126,9 +128,14 @@ export class Writing {
 		if (!this.isSaved && this.#lastSave !== this.#edits) void this.#send(true);
 	}
 
-	/** True if closing the page now would lose text. */
+	/**
+	 * True if closing the page now would lose text. Safari closes the page without a question if the answer takes too long, so
+	 * the length of a long text is only estimated: a new character has at most three bytes.
+	 */
 	get needsWarning() {
-		return !this.isSaved && (!!this.failure || server.covered || sizeOf(this.#readText()) > longestLastSave);
+		if (this.isSaved) return false;
+		const added = Math.max(0, this.#countCharacters() - this.#savedText.length);
+		return !!this.failure || server.covered || sizeOf(this.#savedText) + 3 * added > longestLastSave;
 	}
 
 	/** The session is over, and nothing more is saved. */

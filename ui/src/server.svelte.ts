@@ -113,9 +113,9 @@ class Server {
 			this.#attend();
 		});
 		addEventListener("beforeunload", (event) => {
-			// Safari ends the stream before pagehide, and a save would then have to wait until the server has proved itself.
-			this.writing?.hurry();
 			if (this.writing?.needsWarning) event.preventDefault();
+			// Safari ends the stream before pagehide, and a save would then have to wait until the server has proved itself.
+			else this.writing?.hurry();
 		});
 		for (const type of ["input", "keydown", "pointerdown", "scroll"]) {
 			addEventListener(type, () => this.#noteActivity(), { capture: true, passive: true });

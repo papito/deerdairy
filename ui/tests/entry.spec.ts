@@ -66,7 +66,7 @@ for (const look of looks) {
 	});
 }
 
-test("an entry can be written, formatted, linked, dated and tagged by keyboard alone", async ({ openTab }) => {
+test("an entry can be written, formatted, linked, dated and tagged by keyboard alone", async ({ openTab, browserName }) => {
 	const page = await openTab();
 	await createJournal(page);
 	await addEntry(page, "Older", { newTags: ["Garden", "Reading"] });
@@ -103,7 +103,8 @@ test("an entry can be written, formatted, linked, dated and tagged by keyboard a
 	const openLink = page.getByRole("link", { name: m.link_open() });
 	await expect(openLink).toHaveAttribute("href", "https://example.com/red");
 	await expect(openLink).toHaveAttribute("rel", "noopener noreferrer");
-	await tabTo(page, openLink);
+	if (browserName === "webkit" && process.platform === "win32") await openLink.focus(); // there, WebKit skips links, but no browser uses it
+	else await tabTo(page, openLink);
 	await tabTo(page, field(page, m.link_address()), "Shift+Tab");
 	await field(page, m.link_address()).fill("me@example.com");
 	await page.keyboard.press("Enter");

@@ -275,6 +275,7 @@ export async function createEditor(root: HTMLElement, options: Options) {
 	const run = runnerOf(ctx);
 	return {
 		readText: () => readText(ctx),
+		countCharacters: () => view.state.doc.content.size,
 		focus: () => view.focus(),
 		run(action: Action) {
 			run(action);

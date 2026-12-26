@@ -24,6 +24,9 @@
 	/** The text as it has to be stored. It is the original one, byte for byte, until something is changed. */
 	export const readText = () => editor?.readText() ?? text;
 
+	/** About as many as the text has. Unlike reading the text, this takes no time. */
+	export const countCharacters = () => editor?.countCharacters() ?? 0;
+
 	onMount(() => {
 		const creating = createEditor(root, {
 			text,

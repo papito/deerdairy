@@ -33,7 +33,7 @@
 	let copied = $state("");
 	let isGone = $state(false); // deleted in another tab
 	// svelte-ignore state_referenced_locally
-	const writing = new Writing(entry, () => editor.readText());
+	const writing = new Writing(entry, () => editor.readText(), () => editor.countCharacters());
 	const { outOfDate, failure } = $derived(writing);
 	const editable = $derived(!server.state.damage && !entry.deleted && !outOfDate && !isGone);
 	const written = $derived(entry.created?.slice(0, 10) ?? localDay());

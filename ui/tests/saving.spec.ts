@@ -41,13 +41,15 @@ test("an entry is saved one second after a pause, and every five seconds while t
 	await page.clock.runFor(60_000);
 	expect(saves).toHaveLength(1);
 
-	for (let i = 0; i < 24; i++) {
-		await type(page, "b");
-		await page.clock.runFor(500);
+	for (const count of [10, 20]) {
+		for (let i = 0; i < 10; i++) {
+			await type(page, "b");
+			await page.clock.runFor(500);
+		}
+		await expectSaved(page); // the server does not follow the clock of the page
+		expect(JSON.parse(saves.at(-1)!).text).toBe(`a${"b".repeat(count)}\n`);
 	}
-	await expect.poll(() => saves.length).toBe(3);
-	expect(JSON.parse(saves[1]!).text).toBe(`a${"b".repeat(10)}\n`);
-	expect(JSON.parse(saves[2]!).text).toMatch(/^ab{19,21}\n$/);
+	expect(saves).toHaveLength(3);
 });
 
 test("an entry that was only opened is never sent", async ({ openTab }) => {
