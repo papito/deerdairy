@@ -2,7 +2,7 @@ import { connect, createServer, type AddressInfo } from "node:net";
 import type { Page, Route } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	type App, checkScreen, choosePassphrase, click, createJournal, createJournalWithKey, expect, expectError, expectGone, expectLocked, expectOpen,
+	type App, ask, checkScreen, choosePassphrase, click, createJournal, createJournalWithKey, expect, expectError, expectGone, expectLocked, expectOpen,
 	expectScreen, field, looks, openAddress, passphrase, setVisibility, shownKey, test, typeGroup, unlock, unlockWithKey,
 } from "./app.ts";
 
@@ -265,22 +265,12 @@ test("setup offers journals that were set aside, and says why switching fails", 
 	await expectOpen(page);
 });
 
-const lockInAnotherTab = async (page: Page, other: Page) => {
-	await click(other, m.lock());
-	await expectLocked(page);
-	await page.bringToFront(); // WebKit on Windows can stop drawing a tab behind another one, and then clicks wait forever
-};
+/** Locks the journal as another tab would. A real one is not needed, and WebKit on Windows can stop drawing the tab behind it. */
+const lockElsewhere = async (page: Page) => expect(await ask(page, "/api/lock")).toBeUndefined();
 
 /** Lets the app answer a request without passing the answer on to the page. */
 const letAppAnswer = (route: Route) =>
 	route.fetch({ headers: { ...route.request().headers(), "sec-fetch-site": "same-origin" } }); // which Playwright leaves out
-
-async function openInAnotherTab(other: Page) {
-	await other.bringToFront();
-	await other.reload();
-	await unlock(other);
-	await expectOpen(other);
-}
 
 async function fillPassphraseChange(page: Page) {
 	await openSettings(page);
@@ -297,14 +287,13 @@ for (const [name, answer, notice] of [
 	["got no answer", "none", m.notice_passphrase_unsure],
 ] as const) {
 	test(`after locking, the page shows the right notice for a change of the passphrase that ${name}`, async ({ openTab }) => {
-		const [page, other] = [await openTab(), await openTab()];
-		await expectScreen(other, m.setup_title());
+		const page = await openTab();
 		await createJournal(page);
-		await openInAnotherTab(other);
 		await fillPassphraseChange(page);
 		await page.route("**/api/passphrase", async (route) => {
 			const response = answer === "real" ? await letAppAnswer(route) : undefined;
-			await lockInAnotherTab(page, other);
+			await lockElsewhere(page);
+			await expectLocked(page);
 			if (answer === "none") await route.abort();
 			else await route.fulfill(answer === "real" ? { response } : answer);
 		});
@@ -345,16 +334,12 @@ for (const [name, path, button, notice, fill] of [
 	}],
 ] as const) {
 	test(`a page that loses the answer and then finds the journal locked is not certain about ${name}`, async ({ openTab }) => {
-		const [page, other] = [await openTab(), await openTab()];
-		await expectScreen(other, m.setup_title());
+		const page = await openTab();
 		await fill(page, await createJournalWithKey(page));
-		await openInAnotherTab(other);
-		await page.bringToFront();
 		await page.route(`**${path}`, async (route) => {
 			await setVisibility(page, "hidden"); // so that no stream tells the page about locking
 			expect((await letAppAnswer(route)).status()).toBe(204);
-			await click(other, m.lock());
-			await expectLocked(other);
+			await lockElsewhere(page);
 			await route.abort();
 		});
 		await click(page, button());
@@ -433,11 +418,8 @@ test("a copied tab goes on if the other one has set the new passphrase", async (
 });
 
 test("a page that is not certain about a change stays so when a second try is refused", async ({ openTab }) => {
-	const [page, other] = [await openTab(), await openTab()];
-	await expectScreen(other, m.setup_title());
+	const page = await openTab();
 	await createJournalWithKey(page);
-	await openInAnotherTab(other);
-	await page.bringToFront();
 	await fillKeyChange(page);
 	await page.route("**/api/recovery-key", async (route) => {
 		await letAppAnswer(route);
@@ -447,7 +429,8 @@ test("a page that is not certain about a change stays so when a second try is re
 	await expect(page.getByText(m.notice_key_unsure())).toBeVisible();
 	await page.unroute("**/api/recovery-key");
 	await page.route("**/api/recovery-key", async (route) => {
-		await lockInAnotherTab(page, other);
+		await lockElsewhere(page);
+		await expectLocked(page);
 		await route.fulfill({ status: 401, json: { error: "locked" } });
 	});
 	await click(page, m.settings_key_replace());
