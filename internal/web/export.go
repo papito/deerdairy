@@ -3,23 +3,22 @@ package web
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/export"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/ui"
 )
 
 var (
-	errFolderMissing      = &problem{status: http.StatusBadRequest, Code: "export_folder_missing"}
-	errFolderNoPermission = &problem{status: http.StatusConflict, Code: "export_folder_no_permission"}
+	errFolderMissing     = &problem{status: http.StatusBadRequest, Code: "export_folder_missing"}
+	errFolderNotWritable = &problem{status: http.StatusConflict, Code: "export_folder_not_writable"}
 )
 
 // exportJournal stops when the page is closed or loses its connection, which is also how the writer stops it.
@@ -41,15 +40,15 @@ func (s *Server) exportJournal(w http.ResponseWriter, r *http.Request, handle *a
 		return errFolderMissing
 	}
 	var name string
-	err = handle.Job(r.Context(), func(ctx context.Context, j *journal.Journal) (err error) {
+	err = handle.StoppableJob(r.Context(), func(ctx context.Context, j *journal.Journal) (err error) {
 		name, err = export.Write(ctx, j, folder, now, readme(j, now))
 		return err
 	})
 	switch {
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+	case errors.Is(err, export.ErrNoFolder):
 		return errFolderMissing
-	case errors.Is(err, fs.ErrPermission):
-		return errFolderNoPermission
+	case errors.Is(err, export.ErrNotWritable) && !disk.IsFull(err):
+		return errFolderNotWritable
 	case err != nil:
 		return err
 	}

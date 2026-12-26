@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +16,7 @@ import (
 	_ "unsafe" // for go:linkname
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/disk/disktest"
 	"github.com/papito/deerdairy/ui"
 )
 
@@ -47,7 +47,10 @@ func TestExportGoesToANewFolderInTheOneThatTheWriterNames(t *testing.T) {
 	log := captureLog(t)
 	w := newWriter(t)
 	w.save(firstEntry, 1, `"text":"a quiet day","newTags":["Work"]`)
-	folder := t.TempDir()
+	folder := filepath.Join(t.TempDir(), "the folder that the writer chose")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	today := func() string { return time.Now().UTC().Add(-5 * time.Hour).Format(time.DateOnly) }
 	before := today()
 	// Windows Explorer puts quotes around a path that it copies.
@@ -75,12 +78,13 @@ func TestExportGoesToANewFolderInTheOneThatTheWriterNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	const missing = `{"error":"export_folder_missing"}`
-	for _, typed := range []string{filepath.Join(folder, "missing"), file, "exports", ""} {
+	for _, typed := range []string{filepath.Join(folder, "missing"), file, filepath.Join(folder, strings.Repeat("long", 100)), "exports", ""} {
 		w.expect("POST", "/api/export", w.secret, exportBody(typed), 400, missing)
 	}
-	if readOnly := t.TempDir(); runtime.GOOS != "windows" && os.Getuid() != 0 && os.Chmod(readOnly, 0o500) == nil {
-		w.expect("POST", "/api/export", w.secret, exportBody(readOnly), 409, `{"error":"export_folder_no_permission"}`)
-	}
+	readOnly := t.TempDir()
+	disktest.SetRights(t, readOnly, disktest.ReadingOnly)
+	w.expect("POST", "/api/export", w.secret, exportBody(readOnly), 409, `{"error":"export_folder_not_writable"}`)
+	disktest.SetRights(t, readOnly, disktest.AllRights)
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
@@ -130,23 +134,24 @@ func holdAfterFirstEntry(t *testing.T) (waiting <-chan struct{}, release func())
 }
 
 func TestExportThatIsStoppedLeavesNothing(t *testing.T) {
-	for name, stop := range map[string]func(w writer, connection net.Conn, request context.Context){
-		"by Lock": func(w writer, _ net.Conn, _ context.Context) { w.app.Lock(app.ReasonLock) },
-		"by Quit": func(w writer, _ net.Conn, _ context.Context) {
-			w.app.Quit(app.ReasonQuit)
-			<-w.ended
-		},
-		"by a night asleep": func(w writer, _ net.Conn, _ context.Context) {
+	for name, test := range map[string]struct {
+		stop func(w writer, connection net.Conn, request context.Context)
+		// slowly means that the export needs longer to remove its files than locking takes.
+		slowly bool
+	}{
+		"by Lock": {stop: func(w writer, _ net.Conn, _ context.Context) { w.app.Lock(app.ReasonLock) }},
+		"by Quit": {stop: func(w writer, _ net.Conn, _ context.Context) { w.app.Quit(app.ReasonQuit) }, slowly: true},
+		"by a night asleep": {stop: func(w writer, _ net.Conn, _ context.Context) {
 			w.mu.Lock()
 			w.slept = 8 * time.Hour
 			w.mu.Unlock()
 			w.expect("GET", "/api/state", w.secret, "", 200, stateLocked)
 			w.app.Lock(app.ReasonLock) // waits until the journal is closed
-		},
-		"by the page": func(_ writer, connection net.Conn, request context.Context) {
+		}},
+		"by the page": {stop: func(_ writer, connection net.Conn, request context.Context) {
 			_ = connection.Close()
 			<-request.Done()
-		},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			log := captureLog(t)
@@ -188,11 +193,16 @@ func TestExportThatIsStoppedLeavesNothing(t *testing.T) {
 			if written, _ := filepath.Glob(filepath.Join(folder, "*.tmp", "2026", "*.md")); len(written) != 1 {
 				t.Errorf("%d entries are written", len(written))
 			}
-			stop(w, connection, <-requests)
-			release()
-			for deadline := time.Now().Add(20 * time.Second); !strings.Contains(log(), `route="POST /api/export"`); time.Sleep(10 * time.Millisecond) {
-				if time.Now().After(deadline) {
-					t.Fatal("the request did not end")
+			test.stop(w, connection, <-requests)
+			if test.slowly {
+				time.AfterFunc(2*time.Second, release)
+				<-w.ended // a real app would be gone now
+			} else {
+				release()
+				for deadline := time.Now().Add(20 * time.Second); !strings.Contains(log(), `route="POST /api/export"`); time.Sleep(10 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("the request did not end")
+					}
 				}
 			}
 			if left, err := os.ReadDir(folder); err != nil || len(left) > 0 {

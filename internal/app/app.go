@@ -24,6 +24,7 @@ type App struct {
 
 	quitting   chan struct{} // closed when the app begins to quit
 	quitReason Reason        // set before that
+	quitAt     time.Time     // set before that too
 
 	mu sync.Mutex
 	// handle is set while the journal is open or is being locked.
@@ -37,6 +38,8 @@ type App struct {
 	streams  int    // to all pages, unlocked or not
 	lastTab  moment // start of the time without a tab. It counts only while the journal is locked and there are no streams
 	lastTick moment
+
+	stoppable counter // the jobs that are stopped as soon as locking begins
 }
 
 // Now returns the time on the wall clock.
@@ -110,6 +113,10 @@ func (a *App) Run(ctx context.Context, handler http.Handler, tabToken securestor
 	case <-a.quitting:
 	}
 	a.Lock(a.quitReason)
+	a.mu.Lock()
+	removed := a.stoppable.whenNone()
+	a.mu.Unlock()
+	waitFor(removed, time.Until(a.quitAt.Add(removingLimit)))
 	stopping, stop := context.WithTimeout(context.WithoutCancel(ctx), shutdownLimit)
 	defer stop()
 	_ = server.Shutdown(stopping) // Close ends what is still running

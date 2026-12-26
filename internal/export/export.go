@@ -19,12 +19,18 @@ import (
 	"github.com/papito/deerdairy/internal/journal"
 )
 
+var (
+	ErrNoFolder    = errors.New("the folder for the export does not exist")
+	ErrNotWritable = errors.New("nothing can be written to the folder for the export")
+)
+
 // afterEntry is called after each entry is written. Tests replace it to act at that moment.
 var afterEntry = func() {}
 
 // Write exports every entry and tag that is outside Recently deleted, without past versions, to a new folder in parent. It
 // returns the name of that folder, which nothing had before. readme becomes its README.txt. The folder has a temporary name
-// until it is complete. If the context ends or something fails, the folder is removed.
+// until it is complete. If the context ends or something fails, the folder is removed. If parent cannot be used, the error is
+// ErrNoFolder or ErrNotWritable.
 func Write(ctx context.Context, j *journal.Journal, parent string, now time.Time, readme string) (name string, err error) {
 	start := time.Now()
 	defer func() {
@@ -33,9 +39,12 @@ func Write(ctx context.Context, j *journal.Journal, parent string, now time.Time
 		}
 	}()
 	title := "Deer Dairy export " + now.Format(time.DateOnly)
+	if info, err := os.Stat(parent); err != nil || !info.IsDir() {
+		return "", errors.Join(ErrNoFolder, err)
+	}
 	temporary, err := os.MkdirTemp(parent, title+".*.tmp")
 	if err != nil {
-		return "", err
+		return "", errors.Join(ErrNotWritable, err)
 	}
 	defer func() {
 		if name != "" { // it is empty after a panic too

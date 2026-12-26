@@ -30,6 +30,8 @@ const (
 	pagesLimit = 2 * time.Second // for the pages to save
 	usesLimit  = time.Second     // for running work to finish
 	strayLimit = time.Second     // for work that was stopped to return
+	// removingLimit is for stopped jobs to remove what they have made. It starts when the app begins to quit.
+	removingLimit = pagesLimit + usesLimit
 )
 
 func (a *App) journalFolder() string { return filepath.Join(a.folder, "journal") }
@@ -251,7 +253,7 @@ func (a *App) quit(reason Reason) {
 	if isClosed(a.quitting) {
 		return
 	}
-	a.quitReason = reason
+	a.quitReason, a.quitAt = reason, time.Now()
 	close(a.quitting)
 	a.stopAttempts(ErrQuitting)
 	a.startLocking(reason)
