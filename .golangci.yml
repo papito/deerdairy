@@ -1,0 +1,82 @@
+version: "2"
+
+linters:
+  enable:
+    - depguard
+    - errorlint
+    - nilerr
+    - rowserrcheck
+    - sqlclosecheck
+  settings:
+    depguard:
+      rules:
+        disk:
+          list-mode: lax
+          files:
+            - "**/internal/disk/**"
+          allow:
+            - github.com/papito/deerdairy/internal/disk
+          deny:
+            - pkg: github.com/papito/deerdairy
+              desc: disk uses no other package of the app
+        disktest:
+          files:
+            - "!$test"
+          deny:
+            - pkg: github.com/papito/deerdairy/internal/disk/disktest
+              desc: only tests use disktest
+        journal:
+          list-mode: lax
+          files:
+            - "**/internal/journal/**"
+          allow:
+            - github.com/papito/deerdairy/internal/disk/disktest
+            - github.com/papito/deerdairy/internal/journal
+            - github.com/papito/deerdairy/internal/securestore
+          deny:
+            - pkg: github.com/papito/deerdairy
+              desc: of the app's packages, journal uses only securestore
+        securestore:
+          list-mode: lax
+          files:
+            - "**/internal/securestore/**"
+          allow:
+            - github.com/papito/deerdairy/internal/disk
+            - github.com/papito/deerdairy/internal/securestore
+          deny:
+            - pkg: github.com/papito/deerdairy
+              desc: of the app's packages, securestore uses only disk
+        settings:
+          list-mode: lax
+          files:
+            - "**/internal/settings/**"
+          allow:
+            - github.com/papito/deerdairy/internal/disk
+            - github.com/papito/deerdairy/internal/settings
+          deny:
+            - pkg: github.com/papito/deerdairy
+              desc: of the app's packages, settings uses only disk
+        web:
+          files:
+            - "!**/cmd/deerdairy/**"
+            - "!**/internal/leaktest/**"
+            - "!**/internal/web/**"
+          deny:
+            - pkg: github.com/papito/deerdairy/internal/web
+              desc: only cmd/deerdairy uses web
+        sqlite:
+          files:
+            - "!**/internal/securestore/**"
+            - "!**/internal/journal/**"
+            - "!**/internal/backup/**"
+            - "!**/internal/web/*_test.go" # these tests damage a journal on purpose
+          deny:
+            # The driver registers itself for the whole program, so importing database/sql alone is enough to open a journal.
+            - pkg: database/sql
+              desc: only securestore, journal and backup use SQLite
+            - pkg: modernc.org/sqlite
+              desc: only securestore, journal and backup use SQLite
+
+formatters:
+  enable:
+    - gofmt

@@ -1,0 +1,82 @@
+import { m } from "./paraglide/messages.js";
+
+type Details = { seconds?: number; unusable?: string; group?: number; characters?: number; tag?: string; address?: string };
+
+/** A failed request, with the server's error code, or a mistake that the page found itself. */
+export class ServerError extends Error {
+	readonly code: string;
+	readonly details: Details;
+	/** The name of the field that the error is about, or "" if it is not about one. */
+	readonly field: string;
+	/** The path of the request that the server answered with this error, or that was never sent because of it. It is missing if there was no answer. */
+	readonly path?: string;
+
+	constructor(code: string, details: Details = {}, field = fields[code] ?? "", path?: string) {
+		super(code);
+		this.code = code;
+		this.details = details;
+		this.field = field;
+		this.path = path;
+	}
+}
+
+const fields: Record<string, string> = {
+	passphrase_common: "new",
+	passphrase_mismatch: "repeated",
+	passphrase_repeats: "new",
+	passphrase_sequence: "new",
+	passphrase_too_short: "new",
+	recovery_key_typo: "secret",
+	too_early: "secret",
+	wrong_passphrase: "secret",
+	wrong_recovery_key: "secret",
+};
+
+const texts: Record<string, (details: Details) => string> = {
+	damaged: m.error_damaged,
+	disk_full: m.error_disk_full,
+	gone: m.error_gone,
+	image_not_allowed: ({ address = "" }) => m.error_image_not_allowed({ address: shorten(address) }),
+	in_use: m.error_in_use,
+	journal_exists: m.error_journal_exists,
+	journal_open: m.error_journal_open,
+	key_slots_damaged: m.error_key_slots_damaged,
+	key_unsure: m.notice_key_unsure,
+	link_not_allowed: ({ address = "" }) => m.error_link_not_allowed({ address: shorten(address) }),
+	locked: m.error_locked,
+	newer: m.error_newer,
+	no_permission: m.error_no_permission,
+	not_an_emoji: m.error_not_an_emoji,
+	not_found: m.error_not_found,
+	passphrase_common: m.error_passphrase_common,
+	passphrase_mismatch: m.error_passphrase_mismatch,
+	passphrase_repeats: m.error_passphrase_repeats,
+	passphrase_sequence: m.error_passphrase_sequence,
+	passphrase_too_short: m.error_passphrase_too_short,
+	passphrase_unsure: m.notice_passphrase_unsure,
+	quitting: m.error_quitting,
+	recovery_key_typo: typoText,
+	settings_unreadable: m.settings_unreadable,
+	tag_name_taken: m.error_tag_name_taken,
+	tag_name_too_long: m.error_tag_name_too_long,
+	tag_name_unusable: m.error_tag_name_unusable,
+	too_early: m.error_too_early,
+	too_large: m.error_too_large,
+	unreadable: m.error_unreadable,
+	wrong_group: ({ group = 0 }) => m.key_type_wrong({ number: group }),
+	wrong_passphrase: m.error_wrong_passphrase,
+	wrong_recovery_key: m.error_wrong_recovery_key,
+};
+
+const shorten = (address: string) => (address.length > 100 ? `${address.slice(0, 100)}…` : address);
+
+function typoText({ unusable, group, characters }: Details) {
+	if (unusable) return m.key_typo_unusable({ characters: [...unusable].join(" ") });
+	if (group && characters) return m.key_typo_group({ group, characters });
+	return characters ? m.key_typo_length({ characters }) : m.key_typo_other();
+}
+
+export function errorText(error: unknown): string {
+	const { code, details } = error instanceof ServerError ? error : new ServerError("");
+	return (texts[code] ?? m.error_unknown)(details);
+}

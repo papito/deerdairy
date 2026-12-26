@@ -1,0 +1,598 @@
+{
+	"app_name": "Deer Dairy",
+	"back": "Back",
+	"back_to": "Back to {place}",
+	"continue": "Continue",
+	"close": "Close",
+	"working": "Working. This can take a few seconds.",
+	"restore": "Restore",
+	"delete_for_good": "Delete for good",
+	"action_on": "{action}: {name}",
+	"done": "Done",
+	"lock": "Lock",
+	"quit": "Quit",
+	"settings": "Settings",
+	"editor_label": "Text of the entry",
+	"editor_placeholder": "What happened today?",
+	"editor_task_done": "Done",
+
+	"format_title": "Formatting",
+	"format_keys": "({keys})",
+	"format_heading_1": "Large heading",
+	"format_heading_2": "Medium heading",
+	"format_heading_3": "Small heading",
+	"format_bold": "Bold",
+	"format_italic": "Italic",
+	"format_strikethrough": "Strikethrough",
+	"format_code": "Code",
+	"format_link": "Link",
+	"format_bullet_list": "Bulleted list",
+	"format_ordered_list": "Numbered list",
+	"format_task_list": "Task list",
+	"format_quote": "Quote",
+	"format_code_block": "Code block",
+	"format_divider": "Divider",
+
+	"sidebar": "Journal",
+	"sidebar_show": "Show the calendar and tags",
+	"sidebar_skip": "Skip the sidebar",
+	"today": "Today",
+	"entries": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} entry",
+				"count=other": "{number} entries"
+			}
+		}
+	],
+	"entries_none": "No entries",
+	"entries_on_days": [
+		{
+			"declarations": ["input entries", "input days", "local entryCount = entries: plural", "local dayCount = days: plural"],
+			"selectors": ["entryCount", "dayCount"],
+			"match": {
+				"entryCount=one, dayCount=*": "{entries} entry",
+				"entryCount=other, dayCount=one": "{entries} entries on {days} day",
+				"entryCount=other, dayCount=other": "{entries} entries on {days} days"
+			}
+		}
+	],
+	"journal_empty": "Your journal is empty. Write a few words about today, or choose another day in the calendar.",
+	"day_empty": "Nothing is written on this day.",
+	"day_previous": "Previous day with entries: {date}",
+	"day_next": "Next day with entries: {date}",
+
+	"calendar": "Calendar",
+	"calendar_previous": "Previous month",
+	"calendar_next": "Next month",
+	"calendar_whole_month": "Show the whole month",
+	"calendar_day": [
+		{
+			"declarations": ["input number", "input date", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{date}: {number} entry.",
+				"count=other": "{date}: {number} entries."
+			}
+		}
+	],
+	"calendar_today": "Today.",
+	"calendar_tags": "Tags: {names}.",
+	"calendar_choosing": "{range}. Press Enter to show these days.",
+
+	"range": "Date range",
+	"range_from": "From",
+	"range_to": "To",
+	"range_since": "Since {date}",
+	"range_until": "Until {date}",
+	"range_choices": "Common date ranges",
+	"range_week": "Last 7 days",
+	"range_month": "This month",
+	"range_last_month": "Last month",
+	"range_quarter": "Last 3 months",
+	"range_all": "All entries",
+	"range_hint": "You can also choose the first day in the calendar, then hold Shift and choose the last one.",
+	"range_reversed": "The first day is after the last one.",
+	"list_empty": "There are no entries in this date range.",
+	"list_tag_empty": "No entries in this date range have this tag.",
+	"list_close": "Close the list",
+
+	"left_days": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "Kept for at least {number} more day",
+				"count=other": "Kept for at least {number} more days"
+			}
+		}
+	],
+	"left_hours": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "Kept for at least {number} more hour",
+				"count=other": "Kept for at least {number} more hours"
+			}
+		}
+	],
+	"left_none": "May be removed for good the next time you unlock your journal",
+
+	"deleted_title": "Recently deleted",
+	"deleted_text": "You can restore deleted entries and tags for at least 30 days.",
+	"deleted_empty": "Nothing has been deleted recently.",
+	"deleted_entries": "Entries",
+	"deleted_on": "Deleted on {date}",
+	"deleted_tag_entries": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "Can be restored to {number} entry",
+				"count=other": "Can be restored to {number} entries"
+			}
+		}
+	],
+	"tags_number": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} tag",
+				"count=other": "{number} tags"
+			}
+		}
+	],
+	"restored_entry": "The entry is back on {date}.",
+	"restored_tag": "The tag “{name}” is back.",
+	"restore_entry_title": "Restore this entry?",
+	"restore_needs_tag": "This has nothing but the tag “{name}”, which was deleted. The tag is restored too.",
+	"restore_tag_title": "Restore the tag “{name}”?",
+	"restore_tag_unused": "The tag returns to your list of tags, but no entry gets it back.",
+	"restore_tag_replaced": "You already have another tag “{name}”. It takes the place of the deleted tag, which is then gone for good.",
+	"restore_tag_entries": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} entry gets the tag back.",
+				"count=other": "{number} entries get the tag back."
+			}
+		}
+	],
+	"restore_tag_other_entries": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} other entry gets the tag back too.",
+				"count=other": "{number} other entries get the tag back too."
+			}
+		}
+	],
+	"restore_tag_returning": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "This includes {number} entry with nothing but this tag, which comes back from Recently deleted.",
+				"count=other": "This includes {number} entries with nothing but this tag, which come back from Recently deleted."
+			}
+		}
+	],
+	"delete_entry_title": "Delete this entry for good?",
+	"delete_tag_title": "Delete the tag “{name}” for good?",
+	"delete_final": "You cannot undo this.",
+	"delete_past_versions": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} past version is deleted for good too.",
+				"count=other": "{number} past versions are deleted for good too."
+			}
+		}
+	],
+	"delete_tag_entries": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} deleted entry has nothing but this tag and is deleted for good with it.",
+				"count=other": "{number} deleted entries have nothing but this tag and are deleted for good with it."
+			}
+		}
+	],
+
+	"versions": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} past version",
+				"count=other": "{number} past versions"
+			}
+		}
+	],
+	"version_view": "View",
+	"version_title": "Version from {date}",
+	"version_from_tab": "Written in a tab with an older version of the entry",
+	"version_restore": "Restore this version",
+	"version_restore_text": "If you restore this version, the current one becomes a past version.",
+	"version_restored": "The past version was restored. What the entry had before is now a past version.",
+	"versions_clear": "Delete all past versions",
+	"versions_clear_title": "Delete all past versions for good?",
+	"versions_clear_text": "The entry stays as it is now. You cannot undo this.",
+
+	"entry_new": "New entry",
+	"entry_open": "Open",
+	"entry_open_named": "Open: {name}",
+	"entry_date": "Entry date",
+	"entry_change_date": "Change the entry date",
+	"entry_written": "Written on {date}",
+	"entry_saving": "Saving…",
+	"entry_saved": "Saved",
+	"entry_not_saved": "Not saved",
+	"entry_failed": "Your last changes have not been saved.",
+	"entry_keeps_trying": "Deer Dairy keeps trying.",
+	"entry_copy": "Copy the text",
+	"entry_copied": "The clipboard now holds the text.",
+	"entry_not_copied": "Your browser did not copy the text. Select it and copy it yourself.",
+	"entry_delete": "Delete this entry",
+	"entry_not_deleted": "Deer Dairy could not delete this entry.",
+	"entry_gone": "This entry was deleted in another tab.",
+	"entry_deleted": "This entry is in Recently deleted.",
+	"entry_deleted_tag": "It has nothing but the tag “{name}”, which was deleted.",
+
+	"out_of_date_version": "This entry was changed in another tab, so this tab has stopped saving. Your text was kept as a past version.",
+	"out_of_date_deleted": "This entry was deleted in another tab. Your text was kept as a new entry.",
+	"out_of_date_nothing": "This entry was changed in another tab, so your last change to its date or tags was not saved.",
+	"out_of_date_load": "Load the newer version",
+	"out_of_date_open_new": "Open the new entry",
+
+	"kept_version": "A tab with an older version of an entry had unsaved text. The text was kept as a past version of that entry.",
+	"kept_entry": "A tab had unsaved text from an entry that was deleted. The text was kept as a new entry.",
+	"kept_open": "Open the entry",
+	"kept_done": "Do not show this again",
+
+	"leave_title": "Leave without saving?",
+	"leave_text": "Your last changes could not be saved. If you leave now, they will be lost.",
+	"leave_confirm": "Leave without saving",
+	"leave_stay": "Keep writing",
+
+	"tags": "Tags",
+	"tag_add": "Add a tag",
+	"tag_create": "Create “{name}”",
+	"tag_remove": "Remove {name}",
+	"tags_empty": "Tags that you add to your entries appear here.",
+	"tag_edit": "Edit tag",
+	"tag_edit_text": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "This tag is on {number} entry. What you change here also changes in that entry.",
+				"count=other": "This tag is on {number} entries. What you change here changes everywhere."
+			}
+		}
+	],
+	"tag_name": "Name",
+	"tag_color": "Color",
+	"tag_emoji": "Emoji",
+	"tag_emoji_hint": "Choose an emoji, or type a different one.",
+	"tag_emoji_keys": "To see all emojis, press {keys}.",
+	"tag_delete": "Delete tag",
+	"tag_delete_title": "Delete the tag “{name}”?",
+	"tag_delete_text": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "It will be removed from {number} entry.",
+				"count=other": "It will be removed from {number} entries."
+			}
+		}
+	],
+	"tag_delete_nothing_else": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} entry contains only this tag and will be deleted with it.",
+				"count=other": "{number} entries contain only this tag and will be deleted with it."
+			}
+		}
+	],
+	"tag_delete_after": "You can restore what is deleted here for at least 30 days, unless you delete it for good sooner.",
+	"tag_merge": "Merge",
+	"tag_merge_title": "Merge with the tag “{name}”?",
+	"tag_merge_text": [
+		{
+			"declarations": ["input number", "input old", "input name", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "If you merge them, “{name}” will be added to the {number} entry that has “{old}”.",
+				"count=other": "If you merge them, “{name}” will be added to the {number} entries that have “{old}”."
+			}
+		}
+	],
+	"tag_merge_taken": "Another tag already has this name.",
+	"tag_merge_after": "“{name}” keeps its color and emoji. “{old}” is deleted. You can restore it for at least 30 days, unless you delete it for good sooner.",
+
+	"color_none": "None",
+	"color_red": "Red",
+	"color_orange": "Orange",
+	"color_yellow": "Yellow",
+	"color_lime": "Lime",
+	"color_green": "Green",
+	"color_teal": "Teal",
+	"color_sky": "Sky",
+	"color_blue": "Blue",
+	"color_indigo": "Indigo",
+	"color_purple": "Purple",
+	"color_pink": "Pink",
+	"color_brown": "Brown",
+
+	"shortcuts_title": "Keyboard shortcuts",
+	"shortcuts_page": "While you are not typing",
+	"shortcuts_off": "These are turned off in the settings.",
+	"shortcuts_show": "Show this list",
+	"key_day": "Previous or next day",
+	"key_week": "Previous or next week",
+	"key_month": "Previous or next month",
+	"key_week_end": "First or last day of the week",
+	"key_open_day": "Open the day",
+	"key_range": "Hold while you move to choose several days",
+	"key_paragraph": "Ordinary paragraph",
+	"key_line": "New line in the same paragraph",
+	"key_indent": "Move a list item in",
+	"key_outdent": "Move a list item out",
+	"key_task": "Finish or reopen a task",
+	"key_paste_plain": "Paste without formatting",
+	"key_undo": "Undo",
+	"key_redo": "Redo",
+	"key_leave": "Leave the text",
+
+	"link_title": "Link",
+	"link_address": "Address",
+	"link_invalid": "Enter a web address or an email address.",
+	"link_open": "Open",
+	"link_remove": "Remove link",
+	"cancel": "Cancel",
+	"save": "Save",
+	"try_again": "Try again",
+
+	"no_session_title": "Open Deer Dairy from its icon",
+	"no_session_text": "This tab cannot reach your journal.",
+	"gone_title": "Deer Dairy is closed",
+	"gone_text": "Open it from its icon to continue. You can close this tab.",
+
+	"passphrase": "Passphrase",
+	"passphrase_show": "Show",
+	"passphrase_hide": "Hide",
+	"passphrase_current": "Current passphrase",
+	"passphrase_new": "New passphrase",
+	"passphrase_new_hint": "At least 15 characters. A few unrelated words are easy to remember and hard to guess.",
+	"passphrase_repeat": "Repeat the new passphrase",
+	"passphrase_suggest": "Suggest a passphrase",
+	"passphrase_suggested": "These words were picked at random. Write them down or learn them, then type them again below.",
+	"passphrase_use_key": "Use the recovery key instead",
+	"passphrase_change": "Change passphrase",
+	"passphrase_changing": "Encrypting your journal again. This can take a few seconds.",
+	"passphrase_changed_title": "Your passphrase was changed",
+	"passphrase_changed_text": "Older copies of your journal, such as backups, still open with the old one.",
+
+	"setup_title": "Create your journal",
+	"setup_only": "Only your passphrase or a recovery key can open your journal.",
+	"setup_no_reset": "Nobody can reset your passphrase for you.",
+	"setup_backups": "A backup needs the same passphrase or recovery key.",
+	"setup_create": "Create journal",
+	"setup_aside": "Use a journal that was set aside",
+	"setup_ready_title": "Your journal is ready",
+
+	"key": "Recovery key",
+	"key_hint": "28 characters in seven groups. Capitals, spaces and dashes do not matter.",
+	"key_title": "Your recovery key",
+	"key_text": "If you forget your passphrase, you can open your journal with this key. It starts to work when you finish the next step. Keep it on paper or in another safe place, but not on this computer. Deer Dairy cannot show it again.",
+	"key_copy": "Copy",
+	"key_print": "Print",
+	"key_save": "Save",
+	"key_copied": "The clipboard now holds your recovery key. After you have pasted it, copy something else.",
+	"key_not_copied": "Your browser did not copy the key. Select it and copy it yourself.",
+	"key_saved": "Your browser has saved the key, usually in your downloads folder. Move the file to a place that is not on this computer.",
+	"key_file": "Deer Dairy recovery key",
+	"key_paper_text": "This key opens your Deer Dairy journal if you forget your passphrase. It works only if, after printing or saving it, you finished creating your journal with it or adding it to your journal. If you have replaced or removed it since, it opens only older copies of your journal, such as backups. To be sure that it works, check it in the settings of Deer Dairy while you can still open your journal. Keep it in a safe place, but not on the computer with the journal. Anyone who has this key and the files of your journal can read your journal.",
+	"key_paper_date": "Made on {date}",
+	"key_type_title": "Do you have your recovery key?",
+	"key_type_text": "To make sure, type one group of it.",
+	"key_type_group": "Group {number} of 7",
+	"key_type_wrong": "This is not group {number} of your recovery key.",
+	"key_show_again": "Show the key again",
+	"key_leave_title": "Give up this recovery key?",
+	"key_leave_text": "If you leave now, this key will never open your journal. Destroy every copy of it, so that you do not rely on it later. If your journal already has a recovery key, that one still works.",
+	"key_leave_confirm": "Give up this key",
+	"key_skip": "Skip",
+	"key_skip_title": "Continue without a recovery key?",
+	"key_skip_text": "You can still make one later in the settings.",
+	"key_skip_back": "Make a recovery key",
+	"key_skip_confirm": "If I forget my passphrase, my journal is lost for good.",
+	"key_use_passphrase": "Use the passphrase instead",
+	"key_typo_unusable": "A recovery key never contains: {characters}",
+	"key_typo_group": [
+		{
+			"declarations": ["input group", "input characters", "local count = characters: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "Group {group} has {characters} character instead of 4.",
+				"count=other": "Group {group} has {characters} characters instead of 4."
+			}
+		}
+	],
+	"key_typo_length": "A recovery key has 28 characters, but this one has {characters}.",
+	"key_typo_other": "At least one character is wrong. Compare every group with your recovery key.",
+
+	"locked_title": "Your journal is locked",
+	"locked_unlock": "Unlock",
+	"locked_forgot": "Forgot your passphrase?",
+	"wait": [
+		{
+			"declarations": ["input seconds", "local count = seconds: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "Wait {seconds} second before the next try.",
+				"count=other": "Wait {seconds} seconds before the next try."
+			}
+		}
+	],
+	"wait_over": "You can try again now.",
+
+	"forgot_lost_title": "If you do not have your recovery key",
+	"forgot_lost_text": "Nobody can open your journal without its passphrase or recovery key. You can keep it and start a new one.",
+	"new_journal": "Start a new journal",
+	"new_journal_title": "Start a new journal?",
+	"new_journal_text": "Your current journal is set aside, not deleted. You can switch back to it at any time. It still needs its own passphrase or recovery key.",
+	"new_journal_confirm": "Set it aside and start a new one",
+	"aside_title": "Journals that were set aside",
+	"aside_text": "They are in this folder:",
+	"aside_switch_text": "If you switch, your current journal is set aside too. Nothing is deleted.",
+	"aside_switch": "Switch to the journal set aside on {date}",
+	"aside_switch_number": "Switch to the journal set aside on {date} ({number})",
+	"aside_switch_name": "Switch to “{name}”",
+
+	"new_passphrase_title": "Choose a new passphrase",
+	"new_passphrase_text": "You used your recovery key, so your journal needs a new passphrase before you continue.",
+	"new_passphrase_unclear_title": "Your journal has a new passphrase",
+	"new_passphrase_unclear_text": "It is the one you have just typed, or one that you chose earlier or in another tab. To find out which, lock your journal and try them. If none of them works, use your recovery key.",
+	"new_passphrase_key_text": "Your recovery key still works. If someone else may have seen it, replace it now.",
+	"new_passphrase_keep_key": "Keep the recovery key",
+
+	"open_title": "Your journal is open",
+	"open_last_change": "Last change before this visit: {date}",
+	"open_last_change_unknown": "The date of the last change is unknown.",
+	"damage_title": "Part of your journal is damaged",
+	"damage_items": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} item is damaged.",
+				"count=other": "{number} items are damaged."
+			}
+		}
+	],
+	"damage_attachments": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} attachment is damaged.",
+				"count=other": "{number} attachments are damaged."
+			}
+		}
+	],
+	"damage_structure": "Some internal information of your journal is damaged.",
+	"damage_read_only": "You can read your journal, but not change it.",
+	"damage_passphrase": "You used your recovery key. You can choose a new passphrase after the damage is repaired.",
+
+	"problem_title": "Your journal cannot be opened",
+	"problem_needs_app": "It needs Deer Dairy {version} or later.",
+
+	"settings_damage": "Part of your journal is damaged, so its passphrase, recovery key and most settings cannot be changed.",
+	"settings_key_exists": "Your journal has a recovery key.",
+	"settings_key_missing": "Your journal has no recovery key. If you forget your passphrase, your journal is lost for good.",
+	"settings_key_make": "Make a recovery key",
+	"settings_key_check": "Check the recovery key",
+	"settings_key_replace": "Replace the recovery key",
+	"settings_key_remove": "Remove the recovery key",
+	"settings_look": "Appearance",
+	"settings_theme": "Theme",
+	"settings_theme_system": "Same as the system",
+	"settings_theme_light": "Light",
+	"settings_theme_dark": "Dark",
+	"settings_automatic": "Automatic",
+	"settings_automatic_as": "Automatic ({choice})",
+	"settings_font": "Font of the app",
+	"font_humanist": "Softer shapes",
+	"font_serif": "Serif",
+	"font_old_style": "Like an old book",
+	"font_monospace": "Like a typewriter",
+	"settings_size": "Text size of the app",
+	"size_small": "Small",
+	"size_normal": "Normal",
+	"size_large": "Large",
+	"size_very_large": "Very large",
+	"settings_first_day": "First day of the week",
+	"settings_writing": "Your entries",
+	"settings_writing_font": "Font of your entries",
+	"settings_writing_size": "Text size of your entries",
+	"settings_sample": "## By the lake\n\nThree herons stood in the water this morning, *very* still.",
+	"settings_spell": "Check the spelling",
+	"settings_spell_text": "Your browser does this. Some browsers then send what you write to a server, for example Chrome if its “Enhanced spell check” is on. Check the settings of your browser before you turn this on.",
+	"settings_shortcuts": "Keyboard shortcuts",
+	"settings_shortcuts_use": "Use single keys, such as N for a new entry",
+	"settings_shortcuts_show": "Show all shortcuts",
+	"settings_lock_title": "Locking",
+	"settings_lock": "Lock if I do nothing for",
+	"settings_lock_choice": "{minutes} minutes",
+	"settings_saved": "Saved",
+	"settings_privacy_title": "Privacy",
+	"settings_privacy_text": "Browser extensions can read every page you open, including your journal. To be safe, use Deer Dairy in a separate browser profile without extensions.",
+
+	"key_check_title": "Check your recovery key",
+	"key_check": "Check",
+	"key_checked_title": "This recovery key works",
+	"key_checked_text": "It opens your journal if you forget your passphrase.",
+	"key_made_title": "Your journal has a new recovery key",
+	"key_made_text": "Older copies of your journal, such as backups, do not open with it.",
+	"key_replaced_text": "The old one no longer opens this journal, but still opens older copies of it, such as backups.",
+	"key_remove_title": "Remove your recovery key?",
+	"key_remove_text": "Only your passphrase will open your journal then. If you forget it, your journal is lost for good.",
+	"key_removed_title": "Your recovery key was removed",
+	"key_removed_text": "It no longer opens this journal, but still opens older copies of it, such as backups.",
+
+	"notice_passphrase_changed": "Your passphrase was changed before your journal was locked. Use the new one.",
+	"notice_passphrase_kept": "Your passphrase was not changed, because your journal was locked first. Use the old one.",
+	"notice_passphrase_unsure": "Your passphrase may or may not have been changed. Try the new one first, then the old one.",
+	"notice_key_changed": "Your recovery key was changed before your journal was locked.",
+	"notice_key_kept": "Your recovery key was not changed, because your journal was locked first.",
+	"notice_key_useless": "Your new recovery key will never work, because the last step was not finished in time. Destroy every copy of it, so that you do not rely on it later. If your journal already has a recovery key, that one still works.",
+	"notice_key_unsure": "Your recovery key may or may not have been changed. Keep every recovery key you have, and check them in the settings.",
+	"notice_text_unsaved": "Your last changes to an entry may not have been saved, because your journal was closed first.",
+	"notice_aside": "Your journal was set aside. It is now in this folder:",
+
+	"settings_damaged": "Some settings were damaged, so they were reset to their defaults. The old file was kept as settings.damaged.json.",
+	"settings_unreadable": "Some settings, such as the theme, could not be read. Deer Dairy is using the defaults for these and cannot save changes to them.",
+
+	"error_damaged": "Part of your journal is damaged, so it cannot be changed.",
+	"error_disk_full": "The disk is full. Free up some space and try again.",
+	"error_gone": "This is no longer here. It may have been changed or deleted in another tab.",
+	"error_image_not_allowed": "This entry cannot be saved because it has an image that is not an attachment. Remove this image to save the entry: {address}",
+	"error_in_use": "Another program is using the files of your journal. Close that program or wait a moment, then try again.",
+	"error_journal_exists": "There is already a journal.",
+	"error_journal_open": "Your journal is open in another tab. Lock it first.",
+	"error_key_slots_damaged": "The part of the journal that checks your passphrase is damaged.",
+	"error_link_not_allowed": "This entry cannot be saved because it has a link that is not allowed. Links must start with https:, http: or mailto:. Change or remove this link to save the entry: {address}",
+	"error_locked": "Your journal was locked before this could finish. Please try again.",
+	"error_newer": "The journal was last used with a newer version of Deer Dairy.",
+	"error_no_permission": "Deer Dairy is not allowed to read or change the files of your journal.",
+	"error_not_an_emoji": "Choose one emoji.",
+	"error_not_found": "There is no journal.",
+	"error_passphrase_common": "Many people use this passphrase, so it is easy to guess.",
+	"error_passphrase_mismatch": "The two passphrases are not the same.",
+	"error_passphrase_repeats": "This passphrase repeats itself, so it is easy to guess.",
+	"error_passphrase_sequence": "This passphrase follows a simple order, such as abcd or 1234, so it is easy to guess.",
+	"error_passphrase_too_short": "This passphrase is too short. Use at least 15 characters.",
+	"error_quitting": "Deer Dairy is quitting.",
+	"error_tag_name_taken": "Another tag already has this name.",
+	"error_tag_name_too_long": "This name is too long. Use up to 50 characters.",
+	"error_tag_name_unusable": "A tag needs a name on one line, with at least one visible character.",
+	"error_too_early": "There were too many wrong tries.",
+	"error_too_large": "This entry is too long to be saved. Split it into several entries.",
+	"error_unknown": "Something went wrong. Please try again.",
+	"error_unreadable": "The files of your journal cannot be read.",
+	"error_wrong_passphrase": "This passphrase is wrong.",
+	"error_wrong_recovery_key": "This recovery key does not open your journal."
+}

@@ -1,0 +1,218 @@
+package leaktest
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"io/fs"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/web"
+)
+
+const jsonType = "application/json"
+
+func useServer(t *testing.T, folder string) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	data := filepath.Join(folder, "app")
+	claim, err := app.ClaimFolder(data)
+	must(err)
+	a, err := app.Start(data, time.Now)
+	must(err)
+	addresses := make(chan string, 1)
+	server, tabToken := web.New(a, func(address string) error { addresses <- address; return nil }, time.Now)
+	ended := make(chan error, 1)
+	go func() { ended <- a.Run(t.Context(), server, tabToken, server.OpenTab) }()
+	address, launchToken, _ := strings.Cut(<-addresses, "/#")
+
+	request := func(method, path, secret, site, mediaType, body string) *http.Response {
+		request, err := http.NewRequest(method, address+path, strings.NewReader(body))
+		must(err)
+		request.Header.Set("Authorization", "Bearer "+secret)
+		request.Header.Set("Sec-Fetch-Site", site)
+		request.Header.Set("Content-Type", mediaType)
+		for _, name := range []string{"Origin", "Referer", "User-Agent", "X-" + recognizable} {
+			request.Header.Set(name, recognizable)
+		}
+		response, err := http.DefaultClient.Do(request)
+		must(err)
+		return response
+	}
+	send := func(method, path, secret, site, mediaType, body string) (status int, answer string) {
+		response := request(method, path, secret, site, mediaType, body)
+		content, err := io.ReadAll(response.Body)
+		must(errors.Join(err, response.Body.Close()))
+		return response.StatusCode, string(content)
+	}
+	secrets := []string{launchToken, tabToken.Reveal()}
+	post := func(path, secret, body string, want int) {
+		t.Helper()
+		status, answer := send("POST", path, secret, "same-origin", jsonType, body)
+		if status != want {
+			t.Fatalf("%s: status %d, %s", path, status, answer)
+		}
+		if status == http.StatusOK {
+			var found map[string]string // a secret of the session, or a suggested passphrase or recovery key
+			must(json.Unmarshal([]byte(answer), &found))
+			for _, name := range slices.Sorted(maps.Keys(found)) { // so that newest finds the secret and not the server's proof
+				secrets = append(secrets, found[name])
+			}
+		}
+	}
+	newest := func() string { return secrets[len(secrets)-1] }
+
+	post("/api/session", launchToken, "", http.StatusOK)
+	first := newest()
+	must(web.AskForTab(t.Context(), a.Port(), tabToken))
+	_, secondLaunchToken, _ := strings.Cut(<-addresses, "/#")
+	secrets = append(secrets, secondLaunchToken)
+
+	const (
+		page       = `{"page":"0123456789abcdef0123456789abcdef"}`
+		passphrase = `{"passphrase":"the quiet ` + recognizable + `"}`
+		wrong      = `{"passphrase":"not the ` + recognizable + `"}`
+		firstKey   = `{"recoveryKey":"` + firstRecoveryKey + `"}`
+		secondKey  = `{"recoveryKey":"` + secondRecoveryKey + `"}`
+		typo       = `{"recoveryKey":"` + recognizable + `"}`
+	)
+	for _, path := range []string{"/api/passphrase/suggestion", "/api/recovery-key/suggestion"} {
+		post(path, first, "", http.StatusOK)
+	}
+	post("/api/passphrase/check", first, passphrase, http.StatusNoContent)
+	post("/api/passphrase/check", first, `{"passphrase":"`+recognizable+`"}`, http.StatusBadRequest)
+	post("/api/recovery-key/read", first, typo, http.StatusBadRequest)
+	post("/api/unlock", first, passphrase, http.StatusNotFound)
+	post("/api/switch", first, `{"name":"../`+recognizable+`"}`, http.StatusNotFound)
+	post("/api/journal", first, `{"passphrase":"the quiet `+recognizable+`","recoveryKey":"`+firstRecoveryKey+`"}`, http.StatusOK)
+	second := newest()
+	events := request("POST", "/api/events", second, "same-origin", jsonType, page)
+	post("/api/activity", second, page, http.StatusNoContent)
+	post("/api/contact", second, page, http.StatusOK)
+	post("/api/journal", first, passphrase, http.StatusConflict)
+	post("/api/set-aside", first, "", http.StatusConflict)
+	post("/api/unlock", first, wrong, http.StatusForbidden)
+	post("/api/unlock", first, typo, http.StatusBadRequest)
+	post("/api/unlock", first, passphrase, http.StatusOK)
+
+	post("/api/settings", second, `{"lockAfterMinutes":30,"writingFont":"serif","spellChecker":true}`, http.StatusNoContent)
+	post("/api/settings", second, `{"writingFont":"`+recognizable+`"}`, http.StatusBadRequest)
+	post("/api/theme", second, `{"theme":"dark"}`, http.StatusNoContent)
+	post("/api/theme", second, `{"theme":"`+recognizable+`"}`, http.StatusBadRequest)
+	post("/api/recovery-key/check", second, firstKey, http.StatusNoContent)
+	post("/api/recovery-key/check", second, secondKey, http.StatusForbidden)
+	post("/api/recovery-key", second, `{"passphrase":"the quiet `+recognizable+`","recoveryKey":"`+secondRecoveryKey+`"}`, http.StatusNoContent)
+	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"`+recognizable+`"}`, http.StatusBadRequest)
+	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"another `+recognizable+`"}`, http.StatusNoContent)
+	useEntries(t, func(method, path, body string, want int) string {
+		t.Helper()
+		status, answer := send(method, path, second, "same-origin", jsonType, body)
+		if status != want {
+			t.Fatalf("%s: status %d, %s", path, status, answer)
+		}
+		return answer
+	})
+	awaitSearch(t, folder)
+	post("/api/goodbye", second, page, http.StatusNoContent)
+	must(events.Body.Close())
+	post("/api/lock", second, "", http.StatusNoContent)
+
+	post("/api/unlock", first, firstKey, http.StatusForbidden)
+	post("/api/unlock", first, secondKey, http.StatusOK)
+	post("/api/passphrase", newest(), `{"newPassphrase":"the quiet `+recognizable+`"}`, http.StatusNoContent)
+	post("/api/recovery-key/remove", newest(), passphrase, http.StatusNoContent)
+	post("/api/lock", newest(), "", http.StatusNoContent)
+	post("/api/set-aside", first, "", http.StatusNoContent)
+	aside, err := a.JournalsAside()
+	must(err)
+	post("/api/journal", first, `{"passphrase":"a new `+recognizable+`"}`, http.StatusOK)
+	post("/api/lock", newest(), "", http.StatusNoContent)
+	post("/api/switch", first, `{"name":"`+aside[0]+`"}`, http.StatusNoContent)
+	post("/api/unlock", first, passphrase, http.StatusOK)
+
+	for _, secret := range []string{first, newest(), launchToken, recognizable} {
+		for _, site := range []string{"same-origin", "cross-site", recognizable} {
+			for _, path := range []string{"/", "/api/state", "/api/session", "/api/contact", "/api/" + recognizable, "/" + recognizable + "/../?" + recognizable} {
+				send("GET", path, secret, site, recognizable, recognizable)
+				for _, body := range []string{recognizable, `{"` + recognizable + `":1}`, `{"page":"` + recognizable + `"}`} {
+					send("POST", path, secret, site, recognizable, body)
+					send("POST", path, secret, site, jsonType, body)
+				}
+			}
+		}
+	}
+	awaitSearch(t, folder)
+
+	// Tokens, secrets and suggestions are random, so the search for recognizable text does not find them.
+	random := regexp.MustCompile(strings.Join(secrets, "|")) // none has special characters
+	must(filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if found := random.Find(content); found != nil && path != filepath.Join(data, "running") {
+			t.Errorf("a token or secret is in %s", path)
+		}
+		return err
+	}))
+	post("/api/quit", first, "", http.StatusNoContent)
+	must(errors.Join(<-ended, claim.Close()))
+}
+
+// useEntries uses every route for entries and tags.
+func useEntries(t *testing.T, send func(method, path, body string, want int) string) {
+	const (
+		day     = `"date":"2026-12-24"`
+		session = `"entry":"0123456789abcdef0123456789abcdef","session":"fedcba9876543210fedcba9876543210",` + day
+		entry   = `{"id":"0123456789abcdef0123456789abcdef"}`
+	)
+	ok, noContent := http.StatusOK, http.StatusNoContent
+	send("POST", "/api/entries/save", `{`+session+`,"number":1,"text":"The `+recognizable+`","newTags":["`+recognizable+`"]}`, ok)
+	send("POST", "/api/entries/save", `{`+session+`,"number":2,"text":"[a](file:`+recognizable+`)"}`, http.StatusBadRequest)
+	send("POST", "/api/entries/save", `{"`+recognizable+`":"`+recognizable+`"}`, http.StatusBadRequest)
+	send("POST", "/api/entries/save", `{`+strings.Replace(session, "fed", "abc", 1)+`,"number":1,"text":"The other `+recognizable+`"}`, ok) // out of date
+	for path, body := range map[string]string{
+		"/api/entries/read": entry, "/api/entries/list": `{}`, "/api/day": `{` + day + `}`, "/api/recently-deleted": `{}`,
+		"/api/calendar": `{"from":"2026-12-01","to":"2026-12-31"}`,
+	} {
+		send("POST", path, body, ok)
+	}
+	kept := send("GET", "/api/kept", "", ok)
+	send("POST", "/api/kept/told", `{"kept":`+kept+`}`, noContent)
+
+	idIn := func(answer string) string {
+		found := regexp.MustCompile(`"id":"[0-9a-f]{32}"`).FindString(answer)
+		if found == "" {
+			t.Fatalf("there is no identifier in %s", answer)
+		}
+		return `{` + found + `}`
+	}
+	version := idIn(send("POST", "/api/past-versions/list", entry, ok))
+	send("POST", "/api/past-versions/read", version, ok)
+	send("POST", "/api/past-versions/restore", version, noContent)
+	send("POST", "/api/past-versions/clear", entry, noContent)
+	tag := idIn(send("GET", "/api/tags", "", ok))
+	change := strings.TrimSuffix(tag, "}")
+	send("POST", "/api/tags/change", change+`,"name":"The `+recognizable+`"}`, noContent)
+	send("POST", "/api/tags/change", change+`,"emoji":"`+recognizable+`"}`, http.StatusBadRequest)
+	send("POST", "/api/tags/merge", change+`,"into":"0123456789abcdef0123456789abcdef"}`, http.StatusNotFound)
+	for _, path := range []string{"/api/tags/delete", "/api/tags/restore", "/api/tags/delete", "/api/tags/delete-for-good"} {
+		send("POST", path, tag, noContent)
+	}
+	for _, path := range []string{"/api/entries/delete", "/api/entries/restore", "/api/entries/delete", "/api/entries/delete-for-good"} {
+		send("POST", path, entry, noContent)
+	}
+}

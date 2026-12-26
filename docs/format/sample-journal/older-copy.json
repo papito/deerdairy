@@ -1,0 +1,70 @@
+{
+  "contentVersion": 1,
+  "lastChange": "2026-12-24T21:15:00-05:00",
+  "records": [
+    {
+      "id": "00000000000000000000000000000001",
+      "description": "2026-12-23",
+      "content": {
+        "kind": "entry",
+        "date": "2026-12-23",
+        "created": "2026-12-23T20:05:11.25-05:00",
+        "text": "A *quiet* day at the lake.\n\nThree herons.",
+        "dialect": "commonmark-0.31.2+strikethrough+tasklist",
+        "tags": [],
+        "attachments": [
+          "00000000000000000000000000000002"
+        ],
+        "edited": "2026-12-23T20:05:11.25-05:00"
+      }
+    },
+    {
+      "id": "7f010000000000000000000000000000",
+      "description": "2026-12-24",
+      "content": {
+        "kind": "entry",
+        "date": "2026-12-24",
+        "created": "2026-12-24T21:10:00-05:00",
+        "text": "To be continued",
+        "dialect": "commonmark-0.31.2+strikethrough+tasklist",
+        "tags": [],
+        "attachments": [],
+        "edited": "2026-12-24T21:12:00-05:00"
+      }
+    },
+    {
+      "id": "c0010000000000000000000000000000",
+      "description": "2026-12-24",
+      "content": {
+        "kind": "entry",
+        "date": "2026-12-24",
+        "created": "2026-12-24T21:15:00-05:00",
+        "text": "Deleted for good later",
+        "dialect": "commonmark-0.31.2+strikethrough+tasklist",
+        "tags": [],
+        "attachments": [],
+        "edited": "2026-12-24T21:15:00-05:00"
+      }
+    }
+  ],
+  "files": [
+    {
+      "id": "00000000000000000000000000000002",
+      "description": "a postcard",
+      "name": "Grüße vom See 🏞.txt",
+      "type": "text/plain; charset=utf-8",
+      "size": 20,
+      "sha256": "3a572c2d47ca833b567ff99360bff62f13a99dab6366274da558e7808b00a28a",
+      "replaceable": false
+    },
+    {
+      "id": "80010000000000000000000000000000",
+      "description": "a list",
+      "name": "shopping.txt",
+      "type": "text/plain",
+      "size": 21,
+      "sha256": "a0910fc6057720f856286340de0457c3b1f18affaa4f3ce4bbd050559132c11e",
+      "replaceable": false
+    }
+  ]
+}

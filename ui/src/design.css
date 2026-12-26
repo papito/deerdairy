@@ -1,0 +1,266 @@
+/* Every color and every shared measurement is named here. In light-dark(), the light theme comes first. */
+:root {
+	--system-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", sans-serif;
+	--humanist-font: Seravek, "Gill Sans Nova", Ubuntu, Calibri, "DejaVu Sans", "Noto Sans", sans-serif;
+	--serif-font: ui-serif, "New York", Georgia, "Times New Roman", "Noto Serif", serif;
+	--old-style-font: "Iowan Old Style", "Palatino Linotype", "URW Palladio L", P052, serif;
+	--monospace-font: ui-monospace, SFMono-Regular, "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+
+	--font: var(--system-font);
+	--text-size: 15px;
+	--small-size: 13px;
+	--title-size: round(var(--text-size) * 1.69, 1px);
+	--dialog-title-size: round(var(--text-size) * 1.3, 1px);
+
+	--writing-font: var(--system-font);
+	--writing-size: 19px;
+	--writing-line-height: 1.6;
+	--writing-width: 89ch;
+	/* Each level is 1.3 times the one below. */
+	--heading-1-size: round(var(--writing-size) * 1.69, 1px);
+	--heading-2-size: round(var(--writing-size) * 1.3, 1px);
+	--heading-3-size: var(--writing-size);
+
+	--unit: 3px;
+	--sidebar-width: 296px;
+	--entry-gap: 24px;
+	--page-margin: min(40px, 7vw);
+	--corner: 14px;
+
+	color-scheme: light dark;
+	--page: light-dark(#f3f3f5, #0f0f11);
+	--paper: light-dark(#ffffff, #18181b);
+	--ink: light-dark(#1c1c1f, #ededf0);
+	--ink-soft: light-dark(#55555e, #b0b0b9);
+	--ink-faint: light-dark(#65656d, #9696a0);
+	--line: light-dark(#dfdfe4, #303036);
+	--field: light-dark(#878790, #7c7c86);
+	--accent: light-dark(#1d5fc4, #84b3f6);
+	--accent-hover: light-dark(#1c56ad, #92baf5);
+	--accent-ink: light-dark(#ffffff, #0b1a30);
+	--accent-soft: light-dark(#e2eaf7, #262c38);
+	--danger: light-dark(#b3261e, #f28b82);
+	--danger-soft: light-dark(#f6e3e2, #342728);
+	--hover: light-dark(#e9e9eb, #242427);
+	--button: light-dark(#ffffff, #2e2e34);
+	--button-hover: light-dark(#e9e9eb, #3a3a41);
+	--found: light-dark(#ffe9a3, #5d4a00);
+	--scrim: light-dark(rgb(20 20 30 / 0.3), rgb(0 0 0 / 0.55));
+
+	--tag-red: light-dark(#d0453a, #ef7067);
+	--tag-orange: light-dark(#d1681e, #f0964b);
+	--tag-yellow: light-dark(#a87f00, #e0b93b);
+	--tag-lime: light-dark(#65921d, #a3c957);
+	--tag-green: light-dark(#2d975b, #5cc68a);
+	--tag-teal: light-dark(#1a9494, #4cc5c2);
+	--tag-sky: light-dark(#2e8bd1, #62b4ee);
+	--tag-blue: light-dark(#3f6fd8, #7ea2f6);
+	--tag-indigo: light-dark(#6558d3, #a09bf7);
+	--tag-purple: light-dark(#9a4fc4, #c18df0);
+	--tag-pink: light-dark(#d4478c, #f07fb5);
+	--tag-brown: light-dark(#96694a, #c89b78);
+
+	/* --tag is the color of one tag, from data-color. */
+	--tag: var(--ink-faint);
+
+	--shadow-near: light-dark(rgb(20 20 30 / 0.1), rgb(0 0 0 / 0.45));
+	--shadow-edge: light-dark(rgb(20 20 30 / 0.06), rgb(0 0 0 / 0.27));
+	--shadow-far: light-dark(rgb(20 20 30 / 0.16), rgb(0 0 0 / 0.72));
+	--shadow: 0 1px 2px var(--shadow-near), 0 0 0 1px var(--shadow-edge);
+	--shadow-raised: 0 10px 30px var(--shadow-far), 0 1px 3px var(--shadow-near);
+}
+
+/* The writer's choices, which are known only while the journal is open. */
+:root[data-interface-font="humanist"] {
+	--font: var(--humanist-font);
+}
+
+:root[data-interface-font="serif"] {
+	--font: var(--serif-font);
+}
+
+:root[data-interface-font="old-style"] {
+	--font: var(--old-style-font);
+}
+
+:root[data-interface-font="monospace"] {
+	--font: var(--monospace-font);
+}
+
+:root[data-writing-font="humanist"] {
+	--writing-font: var(--humanist-font);
+}
+
+:root[data-writing-font="serif"] {
+	--writing-font: var(--serif-font);
+}
+
+:root[data-writing-font="old-style"] {
+	--writing-font: var(--old-style-font);
+}
+
+:root[data-writing-font="monospace"] {
+	--writing-font: var(--monospace-font);
+}
+
+:root[data-interface-text-size="small"] {
+	--text-size: 14px;
+	--small-size: 12px;
+}
+
+:root[data-interface-text-size="large"] {
+	--text-size: 17px;
+	--small-size: 15px;
+	--sidebar-width: 320px;
+}
+
+:root[data-interface-text-size="very large"] {
+	--text-size: 20px;
+	--small-size: 17px;
+	--sidebar-width: 360px;
+}
+
+:root[data-writing-text-size="small"] {
+	--writing-size: 17px;
+}
+
+:root[data-writing-text-size="large"] {
+	--writing-size: 22px;
+}
+
+:root[data-writing-text-size="very large"] {
+	--writing-size: 26px;
+}
+
+[data-color="red"] {
+	--tag: var(--tag-red);
+}
+
+[data-color="orange"] {
+	--tag: var(--tag-orange);
+}
+
+[data-color="yellow"] {
+	--tag: var(--tag-yellow);
+}
+
+[data-color="lime"] {
+	--tag: var(--tag-lime);
+}
+
+[data-color="green"] {
+	--tag: var(--tag-green);
+}
+
+[data-color="teal"] {
+	--tag: var(--tag-teal);
+}
+
+[data-color="sky"] {
+	--tag: var(--tag-sky);
+}
+
+[data-color="blue"] {
+	--tag: var(--tag-blue);
+}
+
+[data-color="indigo"] {
+	--tag: var(--tag-indigo);
+}
+
+[data-color="purple"] {
+	--tag: var(--tag-purple);
+}
+
+[data-color="pink"] {
+	--tag: var(--tag-pink);
+}
+
+[data-color="brown"] {
+	--tag: var(--tag-brown);
+}
+
+:root[data-theme="light"] {
+	color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+	color-scheme: dark;
+}
+
+*,
+::before,
+::after {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	background: var(--page);
+	color: var(--ink);
+	font: var(--text-size) / 1.45 var(--font);
+	overflow-wrap: break-word;
+	-webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+p,
+ul {
+	margin: 0;
+}
+
+ul {
+	padding-inline-start: 1.2em;
+}
+
+h2 {
+	font-size: var(--text-size);
+	font-weight: 650;
+}
+
+button,
+input,
+select {
+	font: inherit;
+	color: inherit;
+}
+
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+ul.plain {
+	padding: 0;
+	list-style: none;
+}
+
+.soft {
+	color: var(--ink-soft);
+}
+
+.screen-reader-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* If the page has a .paper element, only that is printed. */
+@media print {
+	:root,
+	:root[data-theme] {
+		color-scheme: light;
+	}
+
+	body {
+		background: none;
+	}
+
+	body:has(.paper) :not(:has(.paper), .paper, .paper *) {
+		display: none;
+	}
+}

@@ -28,7 +28,7 @@ It runs on macOS, Windows and Linux, with one person, one passphrase and one jou
 - Text is stored as CommonMark 0.31.2 with strikethrough and task lists. Each entry records this dialect as `commonmark-0.31.2+strikethrough+tasklist`.
 - The writer can use headings, bold, italic, strikethrough, links, lists, task lists, quotes, code, divider lines and images. The editor hides the Markdown symbols. Enter starts a paragraph, and Shift+Enter starts a new line.
 - Text the app does not format, such as a Markdown table or HTML, is shown as plain text and kept unchanged. HTML is never run.
-- Links can use only `https`, `http` and `mailto`. Images from the web are never loaded. When web content is pasted, remote images are dropped and links of any other kind become plain text before anything is stored.
+- Links can use only `https`, `http` and `mailto`. Images from the web are never loaded. When web content is pasted, remote images are dropped and links of any other kind become plain text before anything is stored. Pasted or dropped plain text keeps every character and line break, so Markdown symbols in it do not become formatting. When that text has white space at the end of a paragraph or heading, which Markdown would drop, it is stored as character references, such as `&#x20;` for a space. The one exception is text pasted into a heading: a line break at its end is lost, because a heading is a single line. White space typed at the end of a paragraph or heading is not kept when the entry is opened again, and an entry with only white space counts as empty.
 - The first line shown in lists is the first block that has text, without its Markdown symbols.
 - Opening an entry never rewrites it.
 
@@ -108,7 +108,7 @@ Deer Dairy export 2026-12-24/
 - **Content is encrypted:** text, entry dates, tags, and attachments with their names and types.
 - **Damage and tampering are noticed:** the app detects any part that was altered, swapped, removed, or replaced on its own with an older version, and says what is affected.
 - **Nothing readable is left elsewhere:** not in logs, temporary files, the search index, crash reports or the browser's cache. Only an export or a saved attachment is readable.
-- **An open journal is available only to the tabs where it was unlocked.** Other programs, other accounts and websites are refused.
+- **An open journal is available only to the tabs where it was unlocked.** Other programs, other accounts and websites are refused. The one known exception is described under [Port](#port).
 
 ### What is not
 
@@ -129,6 +129,7 @@ Deer Dairy export 2026-12-24/
 - It is a code of 28 characters in seven groups of four, without lookalike characters. It holds 128 random bits and a 12-bit check for typos.
 - It is offered during setup. Skipping it takes a second click on "If I forget my passphrase, my journal is lost for good." It can be made later in settings.
 - The writer can copy, print or save it, with a warning not to keep it on the same computer. They type one group back before setup finishes. The app cannot show it again.
+- A new key works only once the journal is created with it, or once it is added to the journal. The app, the printed page and the saved file say so. A writer who has copied, printed, saved or written down the key and leaves before that is told that it will never work.
 - Using it requires setting a new passphrase. If the journal is damaged, it first opens for reading and repair, and the new passphrase follows. The key keeps working, and the app offers to replace it.
 - Settings can check, replace or remove it. Making one later, replacing it and removing it all require the current passphrase, because each re-encrypts the journal.
 - After a passphrase or key changes, the app says that older copies and backups still open with the old one.
@@ -162,16 +163,16 @@ The data folder is `~/Library/Application Support/<bundle ID>` on macOS, `%LOCAL
 
 | Table | Readable | Encrypted |
 |---|---|---|
-| `records` | Random 16-byte identifier | Version number and content, as JSON: an entry, tag, past version, attachment details, the settings kept in the journal, or the list of expected backups with their keys |
+| `records` | Random 16-byte identifier | Version number and content, as JSON: an entry, tag, past version, attachment details, the settings kept in the journal, the list of expected backups, or the keys of older copies |
 | `groups` | Number from 0 to 255 | Version number, and the identifier, record version and short description of every record whose identifier starts with that byte |
-| `top` | Nothing | Version number, the version of every group, the content version with the oldest app version that can open it, the public key made from the recovery key, and a checksum of the key slots |
-| `keys_a`, `keys_b` | Random journal identifier, format version, oldest app version that can open it, salt, Argon2id settings | The master key, locked with the passphrase and, if there is one, with the recovery key |
+| `top` | Nothing | Version number, the version of every group, the time of the writer's last change, and a checksum of the key slots |
+| `keys_a`, `keys_b` | Random journal identifier, format version, oldest app version that can open it, salt, Argon2id settings | The master key, locked with the passphrase and, if there is one, with the recovery key. The content version with the oldest app version that can open it, and the public key made from the recovery key |
 
 - `groups` and `top` form the **protected summary**. Every save writes the record, its group and `top` in one transaction. The short description of an entry is its date, so the app can name what is missing.
 - Entries refer to tags and attachments by identifier.
 - The journal identifier is readable so that the app can tell which backups belong together without opening them. It says nothing about the writer or the content.
-- `keys_a` and `keys_b` are the same and are updated in the same transaction. If one is damaged, the other is used to repair it.
-- SQLite settings: rollback journal, `synchronous=FULL`, `fullfsync=1`, `secure_delete=ON`, `temp_store=MEMORY`, and one connection. The database is one complete file whenever no save is running.
+- `keys_a` and `keys_b` are the same and are updated in the same transaction. If one is damaged, the other is used to repair it. Apart from the time of the writer's last change, they hold everything that could not be rebuilt from the records.
+- SQLite settings: rollback journal, `synchronous=EXTRA`, `fullfsync=1`, `secure_delete=ON`, `temp_store=MEMORY`, and one connection. The database is one complete file whenever no save is running.
 
 ### Keys and ciphers
 
@@ -187,14 +188,14 @@ All but Argon2id come from Go's standard library.
 - A random master key encrypts everything. The passphrase and the recovery key each unlock it.
 - The passphrase is normalized (Unicode NFC) first. Argon2id settings below the fixed minimum or above a safe limit are refused.
 - Each encrypted piece is authenticated together with its kind and identifier, so it is refused if it is moved anywhere else.
-- Changing the passphrase or recovery key makes a new master key and re-encrypts every record in one transaction. The journal holds a public key made from the recovery key, so this works without the recovery key itself. See [ADR 0002](adr/0002-changing-a-secret-re-encrypts-the-journal.md).
+- Changing the passphrase or recovery key makes a new master key and re-encrypts every record in one transaction. Nothing encrypted with the old keys stays in the database file, not even in unused space. The journal holds a public key made from the recovery key, so this works without the recovery key itself. See [ADR 0002](adr/0002-changing-a-secret-re-encrypts-the-journal.md).
 - The keys of the journal's own older backups are kept, encrypted, for as long as those backups exist, so that repairs can use them.
 
 ### Attachments
 
 - Each attachment is one file with a random name, encrypted with its own random key in 1 MiB pieces. Each piece is authenticated with the attachment's identifier, its position and the number of pieces.
 - The key, original name, type, size and checksum are in an encrypted record.
-- Files are encrypted as they arrive and are never on disk unencrypted. Thumbnails are made in the browser and stored encrypted.
+- Files are encrypted as they arrive and are never on disk unencrypted. Thumbnails are made in the browser and stored as encrypted files of their own. A damaged or missing thumbnail is made again and does not count as damage.
 
 ### Writing safely
 
@@ -217,6 +218,8 @@ The app is designed for 50,000 entries averaging 300 words, with no hard limit. 
 | Search | under 60 ms | 200 ms |
 | Build the search index in the background | 4.3 s, 67 MB | – |
 | Re-encrypt every record | 2.5 s | – |
+
+Saving mostly waits for the disk. If the disk is slow, the speed test lets a save take up to ten times the average time of flushing a new file, even if that is more than 100 ms.
 
 ## Starting, locking and quitting
 
@@ -276,10 +279,10 @@ Locking happens in this order:
 ### Backups
 
 - Backups go to a folder the writer chooses, such as an external drive or a synced folder. Without one, they go to the data folder, with a reminder that this does not protect against losing the computer.
-- The app makes a backup after unlocking if the last one is more than a day old and something changed, before every upgrade, and when asked. It checks each one right away.
+- The app makes a backup after unlocking if the last one is more than a day old and the writer changed something, before every upgrade, and when asked. It checks the database and every newly copied attachment right away, and reads the older attachments in full once a month.
 - It keeps the last 7 daily, 4 weekly and 3 monthly backups. The one made before an upgrade is kept for 30 days in addition.
 - A backup is a copy of the database. All backups in a folder share one set of encrypted attachments, each copied once.
-- Each backup carries the identifier of its journal. The journal remembers which backups should exist and says when one is missing, or when the folder has been unavailable for a week. It never deletes backups of another journal.
+- Each backup carries the identifier of its journal. The journal remembers which backups should exist and says when one is missing, or when the folder has been unavailable for a week. It never deletes backups of another journal, and keeps backups this copy of the journal did not make, such as those found after a restore, for 30 days before the usual rules apply.
 - If the folder is unavailable, daily backups wait. A backup needed for an upgrade goes to the data folder.
 - "Remove from backups too" and the offer shown after changing a passphrase or key both make a new backup, then delete the older ones and any repair copies. The app first says if this removes the way back from an upgrade.
 
@@ -307,19 +310,19 @@ The writer picks a folder and a date, and enters the passphrase or recovery key 
 ### Sessions
 
 1. The app opens `http://127.0.0.1:<port>/#<token>`. The token works once, expires after a minute, and gives a session that is still locked.
-2. The page removes the token from the address and exchanges it for a session secret, kept in `sessionStorage` and sent in the `Authorization` header.
+2. The page removes the token from the address and exchanges it for a session secret, kept in `sessionStorage` and sent in the `Authorization` header. The page also gets a random value, which the server repeats later to prove that it is still the same one. The page keeps this value in `sessionStorage` too, and never sends it.
 3. Unlocking gives the session a second secret, which is needed to read or change the journal. Locking makes the second secret useless. The first still works, so the writer can unlock again in the same tab. Quitting ends both.
 
 - A locked session can only try a passphrase or recovery key, create a journal, restore a backup, or switch to a journal that was set aside. For restoring, it can list folder names and backups, but no other files.
 - Several tabs can be open, each unlocked with the passphrase. Reloading or duplicating an unlocked tab keeps it unlocked. A tab without a session says to open Deer Dairy from its icon.
-- After five wrong tries, each further one waits longer, up to 30 seconds. There is no lockout.
+- After five wrong tries, each further one waits longer, up to 30 seconds. There is no lockout. Each journal has its own count, which is kept when the journal is set aside and when the writer switches back to it. While the app runs, only the correct passphrase or recovery key for that journal resets it.
 
 ### Every request
 
 - `Host` must be exactly `127.0.0.1:<port>`.
 - API and file requests, including `GET`, must have `Sec-Fetch-Site: same-origin`. Go's `http.CrossOriginProtection` is a second layer.
 - There is no CORS and no WebSocket.
-- Visible pages read a stream of events with `fetch` to learn about locking. Hidden pages check once a minute instead, because browsers allow only six connections to one address.
+- Visible pages read a stream of events with `fetch` to learn about locking. Hidden pages check once a minute instead, because browsers allow only six connections to one address. At the start of the stream and in the answer to each check, the server repeats the value that proves who it is. If the value is missing or wrong, the page treats the server as gone. Until the server has proved itself on the current stream or in a check, the page sends nothing that the writer typed.
 - Images load from `/files/<random>`, an address made for one session. It stops working when the journal locks, and never contains the attachment's identifier or name.
 
 ```text
@@ -332,13 +335,14 @@ Referrer-Policy: no-referrer
 Cross-Origin-Resource-Policy: same-origin
 Cross-Origin-Opener-Policy: same-origin
 Permissions-Policy: microphone=(self), camera=(), geolocation=()
+X-DNS-Prefetch-Control: off
 ```
 
 UI files with a hash in their name can be cached. Saved attachments are also sent with `Content-Disposition: attachment` and `Content-Security-Policy: sandbox`.
 
 ### Port
 
-The port is picked at random on first run and then kept, because browsers remember microphone permission per port. If it is taken, the app uses another for that run. On Windows, the app claims it exclusively. Another program could use the port while Deer Dairy is closed, so an open tab that loses the server clears itself and sends the writer to the app's icon.
+The port is picked at random on first run and then kept, because browsers remember microphone permission per port. If it is taken, the app uses another for that run. On Windows, the app claims it exclusively. Another program could use the port while Deer Dairy is closed, so an open tab that loses the server, or gets answers from another program, clears itself and sends the writer to the app's icon. A program run by another account that takes the port while Deer Dairy is closed can also leave a service worker in the browser. That service worker can keep answering at Deer Dairy's address after the app is back. This risk is accepted because keeping the same port lets the browser remember the microphone permission.
 
 ### What the browser may keep
 
@@ -452,7 +456,7 @@ Most tests are integration tests on a real journal in a temporary folder. All of
 - **Damage is noticed:** change, remove, swap and roll back every kind of record, group, key slot and attachment.
 - **Crashes lose nothing saved:** stop the program at each step of saving, merging tags, adding a file, changing the passphrase, upgrading, backing up and repairing. The journal opens in its old or new state, never in between.
 - **Failures are handled:** full disk, no permission, a backup folder that disappears, and damage found together with a waiting upgrade or a forgotten passphrase.
-- **Recovery works:** the recovery key opens the journal after a passphrase change, and old secrets do not open the current journal.
+- **Recovery works:** the recovery key opens the journal after a passphrase change, old secrets do not open the current journal, and nothing encrypted with old keys is left in it.
 - **Backups can be restored,** including on another operating system.
 - **The server refuses strangers:** wrong `Host`, other sites and ports, no session, used and expired tokens, a locked journal.
 - **The UI works** in Chromium, Firefox and WebKit under the real security policy, including pasted HTML with remote images and scripts. Accessibility checks and a test language for untranslated text run too.

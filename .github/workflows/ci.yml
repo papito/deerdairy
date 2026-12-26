@@ -1,0 +1,156 @@
+name: CI
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "*.sum"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.3"
+
+      - name: Install the packages for the Python reader
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r docs/format/requirements.txt
+
+      - name: Test
+        run: PYTHON=python go test -timeout 20m $(go list ./... | grep -v /internal/speed)
+
+      # Runs alone, because other tests would slow it down.
+      - name: Check the speed with a full-size journal
+        run: go test -count=1 -v ./internal/speed
+
+      - name: Test with the race detector
+        if: runner.os == 'Linux'
+        run: go test -race -short ./...
+
+      - name: Lint
+        run: go tool -modfile=golangci-lint.mod golangci-lint run
+
+      - name: Check that a failing test is reported
+        run: |
+          printf 'package securestore\n\nimport "testing"\n\nfunc TestBroken(t *testing.T) { t.Fatal() }\n' > internal/securestore/broken_test.go
+          if out=$(go test -run '^TestBroken$' ./... 2>&1); then echo "$out"; exit 1; fi
+          grep -e '--- FAIL: TestBroken' <<< "$out" || { echo "$out"; exit 1; }
+          rm internal/securestore/broken_test.go
+
+      - name: Check that forbidden imports are refused
+        run: |
+          app=github.com/papito/deerdairy/internal
+          mkdir -p internal/{journal,leaf,stranger,web}
+          echo 'package leaf' > internal/leaf/leaf.go
+          echo 'package web' > internal/web/broken.go
+          for name in disk journal securestore settings; do
+            printf 'package %s\n\nimport _ "%s/leaf"\n' $name $app > internal/$name/broken.go
+          done
+          printf 'package stranger\n\nimport (\n\t_ "database/sql"\n\n\t_ "%s/disk/disktest"\n\t_ "%s/web"\n\t_ "modernc.org/sqlite"\n)\n' $app $app > internal/stranger/broken.go
+          if out=$(go tool -modfile=golangci-lint.mod golangci-lint run 2>&1); then echo "$out"; exit 1; fi
+          for import in {disk,journal,securestore,settings}:$app/leaf stranger:{database/sql,$app/disk/disktest,$app/web,modernc.org/sqlite}; do
+            grep "internal.${import%%:*}.broken.go.* import '${import#*:}' is not allowed" <<< "$out" || { echo "$out"; exit 1; }
+          done
+          rm -r internal/{leaf,stranger} internal/{disk,journal,securestore,settings,web}/broken.go
+
+  ui-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "*.sum"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.0.2
+        with:
+          node-version-file: ui/.node-version
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install the packages without running their scripts
+        run: npm ci
+
+      - name: Check that the committed files are what the build makes
+        run: |
+          npm run build
+          changes=$(git status --porcelain --untracked-files=all --ignored -- dist ../THIRD-PARTY-NOTICES.txt)
+          if [ -n "$changes" ]; then echo "$changes"; git diff -- ../THIRD-PARTY-NOTICES.txt; exit 1; fi
+
+      - name: Check that outdated files are noticed
+        if: runner.os == 'Linux'
+        run: |
+          sed -i 's/"passphrase": "/&New /' messages/en.json
+          touch dist/extra.js
+          git add -f dist/extra.js
+          npm run build
+          changes=$(git status --porcelain --untracked-files=all -- dist)
+          for change in ' M ui/dist/index.html' ' D ui/dist/assets/' '?? ui/dist/assets/' 'AD ui/dist/extra.js'; do
+            grep -F -- "$change" <<< "$changes" || { echo "$changes"; exit 1; }
+          done
+          git reset --hard --quiet
+          git clean --force --quiet dist
+
+  ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+        browser: [chromium, firefox, webkit]
+        shard: [1/1]
+        exclude:
+          - { os: ubuntu-latest, browser: webkit }
+        include:
+          - { os: ubuntu-latest, browser: webkit, shard: 1/2 }
+          - { os: ubuntu-latest, browser: webkit, shard: 2/2 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "*.sum"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.0.2
+        with:
+          node-version-file: ui/.node-version
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install the packages without running their scripts
+        run: npm ci
+
+      - name: Install the browser
+        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ matrix.browser }}
+
+      - name: Test
+        run: npm test -- --project ${{ matrix.browser }} --shard ${{ matrix.shard }}

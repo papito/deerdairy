@@ -32,3 +32,9 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# UI
+/ui/node_modules/
+/ui/.build/
+/ui/messages/en-XA.json
+/ui/src/paraglide/
