@@ -221,6 +221,7 @@ for (const look of looks) {
 			await click(page, m.continue());
 			await click(page, m.key_skip());
 			await click(page, m.key_skip_confirm());
+			await click(page, m.backups_later());
 			await click(page, m.continue());
 			await expectOpen(page);
 			await click(page, m.lock());

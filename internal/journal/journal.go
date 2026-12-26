@@ -22,11 +22,13 @@ type Journal struct {
 	store    *securestore.Store
 	settings atomic.Pointer[Settings]
 
-	mu         sync.Mutex // guards the fields below. Most methods lock it with begin
-	*view                 // nil when the journal is closed
-	sessions   map[sessionKey]*session
-	settingsID securestore.ID // ID{} while no record has the settings
-	unsure     *transaction   // the last save, while it is unknown whether it succeeded
+	mu           sync.Mutex // guards the fields below. Most methods lock it with begin
+	*view                   // nil when the journal is closed
+	sessions     map[sessionKey]*session
+	settingsID   securestore.ID // ID{} while no record has the settings
+	lastBackup   time.Time
+	lastBackupID securestore.ID // ID{} while no record has the last backup
+	unsure       *transaction   // the last save, while it is unknown whether it succeeded
 }
 
 // Create makes a new journal and opens it. It never replaces anything. The recovery key can be nil.
@@ -83,6 +85,9 @@ func (j *Journal) learn(record securestore.Record) error {
 	case settingsKind:
 		j.settingsID = record.ID()
 		return j.readSettings(record)
+	case lastBackupKind:
+		j.lastBackupID = record.ID()
+		return j.readLastBackup(record)
 	case entryKind:
 		found, err := readEntry(record, nil)
 		if err != nil {
@@ -250,6 +255,12 @@ func (j *Journal) CheckSecret(ctx context.Context, secret securestore.Secret) er
 	return j.store.CheckSecret(ctx, secret)
 }
 
+// CopyTo writes a copy of the database to a new file: see [securestore.Store.CopyTo].
+func (j *Journal) CopyTo(ctx context.Context, path string) error { return j.store.CopyTo(ctx, path) }
+
+// CopySecret opens the copies that were made with the journal's current key, or with an older one that it still has.
+func (j *Journal) CopySecret() securestore.CopySecret { return j.store }
+
 // ChangePassphrase needs the current passphrase or the recovery key: see [securestore.Store.ChangePassphrase].
 func (j *Journal) ChangePassphrase(ctx context.Context, current securestore.Secret, passphrase ChosenPassphrase) error {
 	return j.store.ChangePassphrase(ctx, current, passphrase.passphrase)
@@ -269,24 +280,3 @@ func (j *Journal) HasRecoveryKey() bool { return j.store.HasRecoveryKey() }
 
 // LastChange is when the writer last changed something. It is zero if that is unknown because of damage.
 func (j *Journal) LastChange() time.Time { return j.store.LastChange() }
-
-// Damage counts what is damaged. While it is not zero, the journal can only be read.
-type Damage struct {
-	Items, Attachments int
-	// Structure means that something else in the journal's files is damaged.
-	Structure bool
-}
-
-func (j *Journal) Damage() (found Damage) {
-	for _, d := range j.store.Damage() {
-		switch d.Part {
-		case securestore.PartRecord:
-			found.Items++
-		case securestore.PartFile:
-			found.Attachments++
-		default:
-			found.Structure = true
-		}
-	}
-	return found
-}

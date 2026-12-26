@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/papito/deerdairy/internal/backup"
 	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
@@ -174,6 +175,8 @@ func logNumbers(folder string) (numbers []int, err error) {
 // does not show whether its text can contain something private.
 var constant = []error{
 	ErrJournalOpen, ErrLocked, ErrQuitting, ErrRunning, errCrashed, errRunningFile,
+	ErrBackupFolderMissing, ErrBackupFolderNotReadable, ErrBackupFolderNotWritable, backup.ErrDamaged,
+	backup.ErrMissing, backup.ErrUnusable,
 	disk.ErrInUse,
 	journal.ErrInvalidSave, journal.ErrInvalidSettings, journal.ErrNoSuchColor, journal.ErrNotAnEmoji, journal.ErrTagNameTooLong,
 	journal.ErrTagNameUnusable, journal.ErrPassphraseCommon, journal.ErrPassphraseRepeats,

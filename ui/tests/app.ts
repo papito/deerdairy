@@ -163,6 +163,7 @@ export async function createJournal(page: Page) {
 	await click(page, m.continue());
 	await click(page, m.key_skip());
 	await click(page, m.key_skip_confirm());
+	await click(page, m.backups_later());
 	await click(page, m.continue());
 	await expectOpen(page);
 }
@@ -175,6 +176,7 @@ export async function createJournalWithKey(page: Page): Promise<string> {
 	await click(page, m.continue());
 	await typeGroup(page, key);
 	await click(page, m.setup_create());
+	await click(page, m.backups_later());
 	await click(page, m.continue());
 	await expectOpen(page);
 	return key;

@@ -3,6 +3,7 @@ package securestore
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -63,6 +64,14 @@ func TestEveryOperationCanBeCancelledAtAnyMoment(t *testing.T) {
 		})},
 		"changing secrets": {"", with(func(ctx context.Context, store *Store) error {
 			return store.save(ctx, time.Time{}, false, func(tx *Tx) error { return tx.changeMasterKey(newArgon2Settings(), newKey(), sampleKey.publicKey()) })
+		})},
+		"copying": {"", with(func(ctx context.Context, store *Store) error {
+			path := store.path + ".copy"
+			err := store.CopyTo(ctx, path)
+			if _, statErr := os.Stat(path); (statErr == nil) != (err == nil) {
+				t.Errorf("copying: %v, the copy: %v", err, statErr)
+			}
+			return err
 		})},
 	} {
 		t.Run(name, func(t *testing.T) {

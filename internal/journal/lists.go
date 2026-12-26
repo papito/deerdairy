@@ -2,6 +2,7 @@ package journal
 
 import (
 	"cmp"
+	"iter"
 	"slices"
 	"time"
 
@@ -198,4 +199,49 @@ func (j *Journal) Days(from, to Date) (none securestore.Hidden[[]DaySummary], _ 
 		}
 	}
 	return securestore.Hide(days), nil
+}
+
+// TaggedEntry is an entry with the looks of its tags, in the order of Tags.
+type TaggedEntry struct {
+	Entry
+	Looks []Look
+}
+
+// Entries goes through the entries that are outside Recently deleted when it is called, the oldest entry date first. The journal
+// can be used meanwhile: each entry is read when its turn comes, and is left out if it has been deleted by then.
+func (j *Journal) Entries() iter.Seq2[securestore.Hidden[TaggedEntry], error] {
+	return func(yield func(securestore.Hidden[TaggedEntry], error) bool) {
+		var none securestore.Hidden[TaggedEntry]
+		if err := j.begin(); err != nil {
+			yield(none, err)
+			return
+		}
+		live := slices.Clone(j.live)
+		j.mu.Unlock()
+		for _, e := range live {
+			found, isThere, err := j.tagged(e.id)
+			if err != nil {
+				yield(none, err)
+				return
+			}
+			if isThere && !yield(securestore.Hide(found), nil) {
+				return
+			}
+		}
+	}
+}
+
+func (j *Journal) tagged(id securestore.ID) (found TaggedEntry, isThere bool, err error) {
+	if err := j.begin(); err != nil {
+		return found, false, err
+	}
+	defer j.mu.Unlock()
+	if e := j.entries[id]; e == nil || e.isDeleted() {
+		return found, false, nil
+	}
+	found.Entry, err = j.read(id)
+	for _, tag := range found.Tags {
+		found.Looks = append(found.Looks, j.tags[tag].Look)
+	}
+	return found, true, err
 }

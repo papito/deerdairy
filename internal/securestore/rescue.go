@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"iter"
@@ -286,14 +287,9 @@ func varint(data []byte) (number int64, rest []byte) {
 func (s *Store) copyToNewFile(ctx context.Context) (*sql.DB, error) {
 	removeNewFile(s.path)
 	path := s.path + temporarySuffix
-	if err := createEmpty(path); err != nil {
+	if err := s.vacuumInto(ctx, path); err != nil {
 		return nil, err
 	}
-	atStep()
-	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
-		return nil, err
-	}
-	atStep()
 	return openDatabase(path)
 }
 
@@ -311,7 +307,7 @@ func (b *brokenFile) problem() Problem {
 
 // checkUnchanged also returns ErrChangedElsewhere if the disk only failed for a while, for example because of a loose
 // cable. A repair would then lose records that can be read again.
-func (b *brokenFile) checkUnchanged(path string) error {
+func (b *brokenFile) checkUnchanged(ctx context.Context, path string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -326,6 +322,9 @@ func (b *brokenFile) checkUnchanged(path string) error {
 	}
 	readInBlocks(file)
 	for _, start := range b.unreadable {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if _, err := file.ReadAt(make([]byte, blockSize), start); err == nil {
 			return ErrChangedElsewhere
 		}
@@ -335,12 +334,12 @@ func (b *brokenFile) checkUnchanged(path string) error {
 
 // replaceDatabase puts the new file in the place of the broken database, in one step. The commit that finished the
 // repair has flushed it to the disk.
-func (s *Store) replaceDatabase(repaired *sql.DB) error {
+func (s *Store) replaceDatabase(ctx context.Context, repaired *sql.DB) error {
 	if err := repaired.Close(); err != nil {
 		return err
 	}
 	folder := filepath.Dir(s.path)
-	if err := s.broken.checkUnchanged(s.path); err != nil {
+	if err := s.broken.checkUnchanged(ctx, s.path); err != nil {
 		return err
 	}
 	// This file undoes an interrupted save. SQLite would use it on the new database and destroy that. The broken one no
@@ -359,7 +358,7 @@ func (s *Store) replaceDatabase(repaired *sql.DB) error {
 	atStep()
 	db, err := openDatabase(s.path)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrUnsure, err)
 	}
 	_ = s.db.Close()
 	s.db, s.broken = db, nil

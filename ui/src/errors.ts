@@ -26,6 +26,13 @@ const unsureCodes = ["internal", "interrupted", "key_unsure", "passphrase_unsure
 export const isUnsure = (error: unknown) => !(error instanceof ServerError) || unsureCodes.includes(error.code);
 
 const fields: Record<string, string> = {
+	backup_folder_missing: "folder",
+	backup_folder_not_readable: "folder",
+	backup_folder_not_writable: "folder",
+	export_folder_missing: "folder",
+	export_folder_not_writable: "folder",
+	folder_not_absolute: "folder",
+	no_backups: "folder",
 	passphrase_common: "new",
 	passphrase_mismatch: "repeated",
 	passphrase_repeats: "new",
@@ -38,8 +45,18 @@ const fields: Record<string, string> = {
 };
 
 const texts: Record<string, (details: Details) => string> = {
+	backup_folder_missing: m.error_backup_folder_missing,
+	backup_folder_not_readable: m.error_backup_folder_not_readable,
+	backup_folder_not_writable: m.error_backup_folder_not_writable,
+	backup_missing: m.error_backup_missing,
+	backup_not_readable: m.error_backup_not_readable,
+	backup_unusable: m.error_backup_unusable,
+	changed_elsewhere: m.error_changed_elsewhere,
 	damaged: m.error_damaged,
 	disk_full: m.error_disk_full,
+	export_folder_missing: m.error_export_folder_missing,
+	export_folder_not_writable: m.error_export_folder_not_writable,
+	folder_not_absolute: m.error_folder_not_absolute,
 	gone: m.error_gone,
 	image_not_allowed: ({ address = "" }) => m.error_image_not_allowed({ address: shorten(address) }),
 	in_use: m.error_in_use,
@@ -50,6 +67,7 @@ const texts: Record<string, (details: Details) => string> = {
 	link_not_allowed: ({ address = "" }) => m.error_link_not_allowed({ address: shorten(address) }),
 	locked: m.error_locked,
 	newer: m.error_newer,
+	no_backups: m.error_no_backups,
 	no_permission: m.error_no_permission,
 	not_an_emoji: m.error_not_an_emoji,
 	not_found: m.error_not_found,

@@ -19,6 +19,8 @@ type Settings struct {
 	Port     uint16 `json:"port,omitzero"`     // 0 if none was picked yet
 	Language string `json:"language,omitzero"` // of the UI, such as "en". Empty if the writer has not chosen one
 	Theme    Theme  `json:"theme,omitzero"`
+	// BackupFolder is empty if backups stay in the data folder.
+	BackupFolder string `json:"backupFolder,omitzero"`
 }
 
 type Theme string

@@ -69,6 +69,10 @@ func (s *Server) unlock(w http.ResponseWriter, r *http.Request, _ *app.Handle) e
 	}); err != nil {
 		return err
 	}
+	return s.sendUnlocked(w, handle, given)
+}
+
+func (s *Server) sendUnlocked(w http.ResponseWriter, handle *app.Handle, given securestore.Secret) error {
 	var usedKey *securestore.RecoveryKey
 	if key, isKey := given.(securestore.RecoveryKey); isKey {
 		usedKey = &key
@@ -76,9 +80,12 @@ func (s *Server) unlock(w http.ResponseWriter, r *http.Request, _ *app.Handle) e
 	return sendSecret(w, s.sessions.unlock(handle, usedKey))
 }
 
-// trySecret must be used for everything that shows whether a secret is right.
+// trySecret must be used for everything that shows whether a secret of the current journal is right.
 func (s *Server) trySecret(ctx context.Context, given securestore.Secret, use func() error) error {
-	err := s.tries.try(ctx, use)
+	return explainTry(given, s.tries.try(ctx, use))
+}
+
+func explainTry(given securestore.Secret, err error) error {
 	if !errors.Is(err, securestore.ErrWrongSecret) {
 		return err
 	}

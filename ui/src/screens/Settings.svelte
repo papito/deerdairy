@@ -10,7 +10,9 @@
 	import { errorText } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
 	import { type JournalSettings, server, type Theme } from "../server.svelte.ts";
+	import Backups from "./Backups.svelte";
 	import ChangePassphrase from "./ChangePassphrase.svelte";
+	import Export from "./Export.svelte";
 	import Form from "./Form.svelte";
 	import NewRecoveryKey from "./NewRecoveryKey.svelte";
 	import Result from "./Result.svelte";
@@ -18,7 +20,7 @@
 
 	const { onback }: { onback: () => void } = $props();
 
-	let step = $state<"list" | "passphrase" | "new_key" | "key_made" | "check_key" | "key_checked" | "remove_key" | "key_removed">("list");
+	let step = $state<"list" | "passphrase" | "new_key" | "key_made" | "check_key" | "key_checked" | "remove_key" | "key_removed" | "export">("list");
 	const settings = $derived(server.settings);
 	let failure = $state("");
 	/** How the last change of a setting ended. */
@@ -147,6 +149,8 @@
 			<h2>{m.settings_lock_title()}</h2>
 			{@render select("lockAfterMinutes", m.settings_lock(), settings.lockChoices.map((minutes) => ({ value: minutes, text: m.settings_lock_choice({ minutes }) })))}
 
+			<Backups />
+
 			{#if !isDamaged}
 				<h2>{m.passphrase()}</h2>
 				<Button onclick={() => (step = "passphrase")}>{m.passphrase_change()}</Button>
@@ -162,6 +166,8 @@
 					<Button look="danger" onclick={() => (step = "remove_key")}>{m.settings_key_remove()}</Button>
 				{/if}
 			{/if}
+			<h2>{m.export()}</h2>
+			<Button onclick={() => (step = "export")}>{m.export_title()}</Button>
 			<h2>{m.settings_privacy_title()}</h2>
 			<p>{m.settings_privacy_text()}</p>
 		{/if}
@@ -203,6 +209,8 @@
 		</Form>
 		<Button look="quiet" onclick={showList}>{m.back()}</Button>
 	</Screen>
+{:else if step === "export"}
+	<Export onback={showList} />
 {:else}
 	<Result title={m.key_removed_title()} ondone={showList}><p>{m.key_removed_text()}</p></Result>
 {/if}

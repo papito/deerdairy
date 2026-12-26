@@ -34,11 +34,13 @@ var (
 		}
 		defer func() { _ = os.RemoveAll(folder) }()
 		paths := securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
-		j, err := journal.Create(context.Background(), paths, chosen, &recoveryKey, time.Now())
+		created := time.Date(2026, 12, 24, 12, 0, 0, 0, time.Local)
+		j, err := journal.Create(context.Background(), paths, chosen, &recoveryKey, created)
 		if err != nil {
 			return nil, err
 		}
-		if err := j.Close(); err != nil {
+		// Unlocking does not make a backup until the writer has changed something.
+		if err := errors.Join(j.NoteBackup(context.Background(), created), j.Close()); err != nil {
 			return nil, err
 		}
 		return os.ReadFile(paths.Database)
@@ -85,6 +87,7 @@ func inBubble(t *testing.T, test func(t *testing.T, a *testApp)) {
 	must(sampleJournal()) // outside of the bubble, because several tests share it
 	synctest.Test(t, func(t *testing.T) {
 		a := appWithJournal(t)
+		a.at("2026-12-24") // the day of the last backup, because the clock of a bubble starts in 2000
 		go a.WatchTheTime()
 		defer func() {
 			a.Quit(app.ReasonSystem)
@@ -712,6 +715,28 @@ func TestLockingTakesNoLongerThanNeeded(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestStoppableJobLearnsAtOnceThatLockingBegins(t *testing.T) {
+	inBubble(t, func(t *testing.T, a *testApp) {
+		const removal = 800 * time.Millisecond // how long the job takes to remove what it has made
+		h, start, result := a.unlock(), time.Now(), make(chan error, 1)
+		var stoppedAfter time.Duration
+		go func() {
+			result <- h.StoppableJob(t.Context(), func(ctx context.Context, _ *journal.Journal) error {
+				<-ctx.Done()
+				stoppedAfter = time.Since(start)
+				time.Sleep(removal)
+				return context.Cause(ctx)
+			})
+		}()
+		synctest.Wait()
+		a.Lock(app.ReasonLock)
+		took := time.Since(start)
+		if err := <-result; !errors.Is(err, app.ErrLocked) || stoppedAfter != 0 || took != removal {
+			t.Errorf("the job was stopped after %v and returned %v, and locking took %v", stoppedAfter, err, took)
+		}
+	})
 }
 
 // showPage follows the app as a visible page does, and says goodbye some time after it is told to.

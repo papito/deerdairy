@@ -11,11 +11,15 @@ export type State = {
 	journal: JournalState;
 	newPassphraseNeeded?: boolean;
 	lastChange?: string;
-	damage?: { items?: number; attachments?: number; structure?: boolean };
+	/** With a damaged summary, items can also be missing or out of date without being counted. */
+	damage?: { items?: number; attachments?: number; structure?: boolean; summary?: boolean };
+	/** What the damaged items are. The entries are listed by entry date. */
+	damagedItems?: { entries?: string[]; pastVersions?: number; tags?: number; settings?: boolean; lastBackup?: boolean; unknown?: number };
 	problem?: string;
 	needsApp?: string;
 	settings?: "damaged" | "unreadable";
 	setAside?: { folder: string; names: string[] };
+	backupFolder?: string;
 };
 
 export type Secret = { passphrase: string } | { recoveryKey: string };
@@ -38,6 +42,12 @@ export type JournalSettings = {
 /** Without a theme, the page follows the system. */
 export type Theme = "" | "light" | "dark";
 export type Settings = JournalSettings & { theme?: Theme; lockChoices: number[]; hasRecoveryKey: boolean };
+/** Without a folder, backups stay on this computer. The problem is an error code. */
+export type Backups = { folder?: string; last?: string; overdue?: boolean; problem?: string };
+
+export type Backup = { journal: string; made: string };
+/** The newest first. The current journal is missing if there is none, or if it cannot be identified. */
+export type BackupList = { backups: Backup[]; current?: string };
 
 export type Entry = {
 	id: string;
@@ -136,6 +146,8 @@ class Server {
 	covered = $state(true);
 	/** The journal was created in this tab a moment ago. */
 	isNew = $state(false);
+	/** The damage that was repaired in this tab, until the writer has read about it. */
+	repaired = $state.raw<State["damage"]>();
 	notice = $state<Notice>();
 	/** Goes up when what the page shows of the journal may be out of date. */
 	changes = $state(0);
@@ -144,6 +156,10 @@ class Server {
 
 	/** Known while the journal is open. */
 	settings = $state.raw<Settings>();
+	backups = $state.raw<Backups>();
+
+	/** The writer locks the journal to restore a backup. */
+	wantsBackup = false;
 
 	/** What the writer is changing. It is saved before the journal is closed in this page. */
 	writing?: Writing;
@@ -217,6 +233,15 @@ class Server {
 
 	async switchTo(name: string) {
 		await this.#move("/api/switch", { name });
+	}
+
+	async listBackups(folder: string): Promise<BackupList> {
+		return await this.#ask("/api/backups/list", { folder });
+	}
+
+	/** Unlocks the restored journal in this tab. */
+	async restoreBackup(folder: string, backup: Backup, secret: Secret) {
+		await this.#open("/api/restore", { folder, ...backup, ...secret });
 	}
 
 	async suggestPassphrase(): Promise<string> {
@@ -305,6 +330,26 @@ class Server {
 
 	async changeTheme(theme: Theme) {
 		await this.#changeSettings("/api/theme", { theme });
+	}
+
+	async loadBackups() {
+		const secret = this.#second;
+		const backups = await (await this.#send("/api/backups", { method: "GET" })).json();
+		if (secret === this.#second) this.backups = backups;
+	}
+
+	/** An empty path keeps backups on this computer. */
+	async useBackupFolder(folder: string) {
+		await this.#send("/api/backups/folder", { body: { folder } });
+		await this.backUp();
+	}
+
+	async backUp() {
+		try {
+			await this.#send("/api/backups/make");
+		} finally {
+			await this.loadBackups().catch(() => {});
+		}
 	}
 
 	/** The page changes at once, and changes back if the server refuses. */
@@ -427,6 +472,26 @@ class Server {
 		await this.#send("/api/kept/told", { body: { kept, offset: offset() } });
 	}
 
+	/** Returns the path of the new folder. Aborting the signal stops the export, and the server then removes what it has written. */
+	async exportJournal(folder: string, signal: AbortSignal): Promise<string> {
+		return (await this.#ask("/api/export", { folder, offset: offset() }, { keepalive: false, signal })).folder;
+	}
+
+	/** Sets a copy of the damaged journal aside, and then deletes everything that is damaged. */
+	async repair() {
+		await this.#send("/api/repair");
+		this.repaired = this.state.damage;
+		this.#show("starting"); // the next screen can be the same one, but the journal can be changed there
+		await this.refresh();
+	}
+
+	/** Restoring needs a locked journal. */
+	async lockToRestore() {
+		this.wantsBackup = true;
+		await this.lock();
+		this.wantsBackup = false;
+	}
+
 	/** Like quit, this never fails: when the server does not do it, the page either shows why or stays as it was. */
 	async lock() {
 		if (this.writing && !(await this.writing.mayLeave())) return;
@@ -469,7 +534,7 @@ class Server {
 		try {
 			const { secret } = await this.#ask(path, body);
 			this.#keep(this.#first, secret);
-			this.notice = undefined;
+			this.notice = this.repaired = undefined;
 			this.isNew = isNew;
 			this.#attend();
 			await this.refresh();
@@ -698,7 +763,7 @@ class Server {
 	#show(view: View) {
 		if (this.#left) return;
 		if (view !== "open" && this.writing?.stop() === false) this.notice = "text_unsaved";
-		if (view !== "open") this.settings = undefined;
+		if (view !== "open") this.settings = this.backups = undefined;
 		if (this.#newKey && view !== this.view && view !== "open") this.notice = this.isNewKeyUseless ? "key_useless" : "key_unsure";
 		this.view = view;
 		flushSync(); // what was visible must be gone before the page does anything else
