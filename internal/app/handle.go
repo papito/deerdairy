@@ -26,7 +26,7 @@ type Handle struct {
 	stop    context.CancelCauseFunc
 
 	// app.mu guards these.
-	streams, uses counter
+	awaited, uses counter // the pages that locking waits for, and what uses the journal
 	jobs          int
 	active        moment                   // when the writer last did something
 	pages         map[securestore.ID]*page // those that the journal was unlocked in

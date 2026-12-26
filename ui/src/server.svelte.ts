@@ -556,11 +556,12 @@ class Server {
 		if (!signal.aborted) this.#attend();
 	}
 
-	/** While this runs, the server still accepts changes. */
+	/** While this runs, the server still accepts changes. It locks the journal when all pages have said goodbye, or after two seconds. */
 	async #saveLast() {
 		this.writing?.confirmTag?.();
 		this.writing?.hurry(); // an earlier save could take all of this time
 		await Promise.race([this.writing?.finish(), sleep(lastSaveLimit)]);
+		if (this.#second) this.#sayGoodbye();
 	}
 
 	/**
@@ -594,7 +595,10 @@ class Server {
 		throw new ServerError("gone");
 	}
 
-	/** The server still accepts changes until this page ends its stream, but waits at most two seconds for that. */
+	#sayGoodbye() {
+		void this.#send("/api/goodbye", { body: { page: this.#page }, keepalive: true }).catch(() => {});
+	}
+
 	#closeJournal() {
 		this.state = { journal: "locked" };
 		this.#show("locked");
@@ -617,7 +621,7 @@ class Server {
 		this.#show("starting");
 		this.#left = true;
 		this.#attend();
-		void this.#send("/api/goodbye", { body: { page: this.#page }, keepalive: true }).catch(() => {});
+		this.#sayGoodbye();
 	}
 
 	#noteActivity() {

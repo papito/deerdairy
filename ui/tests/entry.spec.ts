@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, allTags, ask, checkScreen, click, createJournal, editor, entries, expect, expectLocked, expectOpen, expectSaved, field, goBack, lock, looks,
+	addEntry, alert, allTags, ask, bring, checkScreen, click, createJournal, editor, entries, expect, expectLocked, expectOpen, expectSaved, field, goBack, lock, looks,
 	openEntry, setVisibility, showAll, startEntry, staysInHistory, storedTexts, tabTo, tagField, test,
 } from "./app.ts";
 
@@ -226,23 +226,6 @@ test("empty lines and blocks are not saved as content", async ({ openTab }) => {
 	expect(await storedTexts(page)).toEqual(["One\n\nTwo\n"]);
 });
 
-type Clipboard = { html?: string; text?: string; picture?: boolean };
-
-/** Pastes or drops as the browser does, but without the real clipboard, which belongs to the person at this computer. */
-const bring = (page: Page, kind: "paste" | "drop", content: Clipboard) =>
-	editor(page).evaluate(async (root, { kind, content }) => {
-		const data = new DataTransfer();
-		if (content.html) data.setData("text/html", content.html);
-		if (content.text) data.setData("text/plain", content.text);
-		if (content.picture) data.items.add(new File(["GIF89a"], "a.gif", { type: "image/gif" }));
-		const { x, y, height } = root.lastElementChild!.getBoundingClientRect();
-		const more = { bubbles: true, cancelable: true };
-		const event = kind === "paste" ? new ClipboardEvent("paste", more) : new DragEvent("drop", { dataTransfer: data, clientX: x + 1, clientY: y + height / 2, ...more });
-		if (kind === "paste") Object.defineProperty(event, "clipboardData", { value: data }); // Firefox ignores it in the constructor
-		root.dispatchEvent(event);
-		if (!event.defaultPrevented) throw new Error("the browser would handle this by itself");
-	}, { kind, content });
-
 /** The text with its line breaks, as the writer sees it. */
 const linesIn = (text: Locator) =>
 	text.evaluate((root) =>
@@ -251,32 +234,66 @@ const linesIn = (text: Locator) =>
 		).join("\n\n"),
 	);
 
-test("text that is pasted without formatting stays exactly as it was", async ({ openTab }) => {
-	const page = await open(openTab);
-	const text = [
-		"5*3*2 = 30 and __init__", "C:\\_new\\*x and \\\\server\\share", "    indented", "\ttab", "two  spaces  ", "# 1", "- 2", "1. 3", "", "", "", "> 4", "+ 5",
-		"<b>6</b> &amp; [7](javascript:x) <me@example.com>", "", "***", "", "```", "\\", "| a | b |", "|---|---|", "[8]: y", "Title", "=====", "[ ] end",
-	].join("\n");
-	await page.keyboard.down("Shift");
-	await bring(page, "paste", { text: text.replace("\n", "\r\n"), html: "<b>formatted</b>" });
-	await page.keyboard.up("Shift");
-	expect(await linesIn(editor(page))).toBe(text);
-	await expectSaved(page);
-	await goBack(page);
-	const shown = entries(page).locator(".text:not(.raw)");
-	await expect(shown).toBeVisible();
-	expect(await linesIn(shown)).toBe(text);
+const plainTexts: Record<string, string> = {
+	"symbols inside words": "  5*3*2 = 30, snake_case_name, __init__, ~~x~~ and C:\\_new\\*x on \\\\server\\share",
+	"lines that look like headings, lists and quotes": "# not a heading\n1. not a list\n- 2\n+ 3\n* 4\n1. 5\n2) 6\n> 7\n[ ] 8\n- [x] 9",
+	"a table": "| a | b |\n|---|---|\n| 1 | 2 |",
+	"brackets that look like links": "[1](https://example.com/) [2](javascript:x) ![3](https://tracker.example/x.png) <me@example.com> [4]\n\n[4]: https://example.com/",
+	"several paragraphs": "Dear Ana,\n\nline one\nline two\n\n\n\nafter three empty lines",
+	"spaces and tabs": "one\n    indented\n\ttab\ntwo  spaces  \nend",
+	"HTML, code and dividers": "<b>x</b> &amp; &lt;\n```\ncode `x`\n```\n***\nTitle\n=====\nend\\",
+};
 
-	await startEntry(page);
-	await page.keyboard.type("Before  after");
-	for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowLeft");
-	await page.keyboard.down("Shift");
-	await bring(page, "paste", { text: "*one*\ntwo" });
-	await page.keyboard.up("Shift");
-	await page.keyboard.type("!");
-	expect(await linesIn(editor(page))).toBe("Before *one*\ntwo! after");
-	await bring(page, "paste", { text: "*three*" });
-	await expect(editor(page).locator("em")).toHaveText("three");
+for (const [name, text] of Object.entries(plainTexts)) {
+	test(`plain text with ${name} keeps every character`, async ({ openTab }) => {
+		const page = await open(openTab);
+		const shown = entries(page).locator(".text:not(.raw)");
+		const ways: Record<string, () => Promise<void>> = {
+			paste: () => bring(page, "paste", { text: text.replaceAll("\n", "\r\n") }),
+			"paste with Shift": async () => {
+				await page.keyboard.down("Shift");
+				await bring(page, "paste", { text, html: "<b>formatted</b>" });
+				await page.keyboard.up("Shift");
+			},
+			"paste from VS Code": () => bring(page, "paste", { text, html: "<div>formatted</div>", code: { mode: "plaintext" } }),
+			drop: () => bring(page, "drop", { text }),
+		};
+		for (const [way, bringText] of Object.entries(ways)) {
+			await bringText();
+			expect(await linesIn(editor(page)), way).toBe(text);
+			await expectSaved(page);
+			await goBack(page);
+			await expect(shown).toHaveCount(1);
+			expect(await linesIn(shown), way).toBe(text);
+			await entries(page).getByRole("button").click();
+			await expect(editor(page)).toBeVisible();
+			expect(await linesIn(editor(page)), way).toBe(text);
+			await click(page, m.entry_delete());
+			await expectOpen(page);
+			await startEntry(page);
+		}
+	});
+}
+
+test("pasted plain text fits into the text around it", async ({ openTab }) => {
+	const page = await open(openTab);
+	for (const [before, text, stored] of [
+		["Before  after", "*one*\ntwo", "Before \\*one\\*\\\ntwo! after\n"],
+		["### Title  end", "*one*\ntwo", "### Title \\*one\\*\n\ntwo! end\n"],
+		["- item  end", "- one\n\ntwo", "- item - one\n\n  two! end\n"],
+		["``` code  end", "*one*\n\n# two", "```\ncode *one*\n\n# two! end\n```\n"],
+	] as const) {
+		await page.keyboard.type(before);
+		for (let i = 0; i < (before.endsWith("after") ? 6 : 4); i++) await page.keyboard.press("ArrowLeft");
+		await page.waitForTimeout(100); // the editor reads the cursor position a moment later
+		await bring(page, "paste", { text });
+		await page.keyboard.type("!");
+		await expectSaved(page);
+		expect(await storedTexts(page)).toEqual([stored]);
+		await click(page, m.entry_delete());
+		await expectOpen(page);
+		await startEntry(page);
+	}
 });
 
 const webPage = `<meta charset="utf-8"><h1 id="session" onclick="x()">Title</h1><script>window.ran = 1</script><style>p { color: red }</style>
@@ -308,13 +325,13 @@ for (const kind of ["paste", "drop"] as const) {
 		await page.keyboard.type(".");
 		await expectSaved(page);
 
-		// The Markdown in a pasted text is formatted, and everything else in it stays readable.
+		// Nothing in plain text is formatted.
 		await goBack(page);
 		await startEntry(page);
 		await bring(page, kind, { text: "# Plain\n\n- *item*\n\n![cat](https://tracker.example/3.png) [bad](javascript:alert(1)) [ref] <b>tag</b> <file:///x>\n\n[ref]: vbscript:x\n\n<div>\nblock</div>" });
 		await expectSaved(page);
-		if (kind === "paste") expect((await storedTexts(page))[0]).toContain("# Plain\n\n- *item*\n\n");
-		for (const visible of ["![cat](https://tracker.example/3.png)", "bad", "<b>tag</b>", "[ref]: vbscript:x", "<div>"]) await expect(editor(page)).toContainText(visible);
+		await expect(editor(page).locator("a, h1, ul, em")).toHaveCount(0);
+		for (const visible of ["# Plain", "- *item*", "![cat](https://tracker.example/3.png)", "[bad](javascript:alert(1))", "<b>tag</b>", "[ref]: vbscript:x", "<div>"]) await expect(editor(page)).toContainText(visible);
 
 		await page.keyboard.press("ControlOrMeta+a");
 		for (const useless of [{ html: '<img src="https://tracker.example/4.png">' }, { picture: true }]) {
@@ -340,13 +357,11 @@ test("text that was copied from an entry comes back with its formatting", async 
 	});
 	expect(copied.text.trim()).toBe("# Title\n\nSome **bold** text");
 	await expectSaved(page);
-	for (const content of [{ text: copied.text }, copied]) {
-		await goBack(page);
-		await startEntry(page);
-		await bring(page, "paste", content);
-		await expectSaved(page);
-	}
-	expect((await storedTexts(page)).map((text) => text.trim())).toEqual(Array(3).fill("# Title\n\nSome **bold** text"));
+	await goBack(page);
+	await startEntry(page);
+	await bring(page, "paste", copied);
+	await expectSaved(page);
+	expect((await storedTexts(page)).map((text) => text.trim())).toEqual(Array(2).fill("# Title\n\nSome **bold** text"));
 });
 
 test("a name that cannot be a tag is explained, and does not hold back the text", async ({ openTab }) => {
@@ -389,8 +404,18 @@ test("a tag name that was typed but not confirmed is added when its field loses 
 	await tagField(page).fill("rea");
 	await page.getByRole("option", { name: "Reading" }).click();
 	await expect(tagsOf(page)).toHaveCount(3);
+	await page.getByRole("button", { name: m.tag_remove({ name: "Garden" }) }).click();
+	await tagField(page).fill("gar");
+	await page.keyboard.press("ArrowDown");
+	await page.keyboard.press("Tab");
+	await expect(tagsOf(page)).toHaveCount(3);
+
+	// After Escape, nothing is added until the writer types again.
 	await tagField(page).fill("Nothing");
 	await page.keyboard.press("Escape");
+	await page.keyboard.press("Tab");
+	await expect(tagField(page)).toHaveValue("Nothing");
+	await tagField(page).focus();
 	await page.keyboard.press("Escape");
 	await expect(tagField(page)).toHaveValue("");
 	await page.keyboard.press("Tab");
@@ -464,6 +489,40 @@ test("a save does not disturb a character that is still being composed", async (
 	});
 	await expectSaved(page);
 	await expect.poll(async () => (await storedTexts(page))[0]).toMatch(/^Today\s+日記\n$/);
+});
+
+test("a link stays a link when the browser changes its text by itself", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	const link = '[some link](https://example.com/ "Title")';
+	await addEntry(page, `Before ${link} after`);
+	await page.reload();
+	await openEntry(page, "Before");
+	await editor(page).evaluate((root) => {
+		const link = root.querySelector("a")!;
+		root.focus();
+		getSelection()!.collapse(link.firstChild, 4);
+		// The new link is unknown to the editor, as after an input method or a spelling correction.
+		link.replaceWith(Object.assign(link.cloneNode(true), { textContent: "some new link" }));
+	});
+	await expectSaved(page);
+	await expect.poll(() => storedTexts(page)).toEqual([`Before ${link.replace("some", "some new")} after\n`]);
+});
+
+test("a link stays a link when an input method composes text in it", async ({ openTab, browserName }) => {
+	test.skip(browserName !== "chromium", "only Chromium lets a test use an input method");
+	const page = await openTab();
+	await createJournal(page);
+	await addEntry(page, "Before [some link](https://example.com/) after");
+	await page.reload();
+	await openEntry(page, "Before");
+	await editor(page).focus();
+	await editor(page).evaluate((root) => getSelection()!.collapse(root.querySelector("a")!.firstChild, 4));
+	const session = await page.context().newCDPSession(page);
+	await session.send("Input.imeSetComposition", { text: "´", selectionStart: 1, selectionEnd: 1 });
+	await page.waitForTimeout(200);
+	await session.send("Input.insertText", { text: "é" });
+	await expect.poll(() => storedTexts(page)).toEqual(["Before [someé link](https://example.com/) after\n"]);
 });
 
 test("a real input method can compose text while the entry is saved", async ({ openTab, browserName }) => {

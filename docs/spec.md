@@ -28,7 +28,7 @@ It runs on macOS, Windows and Linux, with one person, one passphrase and one jou
 - Text is stored as CommonMark 0.31.2 with strikethrough and task lists. Each entry records this dialect as `commonmark-0.31.2+strikethrough+tasklist`.
 - The writer can use headings, bold, italic, strikethrough, links, lists, task lists, quotes, code, divider lines and images. The editor hides the Markdown symbols. Enter starts a paragraph, and Shift+Enter starts a new line.
 - Text the app does not format, such as a Markdown table or HTML, is shown as plain text and kept unchanged. HTML is never run.
-- Links can use only `https`, `http` and `mailto`. Images from the web are never loaded. When web content is pasted, remote images are dropped and links of any other kind become plain text before anything is stored.
+- Links can use only `https`, `http` and `mailto`. Images from the web are never loaded. When web content is pasted, remote images are dropped and links of any other kind become plain text before anything is stored. Pasted or dropped plain text keeps every character and line break, so Markdown symbols in it do not become formatting.
 - The first line shown in lists is the first block that has text, without its Markdown symbols.
 - Opening an entry never rewrites it.
 

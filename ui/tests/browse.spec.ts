@@ -375,6 +375,28 @@ test("Back in the browser does the same as Back in the app, and the browser lear
 	await expect(title(page)).toHaveText("Thursday, December 24, 2026");
 });
 
+test("a second click on Back does not break navigation when the app is the first page of its tab", async ({ openTab, context }) => {
+	const first = await openTab();
+	await createJournal(first);
+	await first.getByRole("main").waitFor();
+	const opened = context.waitForEvent("page");
+	await first.evaluate(() => void open("/", "_blank")); // the copy is unlocked too
+	const page = await opened;
+	await expectOpen(page);
+	expect(await page.evaluate(() => history.length)).toBe(1);
+	await startEntry(page);
+	await page.route("**/api/entries/save", async (route) => {
+		await page.waitForTimeout(500);
+		await route.continue();
+	});
+	await page.keyboard.type("Words");
+	await goBack(page);
+	await goBack(page);
+	await expectOpen(page);
+	await startEntry(page);
+	await expect(editor(page)).toHaveText("");
+});
+
 test("Back in the browser asks before it gives up a new recovery key", async ({ openTab }) => {
 	const page = await openTab();
 	await createJournal(page);

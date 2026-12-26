@@ -6,19 +6,27 @@
 	import { byName } from "../tags.ts";
 	import type { Writing } from "../writing.svelte.ts";
 
-	type Props = { writing: Writing; tags: TagData[]; editable: boolean };
+	type Props = {
+		writing: Writing;
+		tags: TagData[];
+		editable: boolean;
+		/** What the writer was typing here before the entry was loaded again. */
+		started?: string;
+	};
 
-	const { writing, tags, editable }: Props = $props();
+	const { writing, tags, editable, started = "" }: Props = $props();
 
 	const mostChoices = 8;
 	const id = $props.id();
 	const simplify = (name: string) => name.trim().normalize().toLowerCase();
 
 	let input = $state<HTMLInputElement>();
-	let typed = $state("");
+	// svelte-ignore state_referenced_locally
+	let typed = $state(started);
 	let isOpen = $state(false);
 	let active = $state(-1);
 	let isComposing = false; // with an input method
+	let isDismissed = false; // with Escape, until the writer types or uses the arrow keys
 
 	const shown = $derived(writing.tags.flatMap((tagId) => tags.find((tag) => tag.id === tagId) ?? []));
 	const found = $derived(
@@ -40,9 +48,17 @@
 		return () => (writing.confirmTag = undefined);
 	});
 
-	/** Adds what is typed, unless it is unfinished or was just refused. */
+	$effect(() => {
+		if (started) input?.focus();
+	});
+
+	/** What the writer is typing at the moment. */
+	export const current = () => (isLeft() || isDismissed ? "" : typed);
+
+	/** Adds the highlighted choice or what is typed, unless it is unfinished or was just refused. */
 	function confirm() {
-		if (editable && !isComposing && typed.trim() && typed.trim() !== failure?.name) add(same);
+		if (!editable || isComposing || isDismissed || !typed.trim() || typed.trim() === failure?.name) return;
+		add(active < 0 ? same : found[active]);
 	}
 
 	/** If the whole window loses the focus, the field gets it back later. */
@@ -72,11 +88,13 @@
 			const step = event.key === "ArrowDown" ? 1 : -1;
 			active = isOpen && active >= 0 ? (active + step + count) % count : step === 1 ? 0 : count - 1;
 			isOpen = true;
+			isDismissed = false;
 		} else if (event.key === "Enter") {
 			if (active >= 0 && active < found.length) add(found[active]);
 			else if (typed.trim()) add(same);
 		} else if (event.key === "Escape" && (isOpen || typed)) {
 			if (!isOpen) typed = "";
+			isDismissed = true;
 			close();
 		} else return;
 		event.preventDefault();
@@ -112,12 +130,13 @@
 				oninput={() => {
 					isOpen = !!typed;
 					active = -1;
+					isDismissed = false;
 					writing.tagFailure = undefined;
 				}}
 				onkeydown={press}
 				onblur={() => {
-					close();
 					if (isLeft()) confirm();
+					close();
 				}}
 				oncompositionstart={() => (isComposing = true)}
 				oncompositionend={() => {

@@ -692,13 +692,17 @@ func TestLockingTakesNoLongerThanNeeded(t *testing.T) {
 	}
 }
 
-// showPage follows the app as a visible page does, and ends the stream some time after it is told to.
+// showPage follows the app as a visible page does, and says goodbye some time after it is told to.
 func (a *testApp) showPage(h *app.Handle, delay time.Duration) (told []app.Event) {
 	ctx, stop := context.WithCancel(a.t.Context())
 	defer stop()
-	if err := a.Follow(ctx, securestore.NewID(), h, func() {}, func(event app.Event) {
+	id := securestore.NewID()
+	if err := a.Follow(ctx, id, h, func() {}, func(event app.Event) {
 		told = append(told, event)
-		time.AfterFunc(delay, stop)
+		time.AfterFunc(delay, func() {
+			_ = a.Goodbye(id, h) // fails if the page was too slow
+			stop()
+		})
 	}); err != nil {
 		a.t.Error(err)
 	}
@@ -754,7 +758,9 @@ func TestLockingWaitsForAPageThatIsConnectingAgain(t *testing.T) {
 					time.AfterFunc(test.back, func() {
 						ctx, stop := context.WithCancel(t.Context())
 						defer stop()
-						if err := a.Follow(ctx, p.id, h, func() {}, func(app.Event) { time.AfterFunc(500*time.Millisecond, stop) }); err != nil {
+						if err := a.Follow(ctx, p.id, h, func() {}, func(app.Event) {
+							time.AfterFunc(500*time.Millisecond, func() { _ = a.Goodbye(p.id, h); stop() })
+						}); err != nil {
 							t.Error(err)
 						}
 					})
@@ -762,6 +768,50 @@ func TestLockingWaitsForAPageThatIsConnectingAgain(t *testing.T) {
 				a.Lock(app.ReasonLock)
 				if took := time.Since(start); took != test.want {
 					t.Errorf("took %v, want %v", took, test.want)
+				}
+			})
+		})
+	}
+}
+
+func TestLockingWaitsForAPageThatLosesItsConnectionMeanwhile(t *testing.T) {
+	for name, test := range map[string]struct {
+		after time.Duration // from the start of locking until the connection breaks
+		back  bool
+		want  time.Duration
+	}{
+		"at the same moment":     {0, true, 400 * time.Millisecond},
+		"while it saves":         {300 * time.Millisecond, true, 700 * time.Millisecond},
+		"if it never comes back": {0, false, 2 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, a *testApp) {
+				h, id := a.unlock(), securestore.NewID()
+				follow := func(ctx context.Context, tell func(app.Event)) {
+					if err := a.Follow(ctx, id, h, func() {}, tell); err != nil {
+						t.Error(err)
+					}
+				}
+				ctx, breakConnection := context.WithCancel(t.Context())
+				var saved error
+				go func() {
+					follow(ctx, func(app.Event) { time.AfterFunc(test.after, breakConnection) })
+					if !test.back {
+						return
+					}
+					time.Sleep(400 * time.Millisecond)
+					ctx, stop := context.WithCancel(t.Context())
+					defer stop()
+					follow(ctx, func(app.Event) {
+						saved = errors.Join(h.Use(ctx, nothing), a.Goodbye(id, h))
+						stop()
+					})
+				}()
+				synctest.Wait()
+				start := time.Now()
+				a.Lock(app.ReasonLock)
+				if took := time.Since(start); saved != nil || took != test.want {
+					t.Errorf("saving: %v, locking took %v, want %v", saved, took, test.want)
 				}
 			})
 		})

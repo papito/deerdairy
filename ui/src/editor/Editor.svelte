@@ -30,6 +30,9 @@
 	/** The text as it has to be stored. It is the original one, byte for byte, until something is changed. */
 	export const readText = () => editor?.readText() ?? text;
 
+	/** The text with its formatting, for the clipboard. */
+	export const readHTML = () => editor?.readHTML() ?? "";
+
 	/** About as many as the text has. Unlike reading the text, this takes no time. */
 	export const countCharacters = () => editor?.countCharacters() ?? 0;
 

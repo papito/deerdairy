@@ -93,7 +93,9 @@ export class Trail {
 		this.#steps = this.#steps.with(this.#at, { ...this.current, place });
 	}
 
+	/** Does nothing while the browser is still moving through its history, because a second step could lead out of the app, or nowhere. */
 	back() {
+		if (this.#isGoingBack || this.#browserAt !== this.#at) return;
 		this.#isGoingBack = true;
 		history.back();
 	}

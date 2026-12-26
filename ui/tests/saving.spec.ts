@@ -1,11 +1,12 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, allTags, answerOf, type App, ask, breakConnections, click, createJournal, editor, entries, expect, expectGone, expectLocked, expectOpen, expectSaved,
-	goBack, isCovered, lock, makeBreakable, openAddress, openEntry, recordRequests, setVisibility, startEntry, storedTexts, tagField, test, today, unlock,
+	addEntry, alert, allTags, answerOf, type App, ask, breakConnections, bring, click, type Clipboard, createJournal, editor, entries, expect, expectGone, expectLocked,
+	expectOpen, expectSaved, goBack, isCovered, lock, makeBreakable, openAddress, openEntry, recordRequests, setVisibility, startEntry, staysInHistory, storedTexts, tagField, test, today, unlock,
 } from "./app.ts";
 
 const savePath = "**/api/entries/save";
+const diskFull = (route: Route) => route.fulfill({ status: 507, json: { error: "disk_full" } });
 const type = (page: Page, text: string) => page.keyboard.type(text);
 
 /** Two unlocked tabs. */
@@ -150,10 +151,20 @@ for (const [name, end] of [["locks the journal", (other: Page) => lock(other)], 
 		await expectOpen(other);
 		await startEntry(page);
 		await type(page, "Last words.");
-		const endedStreams = async () => (await app.log()).split('route="POST /api/events"').length;
-		const before = await endedStreams();
 		await breakConnections(page, 2);
-		await expect.poll(endedStreams, { intervals: [10] }).toBeGreaterThan(before); // until then, the app cannot know that the page will come back
+		await end(other);
+		if (name === "quits") return expectReopened(app, context, ["Last words.\n"]);
+		await openAfterLock(other);
+		expect(await storedTexts(other)).toEqual(["Last words.\n"]);
+	});
+}
+
+for (const [name, end] of [["locks the journal", (other: Page) => lock(other)], ["quits", (other: Page) => click(other, m.quit())]] as const) {
+	test(`nothing is lost if another tab ${name} and the first attempt at the last save fails`, async ({ openTab, app, context }) => {
+		const [page, other] = await openTwo(openTab);
+		await startEntry(page);
+		await page.route(savePath, (route) => route.abort(), { times: 1 });
+		await type(page, "Last words.");
 		await end(other);
 		if (name === "quits") return expectReopened(app, context, ["Last words.\n"]);
 		await openAfterLock(other);
@@ -295,10 +306,61 @@ test("only one save runs at a time, and the newest text follows", async ({ openT
 });
 
 /** Browsers under test do not all let a page use the clipboard, and it belongs to the person at this computer. */
-const watchClipboard = (page: Page) =>
-	page.evaluate(() => {
-		Object.defineProperty(navigator.clipboard, "writeText", { value: (text: string) => Promise.resolve(void ((window as any).copied = text)) });
-	});
+const watchClipboard = (page: Page, refusesHTML = false) =>
+	page.evaluate((refusesHTML) => {
+		const window = globalThis as any;
+		window.ClipboardItem = class {
+			forms: Record<string, Blob>;
+			constructor(forms: Record<string, Blob>) {
+				this.forms = forms;
+			}
+		};
+		Object.defineProperties(navigator.clipboard, {
+			write: {
+				configurable: true,
+				value: async ([{ forms }]: [{ forms: Record<string, Blob> }]) => {
+					if (refusesHTML) throw new Error("refused by the test");
+					window.copied = { html: await forms["text/html"]!.text(), text: await forms["text/plain"]!.text() };
+				},
+			},
+			writeText: { configurable: true, value: async (text: string) => void (window.copied = { text }) },
+		});
+	}, refusesHTML);
+
+const copied = (page: Page): Promise<Clipboard> => page.evaluate(() => (window as any).copied);
+
+test("a text that was copied because it cannot be saved keeps its formatting in a new entry", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	const text = [
+		"## Heading", "**Bold**, *italic*, ~~old~~ and `code` with [a link](https://example.com/ \"Title\")", "- [ ] open\n- [x] done", "> quote", "- one\n  - two",
+		"### Lower", "1. first\n2. second", "5\\*3\\*2 = 30 and \\_\\_init\\_\\_", "line one\\\nline two", "```\ncode\n```", "***", "The end",
+	].join("\n\n");
+	await addEntry(page, text);
+	await page.reload();
+	await openEntry(page, "Heading");
+	await page.route(savePath, diskFull);
+	await editor(page).focus();
+	await page.keyboard.press("ControlOrMeta+a");
+	await page.keyboard.press("ArrowRight");
+	await type(page, "!");
+	for (const refusesHTML of [true, false]) {
+		await watchClipboard(page, refusesHTML);
+		await alert(page).getByRole("button", { name: m.entry_copy() }).click();
+		await expect(page.getByText(m.entry_copied())).toBeVisible();
+		await expect.poll(async () => !!(await copied(page)).html).toBe(!refusesHTML);
+		expect((await copied(page)).text!.trim()).toBe(`${text}!`);
+	}
+	const content = await copied(page);
+	await goBack(page);
+	await click(page, m.leave_confirm());
+	await expectOpen(page);
+	await page.unroute(savePath);
+	await startEntry(page);
+	await bring(page, "paste", content);
+	await expectSaved(page);
+	expect((await storedTexts(page)).map((text) => text.trim()).sort()).toEqual([`${text}!`, text].sort());
+});
 
 test("a full disk is explained at once, and the text can be copied until there is space again", async ({ openTab }) => {
 	const page = await openTab();
@@ -312,7 +374,7 @@ test("a full disk is explained at once, and the text can be copied until there i
 	await page.context().setOffline(true);
 	await click(page, m.entry_copy());
 	await expect(page.getByText(m.entry_copied())).toBeVisible();
-	expect(await page.evaluate(() => (window as any).copied)).toBe("# Precious words\n");
+	expect((await copied(page)).text).toBe("# Precious words\n");
 	await page.context().setOffline(false);
 
 	await goBack(page);
@@ -417,8 +479,10 @@ test("a writer who goes back at once still learns that the text was kept elsewhe
 	await editor(page).click();
 	await ask(other, "/api/entries/save", { entry: id, session: "f".repeat(32), number: 1, base: (await ask(other, "/api/entries/read", { id })).revision, date: today(), text: "Newer" });
 	await type(page, "Mine");
-	await goBack(page);
-	await expect(alert(page)).toContainText(m.out_of_date_version());
+	await staysInHistory(page, async () => {
+		await goBack(page);
+		await expect(alert(page)).toContainText(m.out_of_date_version());
+	});
 	await goBack(page);
 	await expectOpen(page);
 	await page.reload();
@@ -482,6 +546,25 @@ test("a page that is shown again has the newer version, or says that the entry w
 	await expectOpen(page);
 });
 
+test("an unfinished tag name stays in its field when the page shows a newer version", async ({ openTab }) => {
+	const [page, other] = await openTwo(openTab);
+	const id = await addEntry(page, "Original");
+	await page.reload();
+	await openEntry(page, "Original");
+	await tagField(page).pressSequentially("Fam");
+	await setVisibility(page, "hidden");
+	const { revision } = await ask(other, "/api/entries/read", { id });
+	await ask(other, "/api/entries/save", { entry: id, session: "f".repeat(32), number: 1, base: revision, date: today(), text: "Newer" });
+	await setVisibility(page, "visible");
+	await expect(editor(page)).toHaveText("Newer");
+	await expect(tagField(page)).toBeFocused();
+	await page.keyboard.type("ily");
+	await page.keyboard.press("Tab");
+	await expectSaved(page);
+	expect((await allTags(page)).tags.map(({ name, entries }) => [name, entries])).toEqual([["Family", 1]]);
+	expect(await storedTexts(page)).toEqual(["Newer"]);
+});
+
 test("an emptied entry goes to Recently deleted, and comes back when the writer goes on", async ({ openTab }) => {
 	const page = await openTab();
 	await createJournal(page);
@@ -531,8 +614,6 @@ test("a page that learns of the lock while all connections break does not stay b
 	await setVisibility(page, "hidden");
 	await expectLocked(page);
 });
-
-const diskFull = (route: Route) => route.fulfill({ status: 507, json: { error: "disk_full" } });
 
 /** Fails if something on the page covers the cursor, or if the cursor is outside the window. */
 const expectCursorVisible = (page: Page) =>

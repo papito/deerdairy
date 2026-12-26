@@ -22,7 +22,7 @@
 
 	const { id, date, back, tags, withDeleted, onleave }: Props = $props();
 
-	let opened = $state.raw<{ entry: Pick<Entry, "date"> & Partial<Entry>; inText: boolean; news?: string }>();
+	let opened = $state.raw<{ entry: Pick<Entry, "date"> & Partial<Entry>; inText: boolean; startedTag?: string; news?: string }>();
 	let failure = $state("");
 
 	onMount(() => {
@@ -47,7 +47,7 @@
 	</div>
 {:else if opened}
 	{#key opened}
-		<Session {...opened} {back} {tags} {withDeleted} {onleave} onopen={open} onnewer={(entry, inText) => (opened = { entry, inText })} />
+		<Session {...opened} {back} {tags} {withDeleted} {onleave} onopen={open} onnewer={(entry, inText, startedTag) => (opened = { entry, inText, startedTag })} />
 	{/key}
 {/if}
 

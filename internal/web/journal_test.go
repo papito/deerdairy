@@ -72,7 +72,7 @@ func (s *server) expectOpen(secret secret) {
 // stream is an answer with events. The page stays visible until it is closed.
 type stream struct {
 	lines <-chan string // is closed when the stream ends
-	close func()
+	close func()        // says goodbye too
 }
 
 // proven is an answer that only this server can give.
@@ -83,13 +83,17 @@ func newPage() string { return fmt.Sprintf(`{"page":%q}`, securestore.NewID()) }
 func (s *server) follow(secret secret) *stream {
 	s.t.Helper()
 	ctx, stop := context.WithCancel(s.t.Context())
-	request, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/api/events", s.port), strings.NewReader(newPage()))
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	request.Header = http.Header{"Sec-Fetch-Site": {"same-origin"}, "Authorization": {"Bearer " + secret.Reveal()}, "Content-Type": {"application/json"}}
 	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
-	response, err := client.Do(request)
+	page := newPage()
+	post := func(path string) (*http.Response, error) {
+		request, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d%s", s.port, path), strings.NewReader(page))
+		if err != nil {
+			return nil, err
+		}
+		request.Header = http.Header{"Sec-Fetch-Site": {"same-origin"}, "Authorization": {"Bearer " + secret.Reveal()}, "Content-Type": {"application/json"}}
+		return client.Do(request)
+	}
+	response, err := post("/api/events")
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -106,7 +110,12 @@ func (s *server) follow(secret secret) *stream {
 		}
 	}()
 	s.t.Cleanup(stop)
-	followed := &stream{lines, stop}
+	followed := &stream{lines, func() {
+		if response, err := post("/api/goodbye"); err == nil { // the app can be gone already
+			_ = response.Body.Close()
+		}
+		stop()
+	}}
 	if got := followed.next(s.t); got != fmt.Sprintf(`{"event":"accepted",%s`, s.proven()[1:]) {
 		s.t.Fatalf("got %s", got)
 	}

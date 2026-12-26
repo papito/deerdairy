@@ -123,6 +123,11 @@ const link = linkSchema.extendSchema((prev) => (ctx) => ({
 				return isAllowedAddress(href) && { href, title: dom.getAttribute("title") };
 			},
 		},
+		{
+			// The editor shows links like this. It reads them again when the browser changes their text by itself.
+			tag: "a[data-href]",
+			getAttrs: ({ dataset: { href, title = null } }) => isAllowedAddress(href!) && { href, title },
+		},
 	],
 	toDOM: ({ attrs }) => ["a", { href: attrs.href, title: attrs.title, target: "_blank", rel: "noopener noreferrer" }, 0],
 }));

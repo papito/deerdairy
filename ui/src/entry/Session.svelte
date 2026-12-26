@@ -19,6 +19,8 @@
 		entry: Pick<Entry, "date"> & Partial<Entry>;
 		/** Starts with the cursor in the text. */
 		inText: boolean;
+		/** The name of a tag that the writer was typing. */
+		startedTag?: string;
 		/** What has just happened to the entry. */
 		news?: string;
 		back?: string;
@@ -28,14 +30,15 @@
 		/** Opens another entry instead, or this one again. */
 		onopen: (id: string, news?: string) => void;
 		/** The entry was changed elsewhere while this page was hidden, and nothing is unsaved here. */
-		onnewer: (entry: Entry, inText: boolean) => void;
+		onnewer: (entry: Entry, inText: boolean, startedTag: string) => void;
 	};
 
-	const { entry, inText, news, back, tags, withDeleted, onleave, onopen, onnewer }: Props = $props();
+	const { entry, inText, startedTag, news, back, tags, withDeleted, onleave, onopen, onnewer }: Props = $props();
 
 	let editor: Editor;
 	let page: HTMLElement;
 	let title: HTMLElement;
+	let tagField: TagField;
 	let copied = $state("");
 	let isGone = $state(false); // deleted in another tab
 	// svelte-ignore state_referenced_locally
@@ -57,7 +60,7 @@
 
 	onMount(() => {
 		server.writing = writing;
-		if (!inText) title.focus();
+		if (!inText && !startedTag) title.focus();
 		return () => {
 			writing.stop();
 			if (server.writing === writing) server.writing = undefined;
@@ -90,7 +93,7 @@
 			const now = await server.readEntry(writing.id);
 			if (!writing.isSaved) return;
 			if (now.deleted) leaveDeleted();
-			else if (now.revision !== writing.revision) onnewer(now, page.querySelector(".text")!.contains(document.activeElement));
+			else if (now.revision !== writing.revision) onnewer(now, page.querySelector(".text")!.contains(document.activeElement), tagField.current());
 		} catch (error) {
 			if (writing.isSaved && error instanceof ServerError && error.code === "gone") leaveDeleted();
 		}
@@ -103,12 +106,19 @@
 
 	async function copy() {
 		copied = "";
+		const text = editor.readText();
 		try {
-			await navigator.clipboard.writeText(editor.readText());
+			await copyFormatted(text).catch(() => navigator.clipboard.writeText(text));
 			copied = m.entry_copied();
 		} catch {
 			copied = m.entry_not_copied();
 		}
+	}
+
+	/** The editor reads the formatting only from HTML. */
+	async function copyFormatted(text: string) {
+		const forms = Object.entries({ "text/html": editor.readHTML(), "text/plain": text });
+		await navigator.clipboard.write([new ClipboardItem(Object.fromEntries(forms.map(([type, content]) => [type, new Blob([content], { type })])))]);
 	}
 
 	function openInstead() {
@@ -195,7 +205,7 @@
 			<EntryDate date={writing.date} {editable} onchange={(date) => writing.changeDate(date)} />
 		</h1>
 		{#if written !== writing.date}<p class="soft">{m.entry_written({ date: day(written) })}</p>{/if}
-		<TagField {writing} tags={[...tags.values()]} {editable} />
+		<TagField {writing} tags={[...tags.values()]} {editable} started={startedTag} bind:this={tagField!} />
 	</header>
 
 	<Editor

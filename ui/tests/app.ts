@@ -271,6 +271,24 @@ export const tagField = (page: Page) => page.getByRole("combobox", { name: m.tag
 export const alert = (page: Page) => page.getByRole("alert").filter({ hasText: /\S/ });
 export const expectSaved = (page: Page) => expect(page.getByText(m.entry_saved(), { exact: true })).toBeVisible();
 
+export type Clipboard = { html?: string; text?: string; picture?: boolean; code?: { mode: string } };
+
+/** Pastes or drops as the browser does, but without the real clipboard, which belongs to the person at this computer. */
+export const bring = (page: Page, kind: "paste" | "drop", content: Clipboard) =>
+	editor(page).evaluate(async (root, { kind, content }) => {
+		const data = new DataTransfer();
+		if (content.html) data.setData("text/html", content.html);
+		if (content.text) data.setData("text/plain", content.text);
+		if (content.code) data.setData("vscode-editor-data", JSON.stringify(content.code));
+		if (content.picture) data.items.add(new File(["GIF89a"], "a.gif", { type: "image/gif" }));
+		const { x, y, height } = root.lastElementChild!.getBoundingClientRect();
+		const more = { bubbles: true, cancelable: true };
+		const event = kind === "paste" ? new ClipboardEvent("paste", more) : new DragEvent("drop", { dataTransfer: data, clientX: x + 1, clientY: y + height / 2, ...more });
+		if (kind === "paste") Object.defineProperty(event, "clipboardData", { value: data }); // Firefox ignores it in the constructor
+		root.dispatchEvent(event);
+		if (!event.defaultPrevented) throw new Error("the browser would handle this by itself");
+	}, { kind, content });
+
 /** The entries that the right side shows. */
 export const entries = (page: Page) => page.getByRole("main").locator("[data-entry]");
 

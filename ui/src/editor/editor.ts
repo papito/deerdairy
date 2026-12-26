@@ -199,28 +199,36 @@ const pastedText = $pasteRule(() => ({
 	run: (slice, { state }) => new Slice(rawToText(slice.content, state.schema), slice.openStart, slice.openEnd),
 }));
 
-/** Text without its formatting, with every character and line break. */
+/** Plain text with every character and line break. Markdown in it is not formatted. */
 function literally(text: string, position: ResolvedPos): Slice {
 	const { schema } = position.doc.type;
-	const paragraphs = text.replace(/\r\n?/g, "\n").split(/(?<=[^\n])\n\n/);
+	const isHeading = position.parent.type.name === "heading"; // which cannot contain a line break
+	const paragraphs = text.replace(/\r\n?/g, "\n").split(isHeading ? "\n" : /(?<=[^\n])\n\n/);
 	return new Slice(Fragment.from(paragraphs.map((lines) => schema.nodes.paragraph!.create(null, linesOf(lines, schema, position.marks())))), 1, 1);
 }
 
 const input = $prose(() => {
-	let isLiteral = false; // from reading the clipboard until its content is inserted
+	let isPlain = false; // the pasted text has no HTML, or the writer is pasting without formatting
 	return new Plugin({
 		props: {
-			transformPastedHTML: preparePasted,
-			clipboardTextParser(text, position, isPlain) {
-				isLiteral = isPlain;
-				return isPlain ? literally(text, position) : (null as unknown as Slice);
+			transformPastedHTML(html) {
+				isPlain = false;
+				return preparePasted(html);
 			},
-			handlePaste(view, _event, slice) {
-				if (isLiteral) view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+			clipboardTextParser(text, position) {
+				isPlain = true;
+				return literally(text, position);
+			},
+			handlePaste(view, { clipboardData }, slice) {
 				// Otherwise, the browser itself would try to paste a picture, or the selected text would be replaced with nothing.
-				const isDone = isLiteral || slice.size === 0;
-				isLiteral = false;
-				return isDone;
+				if (slice.size === 0) return true;
+				const { $from } = view.state.selection;
+				if ($from.parent.type.spec.code) return false;
+				// VS Code adds HTML with its colors even to plain text.
+				const isProse = /"mode":"(plaintext|markdown)"/.test(clipboardData!.getData("vscode-editor-data"));
+				if (!isPlain && !isProse) return false;
+				view.dispatch(view.state.tr.replaceSelection(isPlain ? slice : literally(clipboardData!.getData("text/plain"), $from)).scrollIntoView());
+				return true;
 			},
 			handleDOMEvents: {
 				/** Browsers replace a selected text with elements that have styles of their own, which the security policy forbids. */
@@ -249,6 +257,7 @@ const mouse = $prose(() => new Plugin({
 				const dom = document.createElement("a");
 				dom.setAttribute("role", "link");
 				dom.dataset.href = href;
+				if (title) dom.dataset.title = title;
 				dom.title = title ? `${title}\n${href}` : href;
 				return { dom };
 			},
@@ -309,6 +318,8 @@ export async function createEditor(root: HTMLElement, options: Options) {
 	const run = runnerOf(ctx);
 	return {
 		readText: () => readText(ctx),
+		/** The text with its formatting, as the clipboard gets it when the writer copies in the editor. */
+		readHTML: () => view.serializeForClipboard(new Slice(view.state.doc.content, 0, 0)).dom.innerHTML,
 		countCharacters: () => view.state.doc.content.size,
 		focus: () => view.focus(),
 		run(action: Action) {

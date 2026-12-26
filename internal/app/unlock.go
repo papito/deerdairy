@@ -213,9 +213,9 @@ func (a *App) lock(h *Handle, reason Reason) {
 	}()
 
 	a.mu.Lock()
-	noStreams := h.streams.whenNone()
+	noPages := h.awaited.whenNone()
 	a.mu.Unlock()
-	waitFor(noStreams, pagesLimit)
+	waitFor(noPages, pagesLimit)
 
 	a.mu.Lock()
 	close(h.ended)
