@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -40,17 +42,22 @@ type App struct {
 	lastTick moment
 
 	stoppable counter // what quitting waits for, because it removes its files when it is stopped
+
+	repairing sync.Mutex // is locked during a repair
 }
 
 // Now returns the time on the wall clock.
 func (a *App) Now() time.Time { return a.now() }
 
-// Start reads the settings and takes a port. The folder must be claimed. now returns the time on the wall clock.
+// Start reads the settings, takes a port, and removes what a stopped repair or restore has left. The folder must be claimed. now returns the time on the wall clock.
 func Start(folder string, now func() time.Time) (*App, error) {
 	file := settings.Open(folder)
 	listener, err := listen(file)
 	if err != nil {
 		return nil, err
+	}
+	for _, unfinished := range []string{repairingFolder, restoringFolder} {
+		_ = os.RemoveAll(filepath.Join(folder, unfinished))
 	}
 	a := &App{folder: folder, settings: file, listener: listener, now: now, quitting: make(chan struct{})}
 	a.attempts, a.stopAttempts = context.WithCancelCause(context.Background())

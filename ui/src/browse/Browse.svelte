@@ -10,6 +10,7 @@
 	import { m } from "../paraglide/messages.js";
 	import BackupWarning from "../screens/BackupWarning.svelte";
 	import Damage from "../screens/Damage.svelte";
+	import Repaired from "../screens/Repaired.svelte";
 	import Settings from "../screens/Settings.svelte";
 	import { type DeletedTag, server, type Tag } from "../server.svelte.ts";
 	import { byName } from "../tags.ts";
@@ -153,6 +154,7 @@
 				{#if damage}
 					<Damage {damage} />
 				{:else}
+					<Repaired />
 					<KeptTexts onopen={(id) => trail.go({ screen: "entry", id, date: clock.today })} />
 					<BackupWarning onsettings={() => trail.go({ screen: "settings" })} />
 				{/if}

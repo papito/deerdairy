@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/papito/deerdairy/internal/app"
 	"github.com/papito/deerdairy/internal/disk/disktest"
@@ -72,4 +73,29 @@ func TestNoBackupIsRestoredToAFullDisk(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(data, "restoring")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the temporary folder: %v", err)
 	}
+}
+
+func TestNothingIsRepairedOnAFullDisk(t *testing.T) {
+	data := disktest.SmallDisk(t, "4m")
+	c := new(clock)
+	a := &testApp{must(app.Start(data, c.now)), c, t, filepath.Join(data, "journal")}
+	a.addJournal(10)
+	a.damage("one entry")
+	h, before := a.unlock(), a.allFiles()
+	free := disktest.Fill(t, data)
+	err := h.Repair(t.Context())
+	free()
+	if !errors.Is(err, securestore.ErrDiskFull) {
+		t.Errorf("got %v", err)
+	}
+	after := a.allFiles()
+	delete(after, "set-aside")
+	if !mapsEqual(before, after) {
+		t.Errorf("files before: %q, after: %q", namesOf(before), namesOf(after))
+	}
+	if err := h.Repair(t.Context()); err != nil {
+		t.Errorf("with enough space: %v", err)
+	}
+	a.Lock(app.ReasonLock)
+	a.checkAside(a.now().Format(time.DateOnly))
 }

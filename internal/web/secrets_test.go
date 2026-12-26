@@ -404,7 +404,7 @@ func TestDamagedJournalCanOnlyBeRead(t *testing.T) {
 		return err
 	})
 	limited, tab := s.getSecret("/api/unlock", first, keyBody(recoveryKey)), s.getSecret("/api/unlock", first, rightPassphrase)
-	const damage = `"damage":{"items":2,"structure":true}}` // the settings and the last backup
+	const damage = `"damage":{"items":2,"structure":true,"summary":true},"damagedItems":{"settings":true,"lastBackup":true}}`
 	s.expect("GET", "/api/state", limited, "", 200, `{"journal":"open","newPassphraseNeeded":true,`+damage)
 	s.expect("GET", "/api/state", tab, "", 200, `{"journal":"open",`+damage)
 	const refused = `{"error":"damaged"}`

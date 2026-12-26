@@ -140,15 +140,23 @@ func (a *App) checkMove(folder string) error {
 
 // moveAside returns the new folder even if it fails, because the journal may already be there.
 func (a *App) moveAside() (folder string, err error) {
+	folder, err = a.newNameAside()
+	if err != nil {
+		return "", err
+	}
+	return folder, moveFolder(a.journalFolder(), folder)
+}
+
+// newNameAside returns the path of a folder that does not exist yet.
+func (a *App) newNameAside() (folder string, err error) {
 	day := a.now().Format(time.DateOnly)
 	folder = filepath.Join(a.AsideFolder(), day)
 	for number := 2; ; number++ {
 		if _, err := os.Lstat(folder); errors.Is(err, fs.ErrNotExist) {
-			break
+			return folder, nil
 		} else if err != nil {
 			return "", err
 		}
 		folder = filepath.Join(a.AsideFolder(), fmt.Sprintf("%s (%d)", day, number))
 	}
-	return folder, moveFolder(a.journalFolder(), folder)
 }

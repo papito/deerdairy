@@ -280,24 +280,3 @@ func (j *Journal) HasRecoveryKey() bool { return j.store.HasRecoveryKey() }
 
 // LastChange is when the writer last changed something. It is zero if that is unknown because of damage.
 func (j *Journal) LastChange() time.Time { return j.store.LastChange() }
-
-// Damage counts what is damaged. While it is not zero, the journal can only be read.
-type Damage struct {
-	Items, Attachments int
-	// Structure means that something else in the journal's files is damaged.
-	Structure bool
-}
-
-func (j *Journal) Damage() (found Damage) {
-	for _, d := range j.store.Damage() {
-		switch d.Part {
-		case securestore.PartRecord:
-			found.Items++
-		case securestore.PartFile:
-			found.Attachments++
-		default:
-			found.Structure = true
-		}
-	}
-	return found
-}

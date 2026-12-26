@@ -2,6 +2,7 @@ package web
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -524,7 +525,7 @@ func TestWhatASessionWithLimitsCanDo(t *testing.T) {
 			"POST /api/unlock",
 		},
 		// Only a session that needs a new passphrase
-		limitedJournal: {"POST /api/activity", "POST /api/lock", "POST /api/passphrase"},
+		limitedJournal: {"POST /api/activity", "POST /api/lock", "POST /api/passphrase", "POST /api/repair"},
 	} {
 		var got []string
 		for _, route := range routes {
@@ -653,6 +654,10 @@ func TestStateExplainsProblems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	withoutKeySlots := bytes.Clone(sample)
+	for _, page := range []int{2, 3} {
+		copy(withoutKeySlots[page*32768-6:], "damage")
+	}
 	for name, test := range map[string]struct {
 		journal, settings []byte
 		want              string
@@ -660,6 +665,7 @@ func TestStateExplainsProblems(t *testing.T) {
 		"nothing yet":          {nil, nil, `{"journal":"none"}`},
 		"a locked journal":     {sample, nil, `{"journal":"locked"}`},
 		"an unreadable one":    {[]byte("x"), nil, `{"journal":"problem","problem":"unreadable"}`},
+		"without key slots":    {withoutKeySlots, nil, `{"journal":"problem","problem":"key_slots_damaged"}`},
 		"half a journal":       {sample[:len(sample)/2], nil, `{"journal":"problem","problem":"unreadable"}`},
 		"with broken settings": {sample, []byte("{"), `{"journal":"locked","settings":"damaged"}`},
 		"with a chosen backup folder that is missing": {nil, []byte(`{"backupFolder":"/unplugged"}`), `{"journal":"none","backupFolder":"/unplugged"}`},

@@ -8,7 +8,7 @@
 	import Restore from "./Restore.svelte";
 	import Screen from "./Screen.svelte";
 
-	let step = $state<"unlock" | "forgotten" | "restore">("unlock");
+	let step = $state<"unlock" | "forgotten" | "restore">(server.wantsBackup ? "restore" : "unlock");
 	let passphrase = $state("");
 	let recoveryKey = $state("");
 

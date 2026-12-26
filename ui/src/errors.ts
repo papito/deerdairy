@@ -51,6 +51,7 @@ const texts: Record<string, (details: Details) => string> = {
 	backup_missing: m.error_backup_missing,
 	backup_not_readable: m.error_backup_not_readable,
 	backup_unusable: m.error_backup_unusable,
+	changed_elsewhere: m.error_changed_elsewhere,
 	damaged: m.error_damaged,
 	disk_full: m.error_disk_full,
 	export_folder_missing: m.error_export_folder_missing,

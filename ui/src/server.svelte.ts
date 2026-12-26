@@ -11,7 +11,10 @@ export type State = {
 	journal: JournalState;
 	newPassphraseNeeded?: boolean;
 	lastChange?: string;
-	damage?: { items?: number; attachments?: number; structure?: boolean };
+	/** With a damaged summary, items can also be missing or out of date without being counted. */
+	damage?: { items?: number; attachments?: number; structure?: boolean; summary?: boolean };
+	/** What the damaged items are. The entries are listed by entry date. */
+	damagedItems?: { entries?: string[]; pastVersions?: number; tags?: number; settings?: boolean; lastBackup?: boolean; unknown?: number };
 	problem?: string;
 	needsApp?: string;
 	settings?: "damaged" | "unreadable";
@@ -143,6 +146,8 @@ class Server {
 	covered = $state(true);
 	/** The journal was created in this tab a moment ago. */
 	isNew = $state(false);
+	/** The damage that was repaired in this tab, until the writer has read about it. */
+	repaired = $state.raw<State["damage"]>();
 	notice = $state<Notice>();
 	/** Goes up when what the page shows of the journal may be out of date. */
 	changes = $state(0);
@@ -152,6 +157,9 @@ class Server {
 	/** Known while the journal is open. */
 	settings = $state.raw<Settings>();
 	backups = $state.raw<Backups>();
+
+	/** The writer locks the journal to restore a backup. */
+	wantsBackup = false;
 
 	/** What the writer is changing. It is saved before the journal is closed in this page. */
 	writing?: Writing;
@@ -469,6 +477,21 @@ class Server {
 		return (await this.#ask("/api/export", { folder, offset: offset() }, { keepalive: false, signal })).folder;
 	}
 
+	/** Sets a copy of the damaged journal aside, and then deletes everything that is damaged. */
+	async repair() {
+		await this.#send("/api/repair");
+		this.repaired = this.state.damage;
+		this.#show("starting"); // the next screen can be the same one, but the journal can be changed there
+		await this.refresh();
+	}
+
+	/** Restoring needs a locked journal. */
+	async lockToRestore() {
+		this.wantsBackup = true;
+		await this.lock();
+		this.wantsBackup = false;
+	}
+
 	/** Like quit, this never fails: when the server does not do it, the page either shows why or stays as it was. */
 	async lock() {
 		if (this.writing && !(await this.writing.mayLeave())) return;
@@ -511,7 +534,7 @@ class Server {
 		try {
 			const { secret } = await this.#ask(path, body);
 			this.#keep(this.#first, secret);
-			this.notice = undefined;
+			this.notice = this.repaired = undefined;
 			this.isNew = isNew;
 			this.#attend();
 			await this.refresh();

@@ -486,13 +486,44 @@
 	"open_last_change": "Last change before this visit: {date}",
 	"open_last_change_unknown": "The date of the last change is unknown.",
 	"damage_title": "Part of your journal is damaged",
-	"damage_items": [
+	"damage_entries": [
+		{
+			"declarations": ["input month", "input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} entry from {month} is damaged.",
+				"count=other": "{number} entries from {month} are damaged."
+			}
+		}
+	],
+	"damage_past_versions": [
 		{
 			"declarations": ["input number", "local count = number: plural"],
 			"selectors": ["count"],
 			"match": {
-				"count=one": "{number} item is damaged.",
-				"count=other": "{number} items are damaged."
+				"count=one": "{number} past version is damaged.",
+				"count=other": "{number} past versions are damaged."
+			}
+		}
+	],
+	"damage_tags": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} tag is damaged.",
+				"count=other": "{number} tags are damaged."
+			}
+		}
+	],
+	"damage_settings": "Your settings are damaged, so the defaults are used.",
+	"damage_unknown": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} item is damaged so badly that Deer Dairy cannot tell what it was.",
+				"count=other": "{number} items are damaged so badly that Deer Dairy cannot tell what they were."
 			}
 		}
 	],
@@ -507,7 +538,16 @@
 		}
 	],
 	"damage_structure": "Some internal information of your journal is damaged.",
+	"damage_summary": "Deer Dairy cannot rule out that some items are missing or out of date.",
 	"damage_read_only": "You can read your journal, but not change it.",
+	"damage_drop": "Continue without the damaged items",
+	"damage_drop_title": "Continue without the damaged items?",
+	"damage_drop_text": "The damaged items will be deleted from your journal. Everything else stays as it is.",
+	"damage_repair": "Repair your journal",
+	"damage_repair_title": "Repair your journal?",
+	"damage_copy": "Before that, Deer Dairy sets aside a copy of your journal as it is now. You can switch back to it at any time.",
+	"damage_repaired_title": "You can change your journal again",
+	"damage_repaired_text": "A copy from before the repair was set aside. To go back to it, lock your journal, choose “{forgot}” and then “{aside}”.",
 	"damage_passphrase": "You used your recovery key. You can choose a new passphrase after the damage is repaired.",
 
 	"problem_title": "Your journal cannot be opened",
@@ -621,6 +661,7 @@
 	"error_backup_missing": "This backup is no longer there. If it is on an external drive, make sure that the drive is connected.",
 	"error_backup_not_readable": "The new backup could not be read back, so it was not kept. Please try again. If this keeps happening, choose another folder.",
 	"error_backup_unusable": "This backup cannot be opened. It may be damaged, or it may need a newer version of Deer Dairy. Choose another one.",
+	"error_changed_elsewhere": "The files of your journal have changed since you unlocked it. Lock your journal, unlock it and try again.",
 	"error_damaged": "Part of your journal is damaged, so it cannot be changed.",
 	"error_disk_full": "The disk is full. Free up some space and try again.",
 	"error_export_folder_missing": "This folder was not found. Check that it exists and that you pasted its full path.",

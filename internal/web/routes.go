@@ -106,6 +106,7 @@ func (s *Server) routes() []route {
 		{"POST /api/tags/delete-for-good", changeOne(s, (*journal.Journal).DeleteTagForGood)},
 
 		{"POST /api/export", withOpenJournal(s.exportJournal)},
+		{"POST /api/repair", withLimitedJournal(s.repair)},
 	}
 }
 
@@ -150,6 +151,7 @@ type damage struct {
 	Items       int  `json:"items,omitzero"`
 	Attachments int  `json:"attachments,omitzero"`
 	Structure   bool `json:"structure,omitzero"`
+	Summary     bool `json:"summary,omitzero"`
 }
 
 func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
@@ -157,9 +159,10 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 		Journal journalState `json:"journal"`
 
 		// These are for an unlocked session.
-		NewPassphraseNeeded bool      `json:"newPassphraseNeeded,omitzero"`
-		LastChange          time.Time `json:"lastChange,omitzero"` // missing if it is unknown
-		Damage              damage    `json:"damage,omitzero"`
+		NewPassphraseNeeded bool                 `json:"newPassphraseNeeded,omitzero"`
+		LastChange          time.Time            `json:"lastChange,omitzero"` // missing if it is unknown
+		Damage              damage               `json:"damage,omitzero"`
+		DamagedItems        journal.DamagedItems `json:"damagedItems,omitzero"`
 
 		// These are for a locked one.
 		Problem string `json:"problem,omitzero"`
@@ -171,7 +174,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 	}
 	if handle != nil && handle.Open() {
 		err := handle.Use(r.Context(), func(_ context.Context, j *journal.Journal) error {
-			state.LastChange, state.Damage = j.LastChange(), damage(j.Damage())
+			state.LastChange, state.Damage, state.DamagedItems = j.LastChange(), damage(j.Damage()), j.DamagedItems()
 			return nil
 		})
 		if err == nil {

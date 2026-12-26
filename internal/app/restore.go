@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/papito/deerdairy/internal/backup"
-	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
@@ -80,13 +78,11 @@ func (a *App) Restore(ctx context.Context, chosen backup.Backup, secret securest
 }
 
 func (a *App) restore(ctx context.Context, chosen backup.Backup, secret securestore.Secret) error {
-	start, folder := time.Now(), filepath.Join(a.folder, "restoring")
-	if err := os.RemoveAll(folder); err != nil {
-		return securestore.ExplainFileError(err)
-	}
-	defer func() { _ = os.RemoveAll(folder) }()
-	if err := disk.PrivateFolder(folder); err != nil {
-		return securestore.ExplainFileError(err)
+	start := time.Now()
+	folder, remove, err := a.temporaryFolder(restoringFolder)
+	defer remove()
+	if err != nil {
+		return err
 	}
 	if err := backup.Restore(ctx, chosen, secret, pathsIn(folder)); err != nil {
 		return err

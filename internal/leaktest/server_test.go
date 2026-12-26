@@ -171,7 +171,11 @@ func useServer(t *testing.T, folder string) {
 	post("/api/restore", first, chosen+passphrase[1:], http.StatusOK)
 	backupStep = func() {}
 	post("/api/lock", newest(), "", http.StatusNoContent)
+	overwrite(t, filepath.Join(data, "journal", "journal.db"), make([]byte, 4096), func(int64) int64 { return 4 * 32768 }) // the first page of the groups
 	post("/api/unlock", first, passphrase, http.StatusOK)
+	storeStep = func() { awaitSearch(t, folder) }
+	post("/api/repair", newest(), "", http.StatusNoContent)
+	storeStep = func() {}
 
 	for _, secret := range []string{first, newest(), launchToken, recognizable} {
 		for _, site := range []string{"same-origin", "cross-site", recognizable} {

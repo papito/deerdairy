@@ -10,7 +10,9 @@
 
 	const { onback }: { onback: () => void } = $props();
 
-	let folder = $state(server.state.backupFolder ?? "");
+	// Without this step, Svelte would replace what the writer has typed at every change of the state, even if the folder stays the same.
+	const usualFolder = $derived(server.state.backupFolder ?? "");
+	let folder = $derived(usualFolder);
 	let groups = $state.raw<{ title: string; backups: Backup[] }[]>();
 	let chosen = $state.raw<Backup>();
 	let usesKey = $state(false);

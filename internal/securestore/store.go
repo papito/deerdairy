@@ -454,17 +454,21 @@ func copyFile(ctx context.Context, from, to string) error {
 		return err
 	}
 	defer func() { _ = source.Close() }()
-	target, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	return writeNew(ctx, to, source)
+}
+
+func writeNew(ctx context.Context, path string, content io.Reader) error {
+	target, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	atStep()
-	_, err = io.Copy(target, contextReader{ctx, source})
+	_, err = io.Copy(target, contextReader{ctx, content})
 	if err == nil {
 		err = target.Sync()
 	}
 	if err = errors.Join(err, target.Close()); err != nil {
-		removeFile(to)
+		removeFile(path)
 		return err
 	}
 	atStep()
