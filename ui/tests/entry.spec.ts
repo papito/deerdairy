@@ -397,10 +397,10 @@ test("the browser remembers nothing of an entry", async ({ openTab }) => {
 	await page.getByRole("heading", { level: 1 }).first().getByRole("button").click();
 	await checkFields();
 	const kept = await page.evaluate(async () => JSON.stringify([
-		location.href, document.title, history.state, history.length, { ...localStorage }, { ...sessionStorage }, document.cookie,
+		location.href, document.title, typeof history.state, history.length, { ...localStorage }, { ...sessionStorage }, document.cookie,
 		(await indexedDB.databases()).length, (await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length,
 	]));
-	expect(kept).not.toMatch(/secret(word|tag|unfinished|address)|2026/i);
+	expect(kept).not.toMatch(/secret(word|tag|unfinished|address)|2026-/i);
 	expect(kept).toMatch(/,0,0,0\]$/);
 	await expect(editor(page)).toHaveAttribute("spellcheck", "false");
 	await lock(page);

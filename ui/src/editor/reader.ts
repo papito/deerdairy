@@ -6,7 +6,7 @@ import { markdown, withText } from "./markdown.ts";
 const reader = Editor.make().enableView(false).config(withText("")).use(markdown).create();
 
 /** Long texts take milliseconds each, and scrolling must stay smooth while many of them are formatted. */
-const timePerFrame = 8;
+const [leastTime, mostTime] = [8, 50]; // per frame
 
 const waiting = new Map<HTMLElement, string>();
 let isWorking = false;
@@ -24,8 +24,9 @@ async function work() {
 	const { ctx } = await reader;
 	const parse = ctx.get(parserCtx);
 	const serializer = DOMSerializer.fromSchema(ctx.get(schemaCtx));
+	let time = leastTime;
 	while (waiting.size > 0) {
-		const end = performance.now() + timePerFrame;
+		const end = performance.now() + time;
 		const distances = new Map([...waiting.keys()].map((element) => [element, distance(element)]));
 		for (const element of [...waiting.keys()].sort((a, b) => distances.get(a)! - distances.get(b)!)) {
 			const text = waiting.get(element)!;
@@ -36,7 +37,10 @@ async function work() {
 			element.replaceChildren(content);
 			if (performance.now() > end) break;
 		}
+		const start = performance.now();
 		await new Promise(requestAnimationFrame);
+		// Where drawing a frame takes long, a little more work in each one finishes many times sooner.
+		time = Math.min(Math.max(leastTime, (performance.now() - start) / 8), mostTime);
 	}
 	isWorking = false;
 }
