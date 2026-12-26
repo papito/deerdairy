@@ -150,7 +150,10 @@ for (const [name, end] of [["locks the journal", (other: Page) => lock(other)], 
 		await expectOpen(other);
 		await startEntry(page);
 		await type(page, "Last words.");
+		const endedStreams = async () => (await app.log()).split('route="POST /api/events"').length;
+		const before = await endedStreams();
 		await breakConnections(page, 2);
+		await expect.poll(endedStreams, { intervals: [10] }).toBeGreaterThan(before); // until then, the app cannot know that the page will come back
 		await end(other);
 		if (name === "quits") return expectReopened(app, context, ["Last words.\n"]);
 		await openAfterLock(other);
