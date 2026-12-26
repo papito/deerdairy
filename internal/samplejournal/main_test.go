@@ -157,8 +157,12 @@ func TestTheAppUnderstandsTheSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	settings := entries.Settings{
+		LockAfterMinutes: 30, InterfaceFont: "automatic", WritingFont: "serif", InterfaceTextSize: "normal", WritingTextSize: "large",
+		FirstDayOfWeek: "sunday", Shortcuts: true,
+	}
 	want := []string{"2026-12-23, 0 tags, 0 past versions", "2026-12-24, 1 tags, 2 past versions", "2026-12-26, 0 tags, 0 past versions"}
-	if !slices.Equal(found, want) || deleted.Reveal().Total != 2 || len(notTold) != 1 || opened.Settings().LockAfterMinutes != 30 {
+	if !slices.Equal(found, want) || deleted.Reveal().Total != 2 || len(notTold) != 1 || opened.Settings() != settings {
 		t.Errorf("found %q, %d deleted, %d not told yet, %+v", found, deleted.Reveal().Total, len(notTold), opened.Settings())
 	}
 	if live, gone := tags.Reveal().Tags, tags.Reveal().Deleted; len(live) != 1 || live[0].Entries != 1 || len(gone) != 1 || gone[0].Returning != 1 {

@@ -56,6 +56,7 @@ const texts: Record<string, (details: Details) => string> = {
 	passphrase_unsure: m.notice_passphrase_unsure,
 	quitting: m.error_quitting,
 	recovery_key_typo: typoText,
+	settings_unreadable: m.settings_unreadable,
 	tag_name_taken: m.error_tag_name_taken,
 	tag_name_too_long: m.error_tag_name_too_long,
 	tag_name_unusable: m.error_tag_name_unusable,

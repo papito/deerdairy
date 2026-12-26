@@ -13,9 +13,10 @@ const wrongKey = "VT9C-960W-YZZG-D1QQ-NQBC-8KF0-DZ0N";
 async function openSettings(page: Page) {
 	await click(page, m.settings());
 	await expectScreen(page, m.settings());
-	await expect(page.getByRole("combobox")).toBeVisible();
+	await expect(lockTime(page)).toBeVisible();
 }
 
+const lockTime = (page: Page) => page.getByLabel(m.settings_lock());
 const status = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 
 for (const look of looks) {
@@ -87,7 +88,7 @@ for (const look of looks) {
 			await expect(page.getByText(m.settings_privacy_text())).toBeVisible();
 			await checkScreen(page);
 
-			await page.getByRole("combobox").selectOption(m.settings_lock_choice({ minutes: 30 }));
+			await lockTime(page).selectOption(m.settings_lock_choice({ minutes: 30 }));
 			await expect(status(page, m.settings_saved())).toBeVisible();
 
 			await click(page, m.settings_key_make());
@@ -144,8 +145,8 @@ for (const look of looks) {
 			await click(page, m.lock());
 			await unlock(page, newPassphrase);
 			await openSettings(page);
-			await expect(page.getByRole("combobox")).toHaveValue(/^30$|^\d$/);
-			await expect(page.getByRole("combobox").locator("option:checked")).toHaveText(m.settings_lock_choice({ minutes: 30 }));
+			await expect(lockTime(page)).toHaveValue(/^30$|^\d$/);
+			await expect(lockTime(page).locator("option:checked")).toHaveText(m.settings_lock_choice({ minutes: 30 }));
 		});
 
 		test("counts down after too many wrong tries", async ({ openTab }) => {

@@ -6,15 +6,18 @@
 	import { firstDay, lastDay, monthOf, toCalendar } from "../dates.ts";
 	import EntryView from "../entry/EntryView.svelte";
 	import KeptTexts from "../entry/KeptTexts.svelte";
+	import { type PageShortcut, pressedShortcut } from "../keys.ts";
 	import { m } from "../paraglide/messages.js";
 	import Damage from "../screens/Damage.svelte";
 	import Settings from "../screens/Settings.svelte";
-	import { server, type Tag } from "../server.svelte.ts";
+	import { type DeletedTag, server, type Tag } from "../server.svelte.ts";
 	import { byName } from "../tags.ts";
 	import { Trail } from "../trail.svelte.ts";
 	import DayView from "./DayView.svelte";
+	import DeletedView from "./DeletedView.svelte";
 	import ListView from "./ListView.svelte";
 	import { titleOf } from "./places.ts";
+	import Shortcuts from "./Shortcuts.svelte";
 	import Sidebar from "./Sidebar.svelte";
 
 	const trail = new Trail({ screen: "day" });
@@ -24,19 +27,31 @@
 	let main = $state<HTMLElement>();
 	let drawer = $state<HTMLDialogElement>();
 	let tags = $state.raw<Map<string, Tag>>();
+	let deletedTags = $state.raw<DeletedTag[]>();
 	let month = $state(monthOf(clock.today));
+	let isShowingShortcuts = $state(false);
 
 	const place = $derived(trail.current.place);
 	const known = $derived(tags ?? new Map<string, Tag>());
+	const withDeleted = $derived(new Map<string, Tag | DeletedTag>([...known, ...(deletedTags ?? []).map((tag) => [tag.id, tag] as const)]));
 
 	$effect(() => {
 		if (server.covered) return;
 		void server.changes;
 		let isOld = false;
 		server.tags().then((all) => {
-			if (!isOld) tags = new Map(all.sort(byName).map((tag) => [tag.id, tag]));
+			if (isOld) return;
+			tags = new Map(all.tags.sort(byName).map((tag) => [tag.id, tag]));
+			deletedTags = all.deleted;
 		}, () => {}); // the right side explains what is wrong
 		return () => (isOld = true);
+	});
+
+	/** Another tab may have changed the settings. */
+	const loadSettings = () => void server.loadSettings().catch(() => {});
+
+	$effect(() => {
+		if (!server.covered) loadSettings();
 	});
 
 	$effect(() => {
@@ -73,6 +88,26 @@
 		trail.go({ screen: "entry", date: (list.screen === "day" && list.day) || clock.today });
 	}
 
+	function showToday() {
+		month = monthOf(clock.today);
+		openDay(clock.today);
+	}
+
+	const shortcuts: Record<PageShortcut, () => void> = {
+		N: () => void (damage || startEntry()),
+		T: showToday,
+		L: () => void server.lock(),
+		"?": () => (isShowingShortcuts = true),
+	};
+
+	function press(event: KeyboardEvent) {
+		if (!server.settings?.shortcuts || server.covered || trail.screen?.isBusy?.()) return;
+		const pressed = pressedShortcut(event);
+		if (!pressed) return;
+		event.preventDefault(); // the letter must not end up in the new entry
+		shortcuts[pressed]();
+	}
+
 	function openDrawer() {
 		drawer!.showModal();
 		drawer!.focus(); // instead of the button that locks the journal
@@ -84,10 +119,10 @@
 	}
 </script>
 
-<svelte:window onpopstate={({ state }) => trail.follow(state)} />
+<svelte:window onpopstate={({ state }) => trail.follow(state)} onfocus={loadSettings} onkeydown={press} />
 
 {#snippet sidebar(onchoose?: () => void)}
-	<Sidebar {trail} today={clock.today} bind:month {tags} {lastChange} onopen={openDay} onnew={startEntry} {onchoose} />
+	<Sidebar {trail} today={clock.today} bind:month {tags} {lastChange} onopen={openDay} ontoday={showToday} onnew={startEntry} {onchoose} />
 {/snippet}
 
 {#if place.screen === "settings"}
@@ -125,14 +160,18 @@
 						/>
 					{:else if place.screen === "list"}
 						<ListView {place} today={clock.today} {trail} tags={known} bind:this={trail.screen} />
+					{:else if place.screen === "deleted"}
+						<DeletedView {trail} tags={withDeleted} {deletedTags} bind:this={trail.screen} />
 					{:else}
-						<EntryView id={place.id} date={place.date} back={titleOf(trail.previous, known)} tags={known} onleave={() => trail.back()} />
+						<EntryView id={place.id} date={place.date} back={titleOf(trail.previous, known)} tags={known} {withDeleted} onleave={() => trail.back()} />
 					{/if}
 				{/key}
 			</div>
 		</main>
 	</div>
 {/if}
+
+{#if isShowingShortcuts}<Shortcuts onclose={() => (isShowingShortcuts = false)} />{/if}
 
 <style>
 	.browse {

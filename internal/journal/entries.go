@@ -42,6 +42,8 @@ type PastVersion struct {
 	Edited time.Time        `json:"edited"`
 	Kept   time.Time        `json:"kept"`  // when it became a past version
 	Until  time.Time        `json:"until"` // it is kept at least until then
+	// FromOutdatedTab means that this was never the current text of the entry: it became a past version as soon as it was saved.
+	FromOutdatedTab bool `json:"fromOutdatedTab,omitzero"`
 	// NeededTag is a deleted tag that is restored together with the past version, because that has nothing else.
 	NeededTag securestore.ID `json:"neededTag,omitzero"`
 }
@@ -163,7 +165,7 @@ func (j *Journal) PastVersions(id securestore.ID) (none securestore.Hidden[[]Pas
 }
 
 func (v *view) describePastVersion(p *pastVersion) PastVersion {
-	return PastVersion{p.id, v.visible(p.Tags), p.Edited, p.Kept, p.Kept.Add(KeepFor), v.neededTagID(p.bare, p.Tags)}
+	return PastVersion{p.id, v.visible(p.Tags), p.Edited, p.Kept, p.Kept.Add(KeepFor), p.Edited.Equal(p.Kept), v.neededTagID(p.bare, p.Tags)}
 }
 
 func (j *Journal) PastVersion(id securestore.ID) (none securestore.Hidden[PastVersionText], _ error) {

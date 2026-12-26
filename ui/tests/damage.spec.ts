@@ -48,9 +48,37 @@ for (const look of looks) {
 			await checkScreen(page);
 			await goBack(page);
 			await expectOpen(page);
+
+			await entries(page).getByRole("button", { name: "Continued, and finished." }).click();
+			await page.locator("article summary").click();
+			await expect(page.getByText(m.version_from_tab())).toBeVisible();
+			await expect(page.getByRole("button", { name: m.versions_clear() })).toHaveCount(0);
+			await page.locator("article details li").last().getByRole("button").click();
+			const dialog = page.getByRole("dialog");
+			await expect(dialog).toContainText("To be continued");
+			await expect(dialog.getByRole("button")).toHaveText([m.close()]);
+			await checkScreen(page);
+			await page.keyboard.press("Escape");
+			await expect(page.locator("dialog")).toHaveCount(0);
+			await click(page, m.deleted_title());
+			await expect(entries(page)).toHaveCount(2);
+			const changes = page.getByRole("button", { name: new RegExp([m.restore(), m.delete_for_good()].map((name) => name.replace(/[[\]]/g, "\\$&")).join("|")) });
+			await expect(changes).toHaveCount(0);
+			await checkScreen(page);
+			await entries(page).getByRole("button", { name: "In Recently deleted" }).click();
+			await expect(page.getByText(m.entry_deleted())).toBeVisible();
+			await expect(changes).toHaveCount(0);
+			await page.keyboard.press("n");
+			await expect(editor(page)).toHaveText("In Recently deleted");
+
 			await click(page, m.settings());
 			await expect(page.getByText(m.settings_damage())).toBeVisible();
-			await expect(page.getByRole("combobox")).toBeDisabled();
+			for (const setting of await page.locator("select, input").all()) {
+				const label = await setting.evaluate((element: HTMLSelectElement | HTMLInputElement) => element.labels![0]!.textContent.trim());
+				await expect(setting, label).toBeEnabled({ enabled: label === m.settings_theme() });
+			}
+			await page.getByLabel(m.settings_theme()).selectOption(look.theme === "light" ? "dark" : "light");
+			await expect(page.getByText(m.settings_saved(), { exact: true })).toBeVisible();
 			for (const name of [m.passphrase_change(), m.settings_key_replace(), m.settings_key_remove()]) {
 				await expect(page.getByRole("button", { name })).toHaveCount(0);
 			}

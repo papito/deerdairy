@@ -8,6 +8,7 @@ export type Place =
 	| { screen: "list"; from?: string; to?: string; tag?: string }
 	/** Without an identifier, it is a new entry on this date. */
 	| { screen: "entry"; id?: string; date: string }
+	| { screen: "deleted" }
 	| { screen: "settings" };
 
 export type Screen = {
@@ -15,6 +16,8 @@ export type Screen = {
 	remember?: () => void;
 	/** Goes back one of the steps inside the screen, and returns whether there was one. */
 	goBackWithin?: () => boolean;
+	/** Something is unfinished inside the screen, so a shortcut must not leave it. */
+	isBusy?: () => boolean;
 };
 
 type Step = { number: number; place: Place };

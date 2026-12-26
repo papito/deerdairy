@@ -48,7 +48,7 @@
 	}
 
 	async function ask(into?: string) {
-		const [now, other] = (await server.tags()).filter(({ id }) => id === tag.id || id === into).sort(({ id }) => (id === tag.id ? -1 : 1));
+		const [now, other] = (await server.tags()).tags.filter(({ id }) => id === tag.id || id === into).sort(({ id }) => (id === tag.id ? -1 : 1));
 		if (now?.id !== tag.id || (into && !other)) throw new ServerError("gone");
 		question = { now, into: other };
 	}
@@ -83,7 +83,7 @@
 
 {#snippet problems()}
 	{#if failure && !nameFailure && !emojiFailure}<Message kind="warning">{errorText(failure)}</Message>{/if}
-	<p class="soft working" role="status">{isBusy ? m.tag_working() : ""}</p>
+	<p class="soft working" role="status">{isBusy ? m.working() : ""}</p>
 {/snippet}
 
 {#if question}

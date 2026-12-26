@@ -19,7 +19,24 @@ export type State = {
 };
 
 export type Secret = { passphrase: string } | { recoveryKey: string };
-export type Settings = { lockAfterMinutes: number; lockChoices: number[]; hasRecoveryKey: boolean };
+
+export type Font = "automatic" | "humanist" | "serif" | "old-style" | "monospace";
+export type TextSize = "small" | "normal" | "large" | "very large";
+/** The settings in the journal. */
+export type JournalSettings = {
+	lockAfterMinutes: number;
+	interfaceFont: Font;
+	writingFont: Font;
+	interfaceTextSize: TextSize;
+	writingTextSize: TextSize;
+	/** "automatic", or a day such as "monday". */
+	firstDayOfWeek: string;
+	spellChecker: boolean;
+	shortcuts: boolean;
+};
+/** Without a theme, the page follows the system. */
+export type Theme = "" | "light" | "dark";
+export type Settings = JournalSettings & { theme?: Theme; lockChoices: number[]; hasRecoveryKey: boolean };
 
 export type Entry = {
 	id: string;
@@ -29,8 +46,26 @@ export type Entry = {
 	tags?: string[];
 	created: string;
 	writtenOnAnotherDay?: boolean;
-	/** Only in Recently deleted. */
-	deleted?: string;
+} & Partial<InRecentlyDeleted>;
+/** Both are moments. The entry or tag stays at least until the second one. */
+type InRecentlyDeleted = {
+	deleted: string;
+	until: string;
+	/** A deleted tag that is restored together with the entry, because the entry has nothing else. */
+	neededTag?: string;
+};
+export type DeletedEntry = ListedEntry & InRecentlyDeleted;
+export type PastVersion = {
+	id: string;
+	tags: string[];
+	/** When the text was written. */
+	edited: string;
+	/** The version stays at least until then. */
+	until: string;
+	/** The text was written in a tab that was out of date. */
+	fromOutdatedTab?: boolean;
+	/** As in DeletedEntry. */
+	neededTag?: string;
 };
 export type ListedEntry = { id: string; firstLine: string; date: string; tags?: string[] };
 /** Without a limit or a tag, a list is not narrowed by it. Both days are included. */
@@ -43,6 +78,21 @@ export type DaySummary = { date: string; entries: number; tags: string[] };
 export type Look = { name: string; color?: string; emoji?: string };
 /** withNothingElse counts the entries that go to Recently deleted together with the tag. */
 export type Tag = Look & { id: string; entries: number; withNothingElse: number };
+export type DeletedTag = Look & {
+	id: string;
+	deleted: string;
+	until: string;
+	/** How many entries have the tag again once it is restored, and how many of them come back from Recently deleted. */
+	entries: number;
+	returning: number;
+	/** The tag that has the same name now, and takes the place of this one if it is restored. */
+	replacedBy?: string;
+	/** What is deleted for good with the tag. */
+	entriesGone: number;
+	pastVersionsGone: number;
+};
+/** A deleted tag, and the one that takes its place if it is restored. */
+export type TagToRestore = { tag: DeletedTag; replacement?: Tag };
 
 /** Fields that are missing have not changed. */
 export type Save = {
@@ -93,6 +143,9 @@ class Server {
 	/** How many seconds are left before a passphrase or recovery key can be tried again. */
 	wait = $state(0);
 
+	/** Known while the journal is open. */
+	settings = $state.raw<Settings>();
+
 	/** What the writer is changing. It is saved before the journal is closed in this page. */
 	writing?: Writing;
 
@@ -109,6 +162,8 @@ class Server {
 	#moreActivity = false;
 	#unsure = new Set<string>(); // secrets that may have been changed by a request whose outcome is unknown
 	#waitTimer?: number;
+	#settingsQueue: Promise<unknown> = Promise.resolve();
+	#settingsChanges = 0;
 
 	async start() {
 		const token = location.hash.slice(1);
@@ -210,12 +265,42 @@ class Server {
 		await this.#change("key", "/api/recovery-key/remove", { passphrase });
 	}
 
-	async settings(): Promise<Settings> {
-		return await (await this.#send("/api/settings", { method: "GET" })).json();
+	async loadSettings() {
+		const secret = this.#second;
+		let settings: Settings;
+		let changes: number;
+		do {
+			changes = this.#settingsChanges;
+			settings = await (await this.#inTurn(() => this.#send("/api/settings", { method: "GET" }))).json();
+		} while (changes !== this.#settingsChanges);
+		if (secret === this.#second) this.settings = settings;
 	}
 
-	async changeSettings(changed: Pick<Settings, "lockAfterMinutes">) {
-		await this.#send("/api/settings", { body: changed });
+	async changeSettings(changed: Partial<JournalSettings>) {
+		await this.#changeSettings("/api/settings", changed);
+	}
+
+	async changeTheme(theme: Theme) {
+		await this.#changeSettings("/api/theme", { theme });
+	}
+
+	/** The page changes at once, and changes back if the server refuses. */
+	async #changeSettings(path: string, changed: Partial<Settings>) {
+		this.#settingsChanges++;
+		this.settings = { ...this.settings!, ...changed };
+		try {
+			await this.#inTurn(() => this.#send(path, { body: changed }));
+		} catch (error) {
+			await this.loadSettings().catch(() => {});
+			throw error;
+		}
+	}
+
+	/** Requests about settings run one after the other. Otherwise, the first of two quick changes could arrive last. */
+	#inTurn<Result>(request: () => Promise<Result>): Promise<Result> {
+		const answer = this.#settingsQueue.then(request);
+		this.#settingsQueue = answer.catch(() => {});
+		return answer;
 	}
 
 	async readEntry(id: string): Promise<Entry> {
@@ -246,6 +331,36 @@ class Server {
 		await this.#changeJournal("/api/entries/delete", { id });
 	}
 
+	async listDeleted(after?: object): Promise<Page<DeletedEntry>> {
+		return await this.#ask("/api/recently-deleted", { after });
+	}
+
+	async restoreEntry(id: string) {
+		await this.#changeJournal("/api/entries/restore", { id });
+	}
+
+	async deleteEntryForGood(id: string) {
+		await this.#changeJournal("/api/entries/delete-for-good", { id });
+	}
+
+	/** The latest first. */
+	async pastVersions(entry: string): Promise<PastVersion[]> {
+		return await this.#ask("/api/past-versions/list", { id: entry });
+	}
+
+	async readPastVersion(id: string): Promise<PastVersion & { text: string }> {
+		return await this.#ask("/api/past-versions/read", { id });
+	}
+
+	/** What the entry has now becomes a past version. */
+	async restorePastVersion(id: string) {
+		await this.#changeJournal("/api/past-versions/restore", { id });
+	}
+
+	async clearPastVersions(entry: string) {
+		await this.#changeJournal("/api/past-versions/clear", { id: entry });
+	}
+
 	/** An empty color or emoji removes it. */
 	async changeTag(id: string, look: Partial<Look>) {
 		await this.#changeJournal("/api/tags/change", { id, ...look });
@@ -260,8 +375,24 @@ class Server {
 		await this.#changeJournal("/api/tags/delete", { id });
 	}
 
-	async tags(): Promise<Tag[]> {
-		return (await (await this.#send("/api/tags", { method: "GET" })).json()).tags;
+	async restoreTag(id: string) {
+		await this.#changeJournal("/api/tags/restore", { id });
+	}
+
+	async deleteTagForGood(id: string) {
+		await this.#changeJournal("/api/tags/delete-for-good", { id });
+	}
+
+	/** The deleted tags are those in Recently deleted, the latest first. */
+	async tags(): Promise<{ tags: Tag[]; deleted: DeletedTag[] }> {
+		return await (await this.#send("/api/tags", { method: "GET" })).json();
+	}
+
+	/** Gets the newest numbers, so that a question about the tag is right. Returns nothing if the tag is not in Recently deleted anymore. */
+	async findDeletedTag(id: string): Promise<TagToRestore | undefined> {
+		const { tags, deleted } = await this.tags();
+		const tag = deleted.find((tag) => tag.id === id);
+		return tag && { tag, replacement: tags.find(({ id }) => id === tag.replacedBy) };
 	}
 
 	/** Texts from out-of-date tabs that the writer has not been told about yet. */
@@ -374,6 +505,10 @@ class Server {
 		if (this.#second && state.journal !== "open") {
 			this.#keep(this.#first, null);
 			this.#attend();
+		}
+		if (state.journal === "open" && !state.newPassphraseNeeded) {
+			await this.loadSettings().catch(() => {}); // before anything is shown, so that it does not change its look
+			if (secret !== this.#secret) return;
 		}
 		this.state = state;
 		// A damaged journal cannot get a new passphrase before it is repaired.
@@ -532,6 +667,7 @@ class Server {
 	#show(view: View) {
 		if (this.#left) return;
 		if (view !== "open" && this.writing && !this.writing.isSaved) this.notice = "text_unsaved";
+		if (view !== "open") this.settings = undefined;
 		this.view = view;
 		flushSync(); // what was visible must be gone before the page does anything else
 	}

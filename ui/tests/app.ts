@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { test as base, expect, type Locator, type Page } from "@playwright/test";
+import { type APIResponse, test as base, expect, type Locator, type Page, type Route } from "@playwright/test";
 import axe from "axe-core";
 import { m } from "../src/paraglide/messages.js";
 import { overwriteGetLocale, type Locale } from "../src/paraglide/runtime.js";
@@ -233,6 +233,22 @@ export function ask(page: Page, path: string, body: object = {}): Promise<any> {
 	}, [path, body] as const);
 }
 
+type Tag = { id: string; name: string; color?: string; emoji?: string; entries: number };
+export type Tags = { tags: Tag[]; deleted: Tag[] };
+
+export const allTags = (page: Page): Promise<Tags> =>
+	page.evaluate(async () => (await fetch("/api/tags", { headers: { Authorization: `Bearer ${sessionStorage.getItem("journal")}` } })).json());
+
+/** Returns the identifier of a tag that is not deleted. */
+export const tagNamed = async (page: Page, name: string) => (await allTags(page)).tags.find((tag) => tag.name === name)!.id;
+
+/** Lets the server answer a request that the test holds back. Chromium leaves out a header that the server needs. */
+export async function answerOf(route: Route): Promise<APIResponse> {
+	const response = await route.fetch({ headers: { ...route.request().headers(), "sec-fetch-site": "same-origin" } });
+	expect(response.ok()).toBe(true);
+	return response;
+}
+
 let lastId = 0;
 /** Another identifier each time. */
 export const newId = () => (++lastId).toString(16).padStart(32, "0");
@@ -275,7 +291,7 @@ export async function startEntry(page: Page) {
 
 /** Opens the entry with this first line from a day or a list. */
 export async function openEntry(page: Page, firstLine: string) {
-	await page.getByRole("button", { name: firstLine }).click();
+	await entries(page).getByRole("button", { name: firstLine }).first().click();
 	await expect(editor(page)).toBeVisible();
 }
 

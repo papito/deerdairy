@@ -39,7 +39,7 @@
 
 	h1 {
 		outline: none;
-		font-size: var(--heading-2-size);
+		font-size: var(--title-size);
 		font-weight: 650;
 		line-height: 1.2;
 	}

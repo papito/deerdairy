@@ -82,8 +82,7 @@ func (j *Journal) learn(record securestore.Record) error {
 	switch content.Kind {
 	case settingsKind:
 		j.settingsID = record.ID()
-		j.readSettings(record)
-		return nil
+		return j.readSettings(record)
 	case entryKind:
 		found, err := readEntry(record, nil)
 		if err != nil {

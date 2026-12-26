@@ -8,13 +8,15 @@
 	type Props = {
 		text: string;
 		editable: boolean;
+		/** Whether the browser may check the spelling. */
+		spellcheck?: boolean;
 		/** Starts with the cursor in the text. */
 		autofocus?: boolean;
 		onchange: () => void;
 		onescape: () => void;
 	};
 
-	const { text, editable, autofocus, onchange, onescape }: Props = $props();
+	const { text, editable, spellcheck = false, autofocus, onchange, onescape }: Props = $props();
 
 	let root: HTMLElement;
 	let editor: TextEditor | undefined;
@@ -31,6 +33,7 @@
 		const creating = createEditor(root, {
 			text,
 			isEditable: () => editable,
+			isSpellChecked: () => spellcheck,
 			onchange,
 			onformat: (now) => (format = now),
 			onlink: () => (isLinking = true),
@@ -44,7 +47,7 @@
 	});
 
 	$effect(() => {
-		void editable;
+		void [editable, spellcheck];
 		editor?.update();
 	});
 

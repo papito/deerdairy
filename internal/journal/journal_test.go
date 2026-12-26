@@ -109,17 +109,38 @@ func setLockTime(minutes int) func(*journal.Settings) {
 	return func(settings *journal.Settings) { settings.LockAfterMinutes = minutes }
 }
 
+var defaultSettings = journal.Settings{
+	LockAfterMinutes: 10, InterfaceFont: "automatic", WritingFont: "automatic", InterfaceTextSize: "normal", WritingTextSize: "normal",
+	FirstDayOfWeek: "automatic", Shortcuts: true,
+}
+
+func expectSettings(t *testing.T, j *journal.Journal, want journal.Settings) {
+	t.Helper()
+	if got := j.Settings(); got != want {
+		t.Errorf("the settings are %+v, want %+v", got, want)
+	}
+}
+
 func TestSettingsAreKeptInOneRecord(t *testing.T) {
 	paths := newJournal(t)
-	for _, minutes := range []int{5, 10, 30, 60} {
+	want := defaultSettings
+	for _, change := range []func(*journal.Settings){
+		setLockTime(5), setLockTime(10), setLockTime(30), setLockTime(60),
+		func(s *journal.Settings) { s.InterfaceFont = "humanist" },
+		func(s *journal.Settings) { s.WritingFont = "old-style" },
+		func(s *journal.Settings) { s.InterfaceTextSize = "large" },
+		func(s *journal.Settings) { s.WritingTextSize = "very large" },
+		func(s *journal.Settings) { s.FirstDayOfWeek = "monday" },
+		func(s *journal.Settings) { s.SpellChecker = true },
+		func(s *journal.Settings) { s.Shortcuts = false },
+	} {
+		change(&want)
 		j := open(t, paths)
-		if err := j.ChangeSettings(t.Context(), setLockTime(minutes)); err != nil {
+		if err := j.ChangeSettings(t.Context(), change); err != nil {
 			t.Fatal(err)
 		}
 		for range 2 {
-			if got := j.Settings().LockAfter(); got != time.Duration(minutes)*time.Minute {
-				t.Errorf("locks after %v, want %d minutes", got, minutes)
-			}
+			expectSettings(t, j, want)
 			closeJournal(t, j)
 			j = open(t, paths)
 		}
@@ -139,7 +160,8 @@ func TestSettingsAreKeptInOneRecord(t *testing.T) {
 				t.Errorf("the description is %q", record.Description())
 			}
 		}
-		if len(found) != 1 || !strings.Contains(string(document), "\ncontent of a settings record = "+found[0]+"\n") {
+		unwrapped := strings.ReplaceAll(string(document), "\n  ", "") // the document breaks long lines
+		if len(found) != 1 || !strings.Contains(unwrapped, "\ncontent of a settings record = "+found[0]+"\n") {
 			t.Errorf("the records are %q, which is not what the format document says", found)
 		}
 		if !store.LastChange().Equal(now) {
@@ -152,9 +174,16 @@ func TestSettingsAreKeptInOneRecord(t *testing.T) {
 func TestSettingsThatAreNotOfferedAreRefused(t *testing.T) {
 	j := open(t, newJournal(t))
 	defer closeJournal(t, j)
-	for _, minutes := range []int{-10, 0, 1, 15, 61} {
-		if err := j.ChangeSettings(t.Context(), setLockTime(minutes)); !errors.Is(err, journal.ErrInvalidSettings) {
-			t.Errorf("%d minutes: %v", minutes, err)
+	for name, change := range map[string]func(*journal.Settings){
+		"a negative time": setLockTime(-10), "no time": setLockTime(0), "1 minute": setLockTime(1), "15 minutes": setLockTime(15), "61 minutes": setLockTime(61),
+		"no font":            func(s *journal.Settings) { s.InterfaceFont = "" },
+		"an unknown font":    func(s *journal.Settings) { s.WritingFont = "Comic Sans" },
+		"no text size":       func(s *journal.Settings) { s.InterfaceTextSize = "" },
+		"an unknown size":    func(s *journal.Settings) { s.WritingTextSize = "19px" },
+		"an unknown weekday": func(s *journal.Settings) { s.FirstDayOfWeek = "Monday" },
+	} {
+		if err := j.ChangeSettings(t.Context(), change); !errors.Is(err, journal.ErrInvalidSettings) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	stopped, stop := context.WithCancel(t.Context())
@@ -162,17 +191,20 @@ func TestSettingsThatAreNotOfferedAreRefused(t *testing.T) {
 	if err := j.ChangeSettings(stopped, setLockTime(5)); !errors.Is(err, context.Canceled) {
 		t.Errorf("stopped: %v", err)
 	}
-	if got := j.Settings().LockAfter(); got != 10*time.Minute {
-		t.Errorf("locks after %v", got)
-	}
+	expectSettings(t, j, defaultSettings)
 }
 
-func TestUnusableSettingsDoNotStopTheJournalFromOpening(t *testing.T) {
+func TestSettingThatMakesNoSenseDoesNotAffectTheOthers(t *testing.T) {
+	const others = `,"interfaceFont":"serif","shortcuts":false`
 	for name, contents := range map[string][]string{
-		"other records":           {`"Only a text"`, `null`, `[]`, `{}`, `{"kind":1}`, `{"kind":"something else","lockAfterMinutes":5}`},
-		"a time that is too long": {`{"kind":"settings","lockAfterMinutes":100000}`},
-		"no time":                 {`{"kind":"settings"}`},
-		"a time of another type":  {`{"kind":"settings","lockAfterMinutes":"5"}`},
+		"other records":           {`{"kind":"settings"` + others + `}`, `"Only a text"`, `null`, `[]`, `{}`, `{"kind":1}`, `{"kind":"something else","lockAfterMinutes":5}`},
+		"a time that is too long": {`{"kind":"settings","lockAfterMinutes":100000` + others + `}`},
+		"a time of another type":  {`{"kind":"settings","lockAfterMinutes":"5"` + others + `}`},
+		"an unknown font":         {`{"kind":"settings","writingFont":"Papyrus"` + others + `}`},
+		"a size in pixels":        {`{"kind":"settings","interfaceTextSize":19,"writingTextSize":"19"` + others + `}`},
+		"a weekday as a number":   {`{"kind":"settings","firstDayOfWeek":1` + others + `}`},
+		"no value":                {`{"kind":"settings","lockAfterMinutes":null,"spellChecker":null,"writingFont":null` + others + `}`},
+		"a setting of the future": {`{"kind":"settings","mood":"sunny"` + others + `}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			paths := newJournal(t)
@@ -184,21 +216,25 @@ func TestUnusableSettingsDoNotStopTheJournalFromOpening(t *testing.T) {
 					return err
 				})
 			})
+			want := defaultSettings
+			want.InterfaceFont, want.Shortcuts = "serif", false
 			j := open(t, paths)
-			if got := j.Settings().LockAfter(); got != 10*time.Minute {
-				t.Errorf("locks after %v", got)
-			}
+			expectSettings(t, j, want)
 			if err := j.ChangeSettings(t.Context(), setLockTime(30)); err != nil {
 				t.Fatal(err)
 			}
 			closeJournal(t, j)
 			j = open(t, paths)
-			if got := j.Settings().LockAfter(); got != 30*time.Minute {
-				t.Errorf("locks after %v, want the new time", got)
-			}
+			want.LockAfterMinutes = 30
+			expectSettings(t, j, want)
 			closeJournal(t, j)
 		})
 	}
+	t.Run("missing", func(t *testing.T) {
+		j := open(t, newJournal(t))
+		defer closeJournal(t, j)
+		expectSettings(t, j, defaultSettings)
+	})
 }
 
 func TestDamagedSettingsRecord(t *testing.T) {

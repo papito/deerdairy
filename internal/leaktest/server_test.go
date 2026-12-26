@@ -108,7 +108,10 @@ func useServer(t *testing.T, folder string) {
 	post("/api/unlock", first, typo, http.StatusBadRequest)
 	post("/api/unlock", first, passphrase, http.StatusOK)
 
-	post("/api/settings", second, `{"lockAfterMinutes":30}`, http.StatusNoContent)
+	post("/api/settings", second, `{"lockAfterMinutes":30,"writingFont":"serif","spellChecker":true}`, http.StatusNoContent)
+	post("/api/settings", second, `{"writingFont":"`+recognizable+`"}`, http.StatusBadRequest)
+	post("/api/theme", second, `{"theme":"dark"}`, http.StatusNoContent)
+	post("/api/theme", second, `{"theme":"`+recognizable+`"}`, http.StatusBadRequest)
 	post("/api/recovery-key/check", second, firstKey, http.StatusNoContent)
 	post("/api/recovery-key/check", second, secondKey, http.StatusForbidden)
 	post("/api/recovery-key", second, `{"passphrase":"the quiet `+recognizable+`","recoveryKey":"`+secondRecoveryKey+`"}`, http.StatusNoContent)

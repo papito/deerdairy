@@ -164,7 +164,7 @@
 		padding: calc(var(--unit) * 4);
 		border-radius: var(--corner);
 		background: var(--accent-soft);
-		font: 600 var(--heading-3-size) / 1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+		font: 600 var(--dialog-title-size) / 1.6 var(--monospace-font);
 	}
 
 	.actions {

@@ -12,8 +12,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,7 +122,7 @@ func TestForgottenPassphraseIsReplaced(t *testing.T) {
 	s.expect("POST", "/api/passphrase", limited, newPassphrase, 204, "")
 	for _, tab := range []secret{limited, other, known} {
 		s.expectOpen(tab)
-		s.expect("GET", "/api/settings", tab, "", 200, `{"lockAfterMinutes":10,"lockChoices":[5,10,30,60],"hasRecoveryKey":true}`)
+		s.expect("GET", "/api/settings", tab, "", 200, settingsAnswer("", true))
 	}
 	s.expect("POST", "/api/passphrase", limited, newPassphrase, 400, `{"error":"bad_request"}`)
 
@@ -172,7 +174,7 @@ func TestSecretsAreChangedOnlyWithTheRightOne(t *testing.T) {
 	s.expect("POST", "/api/passphrase", tab, fmt.Sprintf(`{"recoveryKey":%q,"newPassphrase":"another quiet passphrase"}`, next.Reveal()), 204, "")
 	s.expect("POST", "/api/recovery-key/remove", tab, rightPassphrase, 403, `{"error":"wrong_passphrase"}`)
 	s.expect("POST", "/api/recovery-key/remove", tab, `{"passphrase":"another quiet passphrase"}`, 204, "")
-	s.expect("GET", "/api/settings", tab, "", 200, `{"lockAfterMinutes":10,"lockChoices":[5,10,30,60],"hasRecoveryKey":false}`)
+	s.expect("GET", "/api/settings", tab, "", 200, settingsAnswer("", false))
 	s.expect("POST", "/api/recovery-key/check", tab, keyBody(next), 403, `{"error":"wrong_recovery_key"}`)
 }
 
@@ -284,15 +286,69 @@ func TestJournalCannotBeReplacedDuringATry(t *testing.T) {
 	}
 }
 
-func TestLockTimeCanBeChanged(t *testing.T) {
+// settingsAnswer is what the page gets if only some fields differ from the defaults. The fields replace those with the same name.
+func settingsAnswer(changed string, hasRecoveryKey bool) string {
+	answer := `{"lockAfterMinutes":10,"interfaceFont":"automatic","writingFont":"automatic","interfaceTextSize":"normal","writingTextSize":"normal",` +
+		`"firstDayOfWeek":"automatic","spellChecker":false,"shortcuts":true,"lockChoices":[5,10,30,60],"hasRecoveryKey":` + fmt.Sprint(hasRecoveryKey) + `}`
+	for _, field := range regexp.MustCompile(`"\w+":("[^"]*"|\w+)`).FindAllString(changed, -1) {
+		name, _, _ := strings.Cut(field, ":")
+		answer = regexp.MustCompile(name+`:("[^"]*"|\w+)`).ReplaceAllString(answer, field)
+	}
+	return answer
+}
+
+func TestSettingsAreChangedOneByOne(t *testing.T) {
 	s := newServer(t, nil)
 	tab := s.sessions.unlock(s.createJournal(), nil)
-	s.expect("POST", "/api/settings", tab, `{"lockAfterMinutes":30}`, 204, "")
-	for _, wrong := range []string{`{"lockAfterMinutes":31}`, `{"lockAfterMinutes":0}`, `{"other":1}`} {
+	changes := []string{
+		`"lockAfterMinutes":30`, `"interfaceFont":"serif"`, `"writingFont":"monospace"`, `"interfaceTextSize":"small"`, `"writingTextSize":"large"`,
+		`"firstDayOfWeek":"saturday"`, `"spellChecker":true`, `"shortcuts":false`,
+	}
+	var pages sync.WaitGroup
+	for _, change := range changes {
+		pages.Go(func() { s.expect("POST", "/api/settings", tab, `{`+change+`}`, 204, "") })
+	}
+	pages.Wait()
+	for _, wrong := range []string{
+		`{"lockAfterMinutes":31}`, `{"lockAfterMinutes":0}`, `{"other":1}`, `{"kind":"entry"}`, `{"writingFont":"Papyrus","shortcuts":true}`, `{"shortcuts":"yes"}`,
+	} {
 		s.expect("POST", "/api/settings", tab, wrong, 400, `{"error":"bad_request"}`)
 	}
 	s.expect("POST", "/api/settings", tab, `{}`, 204, "")
-	s.expect("GET", "/api/settings", tab, "", 200, `{"lockAfterMinutes":30,"lockChoices":[5,10,30,60],"hasRecoveryKey":true}`)
+	s.expect("GET", "/api/settings", tab, "", 200, settingsAnswer(strings.Join(changes, ","), true))
+}
+
+func TestThemeIsKeptOutsideTheJournal(t *testing.T) {
+	folder := t.TempDir()
+	s := newServerIn(t, folder, nil)
+	tab := s.sessions.unlock(s.createJournal(), nil)
+	dark := strings.TrimSuffix(settingsAnswer("", true), "}") + `,"theme":"dark"}`
+	s.expect("POST", "/api/theme", tab, `{"theme":"dark"}`, 204, "")
+	s.expect("GET", "/api/settings", tab, "", 200, dark)
+	for _, wrong := range []string{`{"theme":"blue"}`, `{"theme":1}`, `{}`} {
+		s.expect("POST", "/api/theme", tab, wrong, 400, `{"error":"bad_request"}`)
+	}
+	s.app.Lock(app.ReasonLock)
+	if _, page := s.send("GET", "/", secret{}, ""); !strings.Contains(page, `data-theme="dark"`) {
+		t.Error("the locked page does not have the theme")
+	}
+	changeDatabase(t, folder, func(db *sql.DB) error {
+		_, err := db.Exec(`UPDATE top SET data = x'00'`)
+		return err
+	})
+	tab = s.getSecret("/api/unlock", s.startSession(), rightPassphrase)
+	s.expect("GET", "/api/settings", tab, "", 200, dark)
+	s.expect("POST", "/api/theme", tab, `{"theme":""}`, 204, "")
+	s.expect("GET", "/api/settings", tab, "", 200, settingsAnswer("", true))
+}
+
+func TestThemeThatCannotBeSaved(t *testing.T) {
+	folder := t.TempDir()
+	if err := os.Mkdir(filepath.Join(folder, "settings.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := newServerIn(t, folder, nil)
+	s.expect("POST", "/api/theme", s.sessions.unlock(s.createJournal(), nil), `{"theme":"dark"}`, 409, `{"error":"settings_unreadable"}`)
 }
 
 // changeDatabase changes the journal without the app.
@@ -334,7 +390,7 @@ func TestRecoveryKeyWithADamagedKeySlotIsNotReportedAsWorking(t *testing.T) {
 		return nil
 	})
 	s.expect("POST", "/api/recovery-key/check", tab, keyBody(recoveryKey), 403, `{"error":"wrong_recovery_key"}`)
-	s.expect("GET", "/api/settings", tab, "", 200, `{"lockAfterMinutes":10,"lockChoices":[5,10,30,60],"hasRecoveryKey":true}`)
+	s.expect("GET", "/api/settings", tab, "", 200, settingsAnswer("", true))
 }
 
 func TestDamagedJournalCanOnlyBeRead(t *testing.T) {

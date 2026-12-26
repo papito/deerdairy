@@ -33,6 +33,7 @@ export type Format = CommonmarkFormat & { strikethrough: boolean; isTask: boolea
 type Options = {
 	text: string;
 	isEditable: () => boolean;
+	isSpellChecked: () => boolean;
 	/** The document has changed. Reading it takes time, so it is not passed on. */
 	onchange: () => void;
 	onformat: (format: Format) => void;
@@ -255,12 +256,12 @@ export async function createEditor(root: HTMLElement, options: Options) {
 			ctx.set(editorViewOptionsCtx, {
 				editable: options.isEditable,
 				attributes: ({ doc }) => ({
-					class: doc.childCount === 1 && doc.firstChild!.type.name === "paragraph" && doc.content.size === 2 ? "text empty" : "text",
+					class: options.isEditable() && doc.childCount === 1 && doc.firstChild!.type.name === "paragraph" && doc.content.size === 2 ? "text empty" : "text",
 					"aria-label": m.editor_label(),
 					"aria-readonly": String(!options.isEditable()),
 					"data-placeholder": m.editor_placeholder(),
 					// Browsers can send text to a server to check, translate or complete it.
-					spellcheck: "false",
+					spellcheck: String(options.isSpellChecked()),
 					translate: "no",
 					writingsuggestions: "false",
 					autocorrect: "off",
@@ -290,7 +291,7 @@ export async function createEditor(root: HTMLElement, options: Options) {
 			ctx.get(commandsCtx).call(removeLinkCommand.key);
 			view.focus();
 		},
-		/** Must be called when the result of isEditable has changed. */
+		/** Must be called when the result of isEditable or isSpellChecked has changed. */
 		update: () => view.setProps({}),
 		destroy: () => editor.destroy(),
 	};

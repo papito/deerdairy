@@ -609,6 +609,12 @@ func TestTextFromAnOutOfDateTabIsKept(t *testing.T) {
 				}
 				d.expectToday(test.want.today...)
 				d.expect("past versions", d.pastTexts(id), test.want.past...)
+				for _, p := range must(d.PastVersions(id))(t).Reveal() {
+					text := must(d.PastVersion(p.ID))(t).Reveal().Text
+					if fromLateTab := strings.HasPrefix(text, "mine"); p.FromOutdatedTab != fromLateTab {
+						t.Errorf("%q is from an outdated tab: %v", text, p.FromOutdatedTab)
+					}
+				}
 			})
 		}
 	}

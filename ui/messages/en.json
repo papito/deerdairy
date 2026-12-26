@@ -3,6 +3,11 @@
 	"back": "Back",
 	"back_to": "Back to {place}",
 	"continue": "Continue",
+	"close": "Close",
+	"working": "Working. This can take a few seconds.",
+	"restore": "Restore",
+	"delete_for_good": "Delete for good",
+	"action_on": "{action}: {name}",
 	"done": "Done",
 	"lock": "Lock",
 	"quit": "Quit",
@@ -94,6 +99,134 @@
 	"list_tag_empty": "No entries in this date range have this tag.",
 	"list_close": "Close the list",
 
+	"left_days": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "Kept for at least {number} more day",
+				"count=other": "Kept for at least {number} more days"
+			}
+		}
+	],
+	"left_hours": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "Kept for at least {number} more hour",
+				"count=other": "Kept for at least {number} more hours"
+			}
+		}
+	],
+	"left_none": "May be removed for good the next time you unlock your journal",
+
+	"deleted_title": "Recently deleted",
+	"deleted_text": "You can restore deleted entries and tags for at least 30 days.",
+	"deleted_empty": "Nothing has been deleted recently.",
+	"deleted_entries": "Entries",
+	"deleted_on": "Deleted on {date}",
+	"deleted_tag_entries": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "Can be restored to {number} entry",
+				"count=other": "Can be restored to {number} entries"
+			}
+		}
+	],
+	"tags_number": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} tag",
+				"count=other": "{number} tags"
+			}
+		}
+	],
+	"restored_entry": "The entry is back on {date}.",
+	"restored_tag": "The tag “{name}” is back.",
+	"restore_entry_title": "Restore this entry?",
+	"restore_needs_tag": "This has nothing but the tag “{name}”, which was deleted. The tag is restored too.",
+	"restore_tag_title": "Restore the tag “{name}”?",
+	"restore_tag_unused": "The tag returns to your list of tags, but no entry gets it back.",
+	"restore_tag_replaced": "You already have another tag “{name}”. It takes the place of the deleted tag, which is then gone for good.",
+	"restore_tag_entries": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} entry gets the tag back.",
+				"count=other": "{number} entries get the tag back."
+			}
+		}
+	],
+	"restore_tag_other_entries": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} other entry gets the tag back too.",
+				"count=other": "{number} other entries get the tag back too."
+			}
+		}
+	],
+	"restore_tag_returning": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "This includes {number} entry with nothing but this tag, which comes back from Recently deleted.",
+				"count=other": "This includes {number} entries with nothing but this tag, which come back from Recently deleted."
+			}
+		}
+	],
+	"delete_entry_title": "Delete this entry for good?",
+	"delete_tag_title": "Delete the tag “{name}” for good?",
+	"delete_final": "You cannot undo this.",
+	"delete_past_versions": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} past version is deleted for good too.",
+				"count=other": "{number} past versions are deleted for good too."
+			}
+		}
+	],
+	"delete_tag_entries": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} deleted entry has nothing but this tag and is deleted for good with it.",
+				"count=other": "{number} deleted entries have nothing but this tag and are deleted for good with it."
+			}
+		}
+	],
+
+	"versions": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} past version",
+				"count=other": "{number} past versions"
+			}
+		}
+	],
+	"version_view": "View",
+	"version_title": "Version from {date}",
+	"version_from_tab": "Written in a tab with an older version of the entry",
+	"version_restore": "Restore this version",
+	"version_restore_text": "If you restore this version, the current one becomes a past version.",
+	"version_restored": "The past version was restored. What the entry had before is now a past version.",
+	"versions_clear": "Delete all past versions",
+	"versions_clear_title": "Delete all past versions for good?",
+	"versions_clear_text": "The entry stays as it is now. You cannot undo this.",
+
 	"entry_new": "New entry",
 	"entry_open": "Open",
 	"entry_open_named": "Open: {name}",
@@ -110,6 +243,8 @@
 	"entry_not_copied": "Your browser did not copy the text. Select it and copy it yourself.",
 	"entry_delete": "Delete this entry",
 	"entry_gone": "This entry was deleted in another tab.",
+	"entry_deleted": "This entry is in Recently deleted.",
+	"entry_deleted_tag": "It has nothing but the tag “{name}”, which was deleted.",
 
 	"out_of_date_version": "This entry was changed in another tab, so this tab has stopped saving. Your text was kept as a past version.",
 	"out_of_date_deleted": "This entry was deleted in another tab. Your text was kept as a new entry.",
@@ -148,7 +283,6 @@
 	"tag_emoji": "Emoji",
 	"tag_emoji_hint": "Choose an emoji, or type a different one.",
 	"tag_emoji_keys": "To see all emojis, press {keys}.",
-	"tag_working": "Working. This can take a few seconds.",
 	"tag_delete": "Delete tag",
 	"tag_delete_title": "Delete the tag “{name}”?",
 	"tag_delete_text": [
@@ -200,6 +334,25 @@
 	"color_purple": "Purple",
 	"color_pink": "Pink",
 	"color_brown": "Brown",
+
+	"shortcuts_title": "Keyboard shortcuts",
+	"shortcuts_page": "While you are not typing",
+	"shortcuts_off": "These are turned off in the settings.",
+	"shortcuts_show": "Show this list",
+	"key_day": "Previous or next day",
+	"key_week": "Previous or next week",
+	"key_month": "Previous or next month",
+	"key_week_end": "First or last day of the week",
+	"key_open_day": "Open the day",
+	"key_range": "Hold while you move to choose several days",
+	"key_paragraph": "Ordinary paragraph",
+	"key_line": "New line in the same paragraph",
+	"key_indent": "Move a list item in",
+	"key_outdent": "Move a list item out",
+	"key_task": "Finish or reopen a task",
+	"key_undo": "Undo",
+	"key_redo": "Redo",
+	"key_leave": "Leave the text",
 
 	"link_title": "Link",
 	"link_address": "Address",
@@ -345,13 +498,40 @@
 	"problem_title": "Your journal cannot be opened",
 	"problem_needs_app": "It needs Deer Dairy {version} or later.",
 
-	"settings_damage": "Part of your journal is damaged, so its passphrase, recovery key and settings cannot be changed.",
+	"settings_damage": "Part of your journal is damaged, so its passphrase, recovery key and most settings cannot be changed.",
 	"settings_key_exists": "Your journal has a recovery key.",
 	"settings_key_missing": "Your journal has no recovery key. If you forget your passphrase, your journal is lost for good.",
 	"settings_key_make": "Make a recovery key",
 	"settings_key_check": "Check the recovery key",
 	"settings_key_replace": "Replace the recovery key",
 	"settings_key_remove": "Remove the recovery key",
+	"settings_look": "Appearance",
+	"settings_theme": "Theme",
+	"settings_theme_system": "Same as the system",
+	"settings_theme_light": "Light",
+	"settings_theme_dark": "Dark",
+	"settings_automatic": "Automatic",
+	"settings_automatic_as": "Automatic ({choice})",
+	"settings_font": "Font of the app",
+	"font_humanist": "Softer shapes",
+	"font_serif": "Serif",
+	"font_old_style": "Like an old book",
+	"font_monospace": "Like a typewriter",
+	"settings_size": "Text size of the app",
+	"size_small": "Small",
+	"size_normal": "Normal",
+	"size_large": "Large",
+	"size_very_large": "Very large",
+	"settings_first_day": "First day of the week",
+	"settings_writing": "Your entries",
+	"settings_writing_font": "Font of your entries",
+	"settings_writing_size": "Text size of your entries",
+	"settings_sample": "## By the lake\n\nThree herons stood in the water this morning, *very* still.",
+	"settings_spell": "Check the spelling",
+	"settings_spell_text": "Your browser does this. Some browsers then send what you write to a server, for example Chrome if its “Enhanced spell check” is on. Check the settings of your browser before you turn this on.",
+	"settings_shortcuts": "Keyboard shortcuts",
+	"settings_shortcuts_use": "Use single keys, such as N for a new entry",
+	"settings_shortcuts_show": "Show all shortcuts",
 	"settings_lock_title": "Locking",
 	"settings_lock": "Lock if I do nothing for",
 	"settings_lock_choice": "{minutes} minutes",
@@ -381,7 +561,7 @@
 	"notice_aside": "Your journal was set aside. It is now in this folder:",
 
 	"settings_damaged": "Some settings were damaged, so they were reset to their defaults. The old file was kept as settings.damaged.json.",
-	"settings_unreadable": "The settings could not be read. Deer Dairy is using the defaults and cannot save any changes to the settings.",
+	"settings_unreadable": "Some settings, such as the theme, could not be read. Deer Dairy is using the defaults for these and cannot save changes to them.",
 
 	"error_damaged": "Part of your journal is damaged, so it cannot be changed.",
 	"error_disk_full": "The disk is full. Free up some space and try again.",

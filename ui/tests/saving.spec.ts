@@ -1,7 +1,7 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, type App, ask, breakConnections, click, createJournal, editor, entries, expect, expectGone, expectLocked, expectOpen, expectSaved,
+	addEntry, alert, answerOf, type App, ask, breakConnections, click, createJournal, editor, entries, expect, expectGone, expectLocked, expectOpen, expectSaved,
 	goBack, isCovered, lock, makeBreakable, openAddress, openEntry, recordRequests, setVisibility, startEntry, storedTexts, tagField, test, today, unlock,
 } from "./app.ts";
 
@@ -170,11 +170,11 @@ test("a text that is too long for a closing page is not given up without a quest
 });
 
 const lostAnswer = async (route: Route) => {
-	await route.fetch();
+	await answerOf(route);
 	await route.abort();
 };
 const unsureAnswer = async (route: Route) => {
-	await route.fetch();
+	await answerOf(route);
 	await route.fulfill({ status: 500, json: { error: "internal" } });
 };
 

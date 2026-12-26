@@ -1,8 +1,8 @@
 <script lang="ts">
 	import Tag from "../controls/Tag.svelte";
-	import type { Tag as TagData } from "../server.svelte.ts";
+	import type { DeletedTag, Tag as TagData } from "../server.svelte.ts";
 
-	const { ids = [], tags }: { ids?: string[]; tags: Map<string, TagData> } = $props();
+	const { ids = [], tags }: { ids?: string[]; tags: Map<string, TagData | DeletedTag> } = $props();
 
 	const shown = $derived(ids.flatMap((id) => tags.get(id) ?? []));
 </script>

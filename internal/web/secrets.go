@@ -2,11 +2,14 @@ package web
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net/http"
 
 	"github.com/papito/deerdairy/internal/app"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
+	"github.com/papito/deerdairy/internal/settings"
 )
 
 func (s *Server) suggestPassphrase(w http.ResponseWriter, _ *http.Request, _ *app.Handle) error {
@@ -132,13 +135,14 @@ func (s *Server) changeSecret(r *http.Request, handle *app.Handle, current secur
 
 func (s *Server) settings(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
 	var answer struct {
-		LockAfterMinutes int   `json:"lockAfterMinutes"`
-		LockChoices      []int `json:"lockChoices"`
-		HasRecoveryKey   bool  `json:"hasRecoveryKey"`
+		journal.Settings
+		LockChoices    []int          `json:"lockChoices"`
+		HasRecoveryKey bool           `json:"hasRecoveryKey"`
+		Theme          settings.Theme `json:"theme,omitzero"`
 	}
-	answer.LockChoices = journal.LockChoices()
+	answer.LockChoices, answer.Theme = journal.LockChoices(), s.app.Settings().Settings().Theme
 	if err := handle.Use(r.Context(), func(_ context.Context, j *journal.Journal) error {
-		answer.LockAfterMinutes, answer.HasRecoveryKey = j.Settings().LockAfterMinutes, j.HasRecoveryKey()
+		answer.Settings, answer.HasRecoveryKey = j.Settings(), j.HasRecoveryKey()
 		return nil
 	}); err != nil {
 		return err
@@ -146,18 +150,32 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request, handle *app.Ha
 	return send(w, http.StatusOK, answer)
 }
 
+// changeSettings changes only the settings that are in the request, because another tab may have changed the others.
 func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
-	var body struct {
-		LockAfterMinutes *int `json:"lockAfterMinutes"` // nil if it stays the same
-	}
+	var body jsontext.Value
 	if err := receive(w, r, &body); err != nil {
 		return err
 	}
+	set := func(settings *journal.Settings) error {
+		return json.Unmarshal(body, settings, json.RejectUnknownMembers(true))
+	}
+	if set(&journal.Settings{}) != nil {
+		return errBadRequest
+	}
 	return done(w, handle.Use(r.Context(), func(ctx context.Context, j *journal.Journal) error {
-		return j.ChangeSettings(ctx, func(settings *journal.Settings) {
-			if body.LockAfterMinutes != nil {
-				settings.LockAfterMinutes = *body.LockAfterMinutes
-			}
-		})
+		return j.ChangeSettings(ctx, func(settings *journal.Settings) { _ = set(settings) })
 	}))
+}
+
+// changeTheme also works while the journal is damaged, because the theme is not in the journal.
+func (s *Server) changeTheme(w http.ResponseWriter, r *http.Request, _ *app.Handle) error {
+	var body struct {
+		Theme *settings.Theme `json:"theme"`
+	}
+	if err := receive(w, r, &body); err != nil {
+		return err
+	} else if body.Theme == nil {
+		return errBadRequest
+	}
+	return done(w, s.app.Settings().Change(func(settings *settings.Settings) { settings.Theme = *body.Theme }))
 }

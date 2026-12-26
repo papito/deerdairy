@@ -1,9 +1,16 @@
 <script lang="ts" generics="Value">
 	import Icon from "./Icon.svelte";
 
-	type Props = { label: string; choices: { value: Value; text: string }[]; value: Value; onchange: () => void; disabled?: boolean };
+	type Choice = {
+		value: Value;
+		text: string;
+		/** The text is a date or a name, not one from the message file. */
+		isContent?: boolean;
+	};
 
-	let { label, choices, value = $bindable(), onchange, disabled }: Props = $props();
+	type Props = { label: string; choices: Choice[]; value: Value; onchange: (value: Value) => void; disabled?: boolean };
+
+	const { label, choices, value, onchange, disabled }: Props = $props();
 
 	const id = $props.id();
 </script>
@@ -11,8 +18,8 @@
 <div>
 	<label for={id}>{label}</label>
 	<span>
-		<select {id} {disabled} {onchange} bind:value>
-			{#each choices as { value, text } (value)}<option {value}>{text}</option>{/each}
+		<select {id} {disabled} bind:value={() => value, onchange}>
+			{#each choices as { value, text, isContent } (value)}<option {value} translate={isContent ? "no" : undefined}>{text}</option>{/each}
 		</select>
 		<Icon name="down" />
 	</span>
@@ -30,6 +37,7 @@
 	/* The arrow overlaps the end of the select. */
 	span {
 		display: grid;
+		max-width: 100%;
 		grid-template-columns: 1fr calc(var(--unit) * 9);
 		align-items: center;
 		justify-items: center;
@@ -44,6 +52,7 @@
 	select {
 		grid-area: 1 / 1 / 2 / 3;
 		appearance: none;
+		width: 100%;
 		min-height: calc(var(--unit) * 8);
 		padding-block: 0;
 		padding-inline: calc(var(--unit) * 3) calc(var(--unit) * 9);

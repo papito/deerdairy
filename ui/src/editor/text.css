@@ -79,7 +79,7 @@
 	:where(code, pre, [data-raw]) {
 		border-radius: calc(var(--corner) / 3);
 		background: var(--hover);
-		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+		font-family: var(--monospace-font);
 		font-size: 0.85em;
 	}
 

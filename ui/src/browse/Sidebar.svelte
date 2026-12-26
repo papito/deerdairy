@@ -16,11 +16,12 @@
 		tags?: Map<string, Tag>;
 		lastChange?: string;
 		onopen: (day: string) => void;
+		ontoday: () => void;
 		onnew: () => void;
 		onchoose?: () => void;
 	};
 
-	let { trail, today, month = $bindable(), tags, lastChange, onopen, onnew, onchoose = () => {} }: Props = $props();
+	let { trail, today, month = $bindable(), tags, lastChange, onopen, ontoday, onnew, onchoose = () => {} }: Props = $props();
 
 	const list = $derived(trail.list);
 	const shown = $derived(list.screen === "list" ? { from: list.from, to: list.to } : { from: list.day ?? today, to: list.day ?? today });
@@ -46,7 +47,7 @@
 {#if !server.state.damage}<Button look="primary" icon="plus" onclick={then(onnew)}>{m.entry_new()}</Button>{/if}
 <Calendar bind:month {today} {shown} tags={tags ?? new Map()} onopen={(day) => then(() => onopen(day))()} onrange={range} />
 <div class="row places">
-	<Button look="quiet" onclick={then(() => ((month = today.slice(0, 7)), onopen(today)))}>{m.today()}</Button>
+	<Button look="quiet" onclick={then(ontoday)}>{m.today()}</Button>
 	<Button look="quiet" icon="calendar" aria-pressed={list.screen === "list" && !chosenTag} onclick={() => range(thisMonth(today).from, today)}>{m.range()}</Button>
 </div>
 <section aria-label={m.tags()}>
@@ -67,6 +68,9 @@
 </section>
 <footer>
 	<p>{lastChange ? m.open_last_change({ date: dateAndTime(new Date(lastChange)) }) : m.open_last_change_unknown()}</p>
+	<div class="places">
+		<Button look="quiet" icon="bin" aria-pressed={trail.current.place.screen === "deleted"} onclick={() => go({ screen: "deleted" })}>{m.deleted_title()}</Button>
+	</div>
 	<div class="row places">
 		<Button look="quiet" onclick={() => go({ screen: "settings" })}>{m.settings()}</Button>
 		<Button look="quiet" onclick={() => server.quit()}>{m.quit()}</Button>
@@ -86,6 +90,7 @@
 	}
 
 	.places {
+		flex-wrap: wrap;
 		margin-inline: calc(var(--unit) * -1);
 	}
 

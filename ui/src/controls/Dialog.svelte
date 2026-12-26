@@ -4,31 +4,37 @@
 	type Props = {
 		title: string;
 		onclose: () => void; // must stop showing the dialog
+		/** For a text to read. The buttons stay in reach. */
+		isWide?: boolean;
 		/** Something is running, and the dialog has to show how it ends. */
 		isBusy?: boolean;
 		children: Snippet<[close: () => void]>;
 		actions: Snippet<[close: () => void]>;
 	};
 
-	const { title, onclose, isBusy, children, actions }: Props = $props();
+	const { title, onclose, isWide, isBusy, children, actions }: Props = $props();
 
 	const id = $props.id();
-	let dialog: HTMLDialogElement;
+	let dialog: HTMLDialogElement | null;
 	let isShown = true;
 
 	$effect(() => {
-		dialog.showModal();
+		const shown = dialog!;
+		shown.showModal();
 		return () => {
 			isShown = false; // its close event comes later, when another dialog can be in its place
-			dialog.close();
+			shown.close();
 		};
 	});
+
+	/** When something that was running ends, the dialog can be gone already. */
+	const close = () => dialog?.close();
 </script>
 
-<dialog bind:this={dialog} aria-labelledby={id} oncancel={(event) => isBusy && event.preventDefault()} onclose={() => isShown && onclose()}>
+<dialog class={{ wide: isWide }} bind:this={dialog} aria-labelledby={id} oncancel={(event) => isBusy && event.preventDefault()} onclose={() => isShown && onclose()}>
 	<h2 {id}>{title}</h2>
-	{@render children(() => dialog.close())}
-	<footer>{@render actions(() => dialog.close())}</footer>
+	{@render children(close)}
+	<footer>{@render actions(close)}</footer>
 </dialog>
 
 <style>
@@ -61,8 +67,22 @@
 		gap: calc(var(--unit) * 2);
 	}
 
+	.wide {
+		width: min(48em, 100vw - 2 * var(--page-margin));
+		scroll-padding-bottom: 5em; /* the buttons cover this */
+	}
+
+	.wide footer {
+		position: sticky;
+		bottom: calc(var(--unit) * -6);
+		margin: auto calc(var(--unit) * -6) calc(var(--unit) * -6);
+		padding: calc(var(--unit) * 3) calc(var(--unit) * 6) calc(var(--unit) * 6);
+		background: var(--paper);
+		box-shadow: 0 var(--unit) var(--paper); /* covers a line of text that rounding leaves visible at the edge */
+	}
+
 	h2 {
-		font-size: var(--heading-3-size);
+		font-size: var(--dialog-title-size);
 		font-weight: 650;
 	}
 </style>

@@ -8,8 +8,8 @@
 	import { type EntryList as Answer, type ListedEntry, server, type Tag as TagData } from "../server.svelte.ts";
 	import type { Place, Trail } from "../trail.svelte.ts";
 	import DateLimit from "./DateLimit.svelte";
+	import EntryLine from "./EntryLine.svelte";
 	import EntryList from "./EntryList.svelte";
-	import EntryTags from "./EntryTags.svelte";
 	import Heading from "./Heading.svelte";
 	import { thisMonth, titleOf } from "./places.ts";
 	import TagDialog from "./TagDialog.svelte";
@@ -82,10 +82,7 @@
 					{/if}
 					{#each listed as { id, firstLine, tags: ids } (id)}
 						<article data-entry={id}>
-							<button type="button" onclick={() => trail.go({ screen: "entry", id, date: day })}>
-								{#if firstLine}<span class="line">{firstLine}</span>{:else}<EntryTags {ids} {tags} />{/if}
-							</button>
-							{#if firstLine}<EntryTags {ids} {tags} />{/if}
+							<EntryLine {firstLine} {ids} {tags} onopen={() => trail.go({ screen: "entry", id, date: day })} />
 						</article>
 					{/each}
 				</section>
@@ -151,41 +148,5 @@
 
 	article:hover {
 		box-shadow: var(--shadow-raised);
-	}
-
-	button {
-		min-height: 24px;
-		padding: 0;
-		border: 0;
-		background: none;
-		text-align: start;
-		cursor: pointer;
-	}
-
-	/* The whole card can be clicked. */
-	button::after {
-		position: absolute;
-		inset: 0;
-		border-radius: var(--corner);
-		content: "";
-	}
-
-	button:focus-visible {
-		outline: none;
-	}
-
-	button:focus-visible::after {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
-	}
-
-	.line {
-		display: -webkit-box;
-		overflow: hidden;
-		font: 600 calc(var(--writing-size) * 0.95) / 1.4 var(--writing-font);
-		overflow-wrap: anywhere;
-		-webkit-box-orient: vertical;
-		line-clamp: 2;
-		-webkit-line-clamp: 2;
 	}
 </style>

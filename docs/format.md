@@ -300,7 +300,7 @@ encrypted record = 303132333435363738393a3b07902763bd50b724dbd90f2b7eeeadc33fba6
 
 ### Content of the records
 
-This section describes content version 1. The content is an object, and its field `kind` says what it is. The app ignores a record that has no known `kind`, or whose fields make no sense, and never changes it. Only a `settings` record that makes no sense is replaced when a setting is changed. The [sample journal](format/sample-journal) has some of these too.
+This section describes content version 1. The content is an object, and its field `kind` says what it is. The app ignores a record that has no known `kind`, or whose fields make no sense, and never changes it. A `settings` record is the exception: only the values that make no sense are ignored, and they are replaced when a setting is changed. The [sample journal](format/sample-journal) has some of these too.
 
 | `kind` | `description` | What it is |
 |---|---|---|
@@ -336,7 +336,7 @@ A `past version` also has these fields:
 | Field | Meaning |
 |---|---|
 | `entry` | The identifier of the entry, in hex |
-| `kept` | When this became a past version |
+| `kept` | When this became a past version. If it is the same moment as `edited`, the text was never the current text of the entry: it was written in a browser tab that was out of date |
 
 The app removes a deleted entry or a past version when it opens the journal at least 30 days after `deleted` or `kept`. A deleted entry stays until all its past versions can be removed too. Nothing is removed while the journal is damaged.
 
@@ -383,10 +383,21 @@ A `settings` record has these fields:
 
 | Field | Meaning |
 |---|---|
-| `lockAfterMinutes` | How many minutes the journal stays open while the writer does nothing: 5, 10, 30 or 60. If the value is missing or not valid, the app uses 10 |
+| `lockAfterMinutes` | How many minutes the journal stays open while the writer does nothing: 5, 10, 30 or 60. The default is 10 |
+| `interfaceFont` | The font of everything except the text of entries: `automatic` (the usual font of the operating system), `humanist` (a sans-serif font whose shapes come from handwriting), `serif`, `old-style` (a serif font like those of old books) or `monospace`. The default is `automatic` |
+| `writingFont` | The font of the text of entries, with the same choices |
+| `interfaceTextSize` | The text size of everything except the text of entries: `small`, `normal`, `large` or `very large`. The default is `normal` |
+| `writingTextSize` | The text size of entries, with the same choices |
+| `firstDayOfWeek` | The first day of the week in the calendar: `automatic` (as usual in the region that is set in the browser) or `monday` to `sunday`. The default is `automatic` |
+| `spellChecker` | Whether the browser checks the spelling of entries. The default is `false` |
+| `shortcuts` | Whether single keys, such as N for a new entry, work while the writer is not typing. The default is `true` |
+
+If a value is missing or not valid, the app uses the default for that setting alone.
 
 ```text
-content of a settings record = {"kind":"settings","lockAfterMinutes":60}
+content of a settings record = {"kind":"settings","lockAfterMinutes":60,"interfaceFont":"humanist"
+  ,"writingFont":"old-style","interfaceTextSize":"large","writingTextSize":"very large","firstDayO
+  fWeek":"monday","spellChecker":true,"shortcuts":false}
 ```
 
 ## Attachments

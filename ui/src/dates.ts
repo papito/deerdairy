@@ -12,11 +12,11 @@ const formatter = (options: Intl.DateTimeFormatOptions) => {
 };
 
 const local = { calendar: "gregory", dateStyle: "long" } as const;
-const dateAndTimeFormat = new Intl.DateTimeFormat(language, { ...local, dateStyle: "full", timeStyle: "short" });
 const longFormat = format({ dateStyle: "long" });
 const numberFormat = new Intl.NumberFormat(language, { useGrouping: false });
 
-export const dateAndTime = (date: Date) => dateAndTimeFormat.format(date);
+/** Made each time, because a format keeps the time zone in which it was made. */
+export const dateAndTime = (date: Date) => new Intl.DateTimeFormat(language, { ...local, dateStyle: "full", timeStyle: "short" }).format(date);
 export const today = () => new Intl.DateTimeFormat(language, local).format();
 
 export const day = formatter({ dateStyle: "long" });
@@ -91,4 +91,8 @@ export function weekStartOf(language: string): number {
 	return region === "MV" ? 5 : 1;
 }
 
-export const weekStart = weekStartOf(language);
+/** From Monday to Sunday, as in the settings. */
+export const weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+/** Takes the setting. */
+export const weekStartFrom = (chosen = "automatic") => (chosen === "automatic" ? weekStartOf(language) : weekdays.indexOf(chosen) + 1);

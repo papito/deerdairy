@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from "svelte";
+	import DeletedEntryButtons from "../browse/DeletedEntryButtons.svelte";
+	import { timeLeft } from "../clock.svelte.ts";
 	import Button from "../controls/Button.svelte";
 	import Dialog from "../controls/Dialog.svelte";
 	import Message from "../controls/Message.svelte";
@@ -7,25 +9,29 @@
 	import Editor from "../editor/Editor.svelte";
 	import { errorText, ServerError } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
-	import { type Entry, server, type Tag } from "../server.svelte.ts";
+	import { type DeletedTag, type Entry, server, type Tag } from "../server.svelte.ts";
 	import { Writing } from "../writing.svelte.ts";
 	import EntryDate from "./EntryDate.svelte";
+	import PastVersions from "./PastVersions.svelte";
 	import TagField from "./TagField.svelte";
 
 	type Props = {
 		entry: Pick<Entry, "date"> & Partial<Entry>;
 		/** Starts with the cursor in the text. */
 		inText: boolean;
+		/** What has just happened to the entry. */
+		news?: string;
 		back?: string;
 		tags: Map<string, Tag>;
+		withDeleted: Map<string, Tag | DeletedTag>;
 		onleave: () => void;
 		/** Opens another entry instead, or this one again. */
-		onopen: (id: string) => void;
+		onopen: (id: string, news?: string) => void;
 		/** The entry was changed elsewhere while this page was hidden, and nothing is unsaved here. */
 		onnewer: (entry: Entry, inText: boolean) => void;
 	};
 
-	const { entry, inText, back, tags, onleave, onopen, onnewer }: Props = $props();
+	const { entry, inText, news, back, tags, withDeleted, onleave, onopen, onnewer }: Props = $props();
 
 	let editor: Editor;
 	let page: HTMLElement;
@@ -81,13 +87,18 @@
 		onopen(outOfDate?.kept?.entry ?? writing.id);
 	}
 
+	/** The entry is not here anymore, so Back in the browser must not lead to it. */
+	function leaveForGood() {
+		writing.stop();
+		writing.status = "empty";
+		if (server.writing === writing) onleave(); // otherwise, the writer has already gone somewhere else
+	}
+
 	async function remove() {
 		if (!(await writing.mayGoOn())) return;
 		try {
 			if (writing.status !== "empty" && writing.revision) await server.deleteEntry(writing.id);
-			writing.stop();
-			writing.status = "empty";
-			onleave();
+			leaveForGood();
 		} catch (error) {
 			writing.failure = error as ServerError;
 		}
@@ -105,7 +116,24 @@
 		{#if editable}<Button look="quiet" icon="bin" label={m.entry_delete()} onclick={remove} />{/if}
 	</div>
 
-	{#if outOfDate}
+	{#if news}<Message>{news}</Message>{/if}
+	{#if entry.deleted}
+		{const neededTag = $derived(withDeleted.get(entry.neededTag ?? ""))}
+		<Message>
+			<p>{m.entry_deleted()}</p>
+			{#if neededTag}<p>{m.entry_deleted_tag({ name: neededTag.name })}</p>{/if}
+			<p class="soft">{timeLeft(entry.until!)}</p>
+			{#if !server.state.damage}
+				<div class="actions">
+					<DeletedEntryButtons
+						entry={{ id: writing.id, deleted: entry.deleted, neededTag: entry.neededTag }}
+						onrestored={() => onopen(writing.id, m.restored_entry({ date: day(entry.date) }))}
+						ongone={leaveForGood}
+					/>
+				</div>
+			{/if}
+		</Message>
+	{:else if outOfDate}
 		<Message kind="warning">
 			<p>{outOfDate.kept?.pastVersion ? m.out_of_date_version() : outOfDate.kept ? m.out_of_date_deleted() : m.out_of_date_nothing()}</p>
 			<div class="actions">
@@ -133,7 +161,22 @@
 		<TagField {writing} tags={[...tags.values()]} {editable} />
 	</header>
 
-	<Editor text={entry.text ?? ""} {editable} autofocus={inText} onchange={() => writing.changeText()} onescape={() => title.focus()} bind:this={editor!} />
+	<Editor
+		text={entry.text ?? ""}
+		{editable}
+		spellcheck={server.settings?.spellChecker}
+		autofocus={inText}
+		onchange={() => writing.changeText()}
+		onescape={() => title.focus()}
+		bind:this={editor!}
+	/>
+	<PastVersions
+		{writing}
+		canChange={!server.state.damage && !entry.deleted && !isGone}
+		tags={withDeleted}
+		onrestored={() => onopen(writing.id, m.version_restored())}
+		oncleared={() => title.focus()}
+	/>
 </article>
 
 {#snippet copying()}
@@ -196,7 +239,7 @@
 
 	h1 {
 		outline: none;
-		font-size: var(--heading-2-size);
+		font-size: var(--title-size);
 		font-weight: 650;
 		line-height: 1.2;
 	}

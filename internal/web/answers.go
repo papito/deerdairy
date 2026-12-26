@@ -12,6 +12,7 @@ import (
 	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
+	"github.com/papito/deerdairy/internal/settings"
 )
 
 // problem is an answer that says why a request failed.
@@ -46,6 +47,7 @@ var (
 	errBadRequest  = &problem{status: http.StatusBadRequest, Code: "bad_request"}
 	// errRepeated says nothing about how the first request ended.
 	errRepeated = &problem{status: http.StatusConflict, Code: "repeated"}
+	errDiskFull = &problem{status: http.StatusInsufficientStorage, Code: "disk_full"}
 	errInternal = &problem{status: http.StatusInternalServerError, Code: "internal"}
 )
 
@@ -74,7 +76,8 @@ var known = []struct {
 	{securestore.ErrKeySlotsDamaged, &problem{status: http.StatusConflict, Code: "key_slots_damaged"}},
 	{securestore.ErrUnreadable, &problem{status: http.StatusConflict, Code: "unreadable"}},
 	{securestore.ErrNoPermission, &problem{status: http.StatusConflict, Code: "no_permission"}},
-	{securestore.ErrDiskFull, &problem{status: http.StatusInsufficientStorage, Code: "disk_full"}},
+	{securestore.ErrDiskFull, errDiskFull},
+	{settings.ErrUnreadable, &problem{status: http.StatusConflict, Code: "settings_unreadable"}},
 }
 
 func answerTo(err error) *problem {
@@ -109,6 +112,9 @@ func answerTo(err error) *problem {
 		if errors.Is(err, k.err) {
 			return k.answer
 		}
+	}
+	if disk.IsFull(err) { // while saving settings.json
+		return errDiskFull
 	}
 	return errInternal
 }

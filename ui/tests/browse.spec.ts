@@ -1,8 +1,8 @@
 import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, ask, checkScreen, click, createJournal, editor, entries, expect, expectLocked, expectOpen, expectSaved, goBack, lock, looks,
-	newId, openEntry, setVisibility, showAll, sidebar, startEntry, tabTo, tagField, test, unlock,
+	addEntry, alert, allTags, answerOf, ask, checkScreen, click, createJournal, editor, entries, expect, expectLocked, expectOpen, expectSaved, goBack, lock, looks,
+	newId, openEntry, setVisibility, showAll, sidebar, startEntry, type Tags, tabTo, tagField, test, unlock,
 } from "./app.ts";
 
 const colors = ["red", "orange", "yellow", "lime", "green", "teal", "sky", "blue", "indigo", "purple", "pink", "brown"];
@@ -91,11 +91,6 @@ for (const look of looks) {
 		});
 	});
 }
-
-type Tags = { tags: { id: string; name: string; color?: string; emoji?: string; entries: number }[]; deleted: { name: string }[] };
-
-const allTags = (page: Page): Promise<Tags> =>
-	page.evaluate(async () => (await fetch("/api/tags", { headers: { Authorization: `Bearer ${sessionStorage.getItem("journal")}` } })).json());
 
 test("the calendar can be used with the keyboard alone, and names each day's entries and tags", async ({ openTab }) => {
 	const page = await openInDecember(openTab);
@@ -452,7 +447,7 @@ test("an answer that comes late never replaces a newer one", async ({ openTab })
 	const release: (() => void)[] = [];
 	const hold = (page: Page, path: string) =>
 		page.route(path, async (route) => {
-			const response = await route.fetch();
+			const response = await answerOf(route);
 			await new Promise<void>((resolve) => release.push(resolve));
 			await route.fulfill({ response });
 		}, { times: 1 });
@@ -658,7 +653,7 @@ test("a name that is taken leads to merging, which says what it changes", async 
 		await route.continue();
 	});
 	await click(page, m.tag_merge());
-	await expect(dialog(page).getByRole("status").filter({ hasText: m.tag_working() })).toBeVisible();
+	await expect(dialog(page).getByRole("status").filter({ hasText: m.working() })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(dialog(page)).toBeVisible();
 	finish();

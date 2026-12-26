@@ -104,8 +104,8 @@ func TestEntriesTagsAndDays(t *testing.T) {
 	w.expectAnswer("/api/kept", "", `[]`)
 
 	version := `{"id":` + w.id("/api/past-versions/list", one, "") + `}`
-	w.expectAnswer("/api/past-versions/list", one, `[{"id":ID,"tags":[ID],"edited":TIME,"kept":TIME,"until":TIME}]`)
-	w.expectAnswer("/api/past-versions/read", version, `{"id":ID,"tags":[ID],"edited":TIME,"kept":TIME,"until":TIME,"text":"late"}`)
+	w.expectAnswer("/api/past-versions/list", one, `[{"id":ID,"tags":[ID],"edited":TIME,"kept":TIME,"until":TIME,"fromOutdatedTab":true}]`)
+	w.expectAnswer("/api/past-versions/read", version, `{"id":ID,"tags":[ID],"edited":TIME,"kept":TIME,"until":TIME,"fromOutdatedTab":true,"text":"late"}`)
 	w.post("/api/past-versions/restore", version, 204)
 	w.expectAnswer("/api/entries/list", `{"to":"2026-12-24"}`,
 		`{"entries":[{"id":"01234","firstLine":"late","date":"2026-12-24","tags":[ID]},{"id":"abcde","firstLine":"","date":"2026-12-24","tags":[ID]}],"total":2,"days":1}`)

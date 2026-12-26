@@ -76,6 +76,7 @@ func (s *Server) routes() []route {
 		{"POST /api/recovery-key/remove", withOpenJournal(s.removeRecoveryKey)},
 		{"GET /api/settings", withOpenJournal(s.settings)},
 		{"POST /api/settings", withOpenJournal(s.changeSettings)},
+		{"POST /api/theme", withOpenJournal(s.changeTheme)},
 
 		{"POST /api/entries/save", withOpenJournal(s.saveEntry)},
 		{"POST /api/entries/read", askAboutOne((*journal.Journal).Entry)},

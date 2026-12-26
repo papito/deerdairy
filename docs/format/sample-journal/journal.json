@@ -143,7 +143,14 @@
       "description": "settings",
       "content": {
         "kind": "settings",
-        "lockAfterMinutes": 30
+        "lockAfterMinutes": 30,
+        "interfaceFont": "automatic",
+        "writingFont": "serif",
+        "interfaceTextSize": "normal",
+        "writingTextSize": "large",
+        "firstDayOfWeek": "sunday",
+        "spellChecker": false,
+        "shortcuts": true
       }
     },
     {

@@ -4,7 +4,7 @@
 	import Message from "../controls/Message.svelte";
 	import { errorText } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
-	import { type Entry, server, type Tag } from "../server.svelte.ts";
+	import { type DeletedTag, type Entry, server, type Tag } from "../server.svelte.ts";
 	import Session from "./Session.svelte";
 
 	type Props = {
@@ -15,13 +15,14 @@
 		/** The name of the place that the writer goes back to, if it has one. */
 		back?: string;
 		tags: Map<string, Tag>;
+		withDeleted: Map<string, Tag | DeletedTag>;
 		/** Called when the writer wants to go back. Ask server.writing before the view goes away. */
 		onleave: () => void;
 	};
 
-	const { id, date, back, tags, onleave }: Props = $props();
+	const { id, date, back, tags, withDeleted, onleave }: Props = $props();
 
-	let opened = $state.raw<{ entry: Pick<Entry, "date"> & Partial<Entry>; inText: boolean }>();
+	let opened = $state.raw<{ entry: Pick<Entry, "date"> & Partial<Entry>; inText: boolean; news?: string }>();
 	let failure = $state("");
 
 	onMount(() => {
@@ -29,16 +30,14 @@
 		else opened = { entry: { date }, inText: true };
 	});
 
-	async function open(id: string) {
+	async function open(id: string, news?: string) {
 		failure = "";
 		try {
-			show(await server.readEntry(id));
+			opened = { entry: await server.readEntry(id), inText: false, news };
 		} catch (error) {
 			failure = errorText(error);
 		}
 	}
-
-	const show = (entry: Entry, inText = false) => (opened = { entry, inText });
 </script>
 
 {#if failure}
@@ -48,7 +47,7 @@
 	</div>
 {:else if opened}
 	{#key opened}
-		<Session {...opened} {back} {tags} {onleave} onopen={open} onnewer={show} />
+		<Session {...opened} {back} {tags} {withDeleted} {onleave} onopen={open} onnewer={(entry, inText) => (opened = { entry, inText })} />
 	{/key}
 {/if}
 

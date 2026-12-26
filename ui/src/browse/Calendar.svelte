@@ -4,7 +4,7 @@
 	import Mark from "../controls/Mark.svelte";
 	import {
 		addDays, addMonths, dayInWeek, dayOfMonth, earliestMonth, firstDay, fullDay, lastDay, latestMonth, monthAndYear, monthOf, range, toCalendar, weekday,
-		weekdayLetter, weeksOf, weekStart,
+		weekdayLetter, weeksOf, weekStartFrom,
 	} from "../dates.ts";
 	import { m } from "../paraglide/messages.js";
 	import { type DaySummary, server, type Tag } from "../server.svelte.ts";
@@ -38,6 +38,7 @@
 	let tipTimer: number | undefined;
 
 	const inOrder = (a: string, b: string): Days => (a < b ? { from: a, to: b } : { from: b, to: a });
+	const weekStart = $derived(weekStartFrom(server.settings?.firstDayOfWeek));
 	const weeks = $derived(weeksOf(month, weekStart));
 	const isInMonth = (day: string | undefined): day is string => !!day && monthOf(day) === month;
 	const tabStop = $derived([reached, shown.to, shown.from, today].find(isInMonth) ?? firstDay(month));
@@ -279,8 +280,8 @@
 	.number {
 		display: grid;
 		place-items: center;
-		width: 1.9em;
-		height: 1.9em;
+		width: min(1.9em, 100%);
+		aspect-ratio: 1;
 		margin-inline: auto;
 		border: 1.5px solid transparent;
 		border-radius: 50%;
