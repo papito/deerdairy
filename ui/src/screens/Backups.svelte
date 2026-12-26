@@ -8,6 +8,7 @@
 	import { server } from "../server.svelte.ts";
 	import BackupFolder from "./BackupFolder.svelte";
 	import BackupPlace from "./BackupPlace.svelte";
+	import DeleteOlderButton from "./DeleteOlderButton.svelte";
 
 	let isBusy = $state(false);
 	let isDone = $state(false);
@@ -58,6 +59,7 @@
 	{#if backups.folder}
 		<Button aria-disabled={isBusy} onclick={() => run(() => server.useBackupFolder(""))}>{m.backups_folder_none()}</Button>
 	{/if}
+	<DeleteOlderButton />
 {/if}
 
 <style>

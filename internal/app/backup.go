@@ -80,12 +80,20 @@ func (h *Handle) BackUp(ctx context.Context) error { return h.Job(ctx, h.makeBac
 
 func (h *Handle) makeBackup(ctx context.Context, j *journal.Journal) error {
 	defer h.app.countStoppable()()
+	return h.useBackupFolder(ctx, func(root string) error {
+		_, err := backup.Make(ctx, j, root, h.app.now())
+		return err
+	})
+}
+
+// useBackupFolder also finds out whether a problem with the folder is the reason for an error.
+func (h *Handle) useBackupFolder(ctx context.Context, use func(root string) error) error {
 	chosen := h.app.chosenBackupFolder()
 	if _, err := os.Stat(chosen); chosen != "" && errors.Is(err, fs.ErrNotExist) {
 		slog.Info("did not make a backup", "error", ErrBackupFolderMissing)
 		return ErrBackupFolderMissing
 	}
-	_, err := backup.Make(ctx, j, h.app.backupRoot(chosen), h.app.now())
+	err := use(h.app.backupRoot(chosen))
 	if err != nil && ctx.Err() == nil {
 		if problem := h.app.checkBackupFolder(chosen); problem != nil {
 			return fmt.Errorf("%w: %w", problem, err)

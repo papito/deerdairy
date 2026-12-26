@@ -5,6 +5,7 @@
 	import { errorText } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
 	import { type DeletedEntry, server, type TagToRestore } from "../server.svelte.ts";
+	import ConfirmForGood from "./ConfirmForGood.svelte";
 	import RestoredTag from "./RestoredTag.svelte";
 
 	type Props = {
@@ -68,10 +69,10 @@
 		<RestoredTag {...restores} entryDeleted={entry.deleted} />
 	</Confirm>
 {:else if question}
-	<Confirm title={m.delete_entry_title()} action={m.delete_for_good()} look="danger" onconfirm={deleteForGood} onclose={close}>
+	<ConfirmForGood title={m.delete_entry_title()} onconfirm={deleteForGood} onclose={close}>
 		<p>{m.delete_final()}</p>
 		{#if question.deletes}<p>{m.delete_past_versions({ number: question.deletes })}</p>{/if}
-	</Confirm>
+	</ConfirmForGood>
 {/if}
 
 <style>

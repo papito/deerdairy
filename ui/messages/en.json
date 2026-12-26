@@ -186,6 +186,8 @@
 	"delete_entry_title": "Delete this entry for good?",
 	"delete_tag_title": "Delete the tag “{name}” for good?",
 	"delete_final": "You cannot undo this.",
+	"delete_in_backups": "What you delete can stay in backups for about three months.",
+	"delete_from_backups": "Remove from backups too",
 	"delete_past_versions": [
 		{
 			"declarations": ["input number", "local count = number: plural"],
@@ -612,6 +614,45 @@
 	"backups_overdue": "Your journal has changed since its last good backup, which is from {date}.",
 	"backups_settings": "Open the settings",
 
+	"older_delete": "Delete older backups",
+	"older_title": "Delete older backups?",
+	"older_text": "Deer Dairy makes a new backup first. Then it deletes:",
+	"older_backups": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} older backup",
+				"count=other": "{number} older backups"
+			}
+		}
+	],
+	"older_set_aside": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} copy of this journal that was set aside",
+				"count=other": "{number} copies of this journal that were set aside"
+			}
+		}
+	],
+	"older_only_copy": "First make sure that this journal has everything you want to keep. If you restored a backup, or part of your journal was damaged, older backups and copies may have entries that are missing here.",
+	"older_elsewhere": "Backups in folders that you used earlier are not deleted. If your backup folder is synced, the sync service may keep deleted files for some time.",
+	"older_unidentified": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} journal that was set aside is damaged. It may be a copy of this journal, but Deer Dairy cannot tell, so it is kept in this folder:",
+				"count=other": "{number} journals that were set aside are damaged. They may be copies of this journal, but Deer Dairy cannot tell, so they are kept in this folder:"
+			}
+		}
+	],
+	"older_none": "There are no older backups or copies of this journal.",
+	"older_done_title": "The older backups were deleted",
+	"older_done_text": "Your journal has a new backup.",
+
 	"export": "Export",
 	"export_title": "Export your journal",
 	"export_text": "An export is a copy of your journal in plain files that you can read without Deer Dairy. Each entry becomes one Markdown file.",
@@ -680,6 +721,7 @@
 	"error_no_permission": "Deer Dairy is not allowed to read or change the files of your journal.",
 	"error_not_an_emoji": "Choose one emoji.",
 	"error_not_found": "There is no journal.",
+	"error_older_copies_left": "Your journal has a new backup, but some older backups or copies could not be deleted. Another program may be using them. Please try again.",
 	"error_passphrase_common": "Many people use this passphrase, so it is easy to guess.",
 	"error_passphrase_mismatch": "The two passphrases are not the same.",
 	"error_passphrase_repeats": "This passphrase repeats itself, so it is easy to guess.",

@@ -3,7 +3,7 @@ import { day } from "../src/dates.ts";
 import { m } from "../src/paraglide/messages.js";
 import {
 	addEntry, alert, allTags, answerOf, ask, checkScreen, click, createJournal, editor, entries, expect, expectOpen, expectSaved, goBack, holdNextSave, looks, newId, openEntry,
-	sidebar, startEntry, storedTexts, tabTo, tagField, tagNamed, test, today, unlock,
+	recordRequests, sidebar, startEntry, storedTexts, tabTo, tagField, tagNamed, test, today, unlock,
 } from "./app.ts";
 
 const main = (page: Page) => page.getByRole("main");
@@ -258,6 +258,58 @@ test("deleting for good says first what goes too, and cannot be undone", async (
 	await page.goForward();
 	await expect(title(page)).toHaveText(m.deleted_title());
 	expect(await ask(page, "/api/entries/read", { id: last })).toEqual({ error: "gone" });
+});
+
+test("what is deleted for good can be removed from backups too", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	const id = await addEntry(page, "Two", { newTags: ["Work"] });
+	await rewrite(page, id, "Three");
+	await ask(page, "/api/entries/delete", { id: await addEntry(page, "One") });
+	await deleteTag(page, "Work");
+	const requests = recordRequests(page, "/api/backups/delete-older");
+	const deleteForGood = async (fromBackups: boolean) => {
+		if (fromBackups) await dialog(page).getByLabel(m.delete_from_backups()).check();
+		await confirm(page, m.delete_for_good());
+	};
+	const deleteOlder = async () => {
+		await expect(dialog(page)).toContainText(m.older_backups({ number: 1 }));
+		await confirm(page, m.older_delete());
+		await expect(dialog(page)).toContainText(m.older_done_text());
+		await confirm(page, m.close());
+		await noDialog(page);
+		await expect(title(page)).toBeFocused();
+	};
+
+	await page.reload();
+	await showDeleted(page);
+	await on(page, m.delete_for_good(), "One").click();
+	await deleteForGood(true);
+	await expect(entries(page)).toHaveCount(0); // the question stays when its entry is gone
+	await deleteOlder();
+	await deletedTags(page).getByRole("button", { name: m.delete_for_good() }).click();
+	await deleteForGood(true);
+	await expect(page.getByText(m.deleted_empty())).toBeVisible();
+	await deleteOlder();
+	expect(requests).toHaveLength(2);
+
+	await click(page, m.list_close());
+	await openEntry(page, "Three");
+	await openVersions(page);
+	await click(page, m.versions_clear());
+	await deleteForGood(true);
+	await expect(main(page).locator("details")).toHaveCount(0);
+	await deleteOlder();
+	expect(requests).toHaveLength(3);
+
+	await rewrite(page, id, "Four");
+	await page.reload();
+	await openEntry(page, "Four");
+	await openVersions(page);
+	await click(page, m.versions_clear());
+	await deleteForGood(false);
+	await noDialog(page);
+	expect(requests).toHaveLength(3);
 });
 
 for (const timezoneId of ["UTC", "Pacific/Kiritimati", "America/St_Johns"]) {

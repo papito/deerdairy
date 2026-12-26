@@ -71,6 +71,7 @@ const texts: Record<string, (details: Details) => string> = {
 	no_permission: m.error_no_permission,
 	not_an_emoji: m.error_not_an_emoji,
 	not_found: m.error_not_found,
+	older_copies_left: m.error_older_copies_left,
 	passphrase_common: m.error_passphrase_common,
 	passphrase_mismatch: m.error_passphrase_mismatch,
 	passphrase_repeats: m.error_passphrase_repeats,

@@ -55,3 +55,24 @@ func pastedFolder(text string) (folder string, absolute bool) {
 func (s *Server) makeBackup(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
 	return done(w, handle.BackUp(context.WithoutCancel(r.Context())))
 }
+
+func (s *Server) olderCopies(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
+	found, err := handle.OlderCopies(r.Context())
+	if err != nil {
+		return err
+	}
+	answer := struct {
+		Backups      int    `json:"backups"`
+		SetAside     int    `json:"setAside"`
+		Unidentified int    `json:"unidentified,omitzero"`
+		AsideFolder  string `json:"asideFolder,omitzero"` // where the unidentified journals are
+	}{Backups: found.Backups, SetAside: found.SetAside, Unidentified: found.Unidentified}
+	if found.Unidentified > 0 {
+		answer.AsideFolder = s.app.AsideFolder()
+	}
+	return send(w, http.StatusOK, answer)
+}
+
+func (s *Server) deleteOlderCopies(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
+	return done(w, handle.DeleteOlderCopies(context.WithoutCancel(r.Context())))
+}

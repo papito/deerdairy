@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Page } from "@playwright/test";
@@ -90,6 +90,60 @@ for (const look of looks) {
 			await expect(page.getByText(m.backups_done())).toBeVisible();
 			await expect(page.getByText(m.backups_local())).toBeVisible();
 			await expect(alert(page)).toHaveCount(0);
+		});
+
+		test("the settings offer to delete older backups, and say first how many there are", async ({ openTab, drive }) => {
+			const page = await openTab();
+			await createJournal(page);
+			await click(page, m.settings());
+			await mkdir(drive);
+			await field(page, m.backups_folder()).fill(drive);
+			await click(page, m.backups_folder_use());
+			await expect(page.getByText(m.backups_done())).toBeVisible();
+
+			const dialog = page.getByRole("dialog");
+			const deleteOlder = dialog.getByRole("button", { name: m.older_delete() });
+			await rename(drive, `${drive} 2`);
+			await click(page, m.older_delete());
+			await expect(dialog).toContainText(m.error_backup_folder_missing());
+			await expect(deleteOlder).toHaveCount(0);
+			await checkScreen(page);
+			await rename(`${drive} 2`, drive);
+			await dialog.getByRole("button", { name: m.try_again() }).click();
+			await expect(dialog).toContainText(m.older_backups({ number: 2 }));
+			await expect(alert(page)).toHaveText(m.older_only_copy());
+			await checkScreen(page);
+
+			await rename(drive, `${drive} 2`);
+			await deleteOlder.click();
+			await expect(dialog).toContainText(m.error_backup_folder_missing());
+			await rename(`${drive} 2`, drive);
+			expect(await backupsOn(drive)).toBe(1);
+			await dialog.getByRole("button", { name: m.try_again() }).click();
+			await deleteOlder.click();
+			await expect(dialog).toContainText(m.older_done_text());
+			await checkScreen(page);
+			await dialog.getByRole("button", { name: m.close() }).click();
+			await expect(dialog).toHaveCount(0);
+			await click(page, m.older_delete());
+			await expect(dialog).toContainText(m.older_backups({ number: 1 }));
+			expect(await backupsOn(drive)).toBe(1);
+		});
+
+		test("the page explains copies that were set aside", async ({ openTab }) => {
+			const page = await openTab();
+			await createJournal(page);
+			await click(page, m.settings());
+			const dialog = page.getByRole("dialog");
+			const answers = [{ backups: 0, setAside: 0 }, { backups: 1, setAside: 2, unidentified: 1, asideFolder: "/a/folder" }];
+			for (const json of answers) {
+				await page.route("**/api/backups/older", (route) => route.fulfill({ json }), { times: 1 });
+				await click(page, m.older_delete());
+				await expect(dialog).toContainText(json.backups ? m.older_set_aside({ number: 2 }) : m.older_none());
+				await checkScreen(page);
+				await dialog.getByRole("button", { name: json.backups ? m.cancel() : m.close() }).click();
+				await expect(dialog).toHaveCount(0);
+			}
 		});
 
 		test.describe(() => {
