@@ -39,6 +39,9 @@ type App struct {
 	lastTick moment
 }
 
+// Now returns the time on the wall clock.
+func (a *App) Now() time.Time { return a.now() }
+
 // Start reads the settings and takes a port. The folder must be claimed. now returns the time on the wall clock.
 func Start(folder string, now func() time.Time) (*App, error) {
 	file := settings.Open(folder)

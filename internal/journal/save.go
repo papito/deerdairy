@@ -3,6 +3,7 @@ package journal
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,12 +24,19 @@ type Save struct {
 	Base int64                       `json:"base"`
 	Text securestore.Hidden[*string] `json:"text"` // nil if it has not changed
 	Date Date                        `json:"date"`
+	// Tags are sent as changes, so that a page with an old list undoes nothing. Unknown ones are ignored.
+	AddTags    []securestore.ID `json:"addTags"`
+	RemoveTags []securestore.ID `json:"removeTags"`
+	// NewTags are the names of tags to add. A tag that does not exist yet is created.
+	NewTags securestore.Hidden[[]string] `json:"newTags"`
 }
 
 // Saved is the answer to a Save.
 type Saved struct {
 	// Revision is 0 if the entry was not saved, because it is new and empty or the save was out of date.
 	Revision int64 `json:"revision"`
+	// Tags are those that the entry has now. They are missing if the save was out of date.
+	Tags []securestore.ID `json:"tags,omitzero"`
 	// OutOfDate means that the entry was changed elsewhere, for example in another tab, so this save did not change it.
 	OutOfDate bool `json:"outOfDate,omitzero"`
 	// Kept is where the text of an out-of-date save is now. It is zero if there was none.
@@ -74,14 +82,54 @@ func (s Save) check() error {
 		text != nil && !utf8.ValidString(*text) {
 		return ErrInvalidSave
 	}
+	for _, name := range s.NewTags.Reveal() {
+		if _, err := tagName(name); err != nil {
+			return err
+		}
+	}
+	if text != nil {
+		return checkAddresses(*text)
+	}
 	return nil
 }
 
-func (s Save) change(entry *entryRecord) {
-	if text := s.Text.Reveal(); text != nil {
+// change also returns the tags that have to be created.
+func (v *view) change(entry *entryRecord, save Save) (created []*tag) {
+	if text := save.Text.Reveal(); text != nil {
 		entry.Text = *text
 	}
-	entry.Date = s.Date
+	entry.Date = save.Date
+	entry.Tags = slices.DeleteFunc(slices.Clone(entry.Tags), func(id securestore.ID) bool { return slices.Contains(save.RemoveTags, id) })
+	add := func(id securestore.ID) {
+		if !slices.Contains(entry.Tags, id) {
+			entry.Tags = append(entry.Tags, id)
+		}
+	}
+	for _, id := range save.AddTags {
+		if v.tags[id] != nil {
+			add(id)
+		}
+	}
+	for _, typed := range save.NewTags.Reveal() {
+		name, _ := tagName(typed)
+		t := newTag(securestore.NewID(), tagRecord{Kind: tagKind, Look: Look{Name: name}})
+		if existing := v.tagNamed(t.key); existing != nil {
+			add(existing.id)
+		} else if !slices.ContainsFunc(created, func(other *tag) bool { return other.key == t.key }) {
+			created = append(created, t)
+			add(t.id)
+		}
+	}
+	return created
+}
+
+func (tx *transaction) putTags(tags []*tag) error {
+	for _, t := range tags {
+		if err := tx.putTag(t.id, t.tagRecord); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Save saves an entry, unless it was changed elsewhere since the page opened it. In that case the new text is kept
@@ -104,8 +152,9 @@ func (j *Journal) Save(ctx context.Context, save Save, now time.Time) (Saved, er
 	}
 	err := j.update(ctx, now, func(tx *transaction) (err error) {
 		if j.isCurrent(save, next) {
-			err = j.edit(tx, save, &next, now)
-			next.answer = Saved{Revision: next.revision}
+			var tags []securestore.ID
+			tags, err = j.edit(tx, save, &next, now)
+			next.answer = Saved{Revision: next.revision, Tags: tags}
 		} else {
 			err = j.keep(tx, save, &next, now)
 			next.answer = Saved{OutOfDate: true, Kept: next.kept}
@@ -132,7 +181,8 @@ func (j *Journal) isCurrent(save Save, last session) bool {
 	}
 }
 
-func (j *Journal) edit(tx *transaction, save Save, s *session, now time.Time) (err error) {
+// edit returns the tags that the entry has afterwards.
+func (j *Journal) edit(tx *transaction, save Save, s *session, now time.Time) (tags []securestore.ID, err error) {
 	stored := j.entries[save.Entry]
 	if stored != nil && stored.revision != s.revision {
 		*s = session{number: s.number, revision: stored.revision, openedOn: stored.Date, kept: s.kept, keptRevision: s.keptRevision}
@@ -140,7 +190,7 @@ func (j *Journal) edit(tx *transaction, save Save, s *session, now time.Time) (e
 	before := entryRecord{Kind: entryKind, written: written{Dialect: dialect}}
 	if stored != nil {
 		if before, err = tx.entry(save.Entry); err != nil {
-			return err
+			return nil, err
 		}
 	} else if s.emptied == nil {
 		s.isNew, s.openedOn = true, save.Date
@@ -150,22 +200,26 @@ func (j *Journal) edit(tx *transaction, save Save, s *session, now time.Time) (e
 	if s.emptied != nil {
 		after = *s.emptied
 	}
-	save.change(&after)
+	created := j.change(&after, save)
+	tags = j.visible(after.Tags)
+	for _, t := range created {
+		tags = append(tags, t.id)
+	}
 
-	if after.isEmpty() {
+	if after.isBare() && len(tags) == 0 {
 		if s.emptied == nil && stored != nil {
 			err = j.empty(tx, before, s, stored, now)
 		}
 		s.emptied = &after
-		return err
+		return tags, err
 	}
 	if s.emptied == nil && after.Date == before.Date && after.sameAs(before.written) {
-		return nil
+		return tags, nil
 	}
 	if stored != nil && !s.isNew && s.pastVersion == (securestore.ID{}) && !after.sameAs(before.written) {
 		s.pastVersion = securestore.NewID()
-		if err := tx.putPastVersion(pastVersion{s.pastVersion, pastVersionRecord{pastVersionKind, save.Entry, now.UTC(), before.written}}); err != nil {
-			return err
+		if err := tx.putPastVersion(s.pastVersion, pastVersionRecord{pastVersionKind, save.Entry, now.UTC(), before.written}); err != nil {
+			return nil, err
 		}
 	}
 	if after.Created.IsZero() {
@@ -173,7 +227,10 @@ func (j *Journal) edit(tx *transaction, save Save, s *session, now time.Time) (e
 	}
 	after.Edited = now
 	s.emptied, s.revision = nil, tx.Version()
-	return tx.putEntry(entry{save.Entry, s.revision, after})
+	if err := tx.putTags(created); err != nil {
+		return nil, err
+	}
+	return tags, tx.putEntry(save.Entry, s.revision, after)
 }
 
 // empty removes an entry that the writer has emptied. An entry that is older than the session, or has past versions, goes to
@@ -195,45 +252,52 @@ func (j *Journal) empty(tx *transaction, before entryRecord, s *session, stored 
 	}
 	before.Date, before.Deleted = s.openedOn, now.UTC()
 	s.pastVersion, s.revision = securestore.ID{}, tx.Version()
-	return tx.putEntry(entry{stored.id, s.revision, before})
+	return tx.putEntry(stored.id, s.revision, before)
 }
 
-// keep stores the text of an out-of-date save as a past version, or as a new entry if the original was deleted.
+// keep stores the text of an out-of-date save as a past version, or as a new entry if the original was deleted. A save without
+// text is not kept: a tag can be added again, and a past version for each click would only hide those with text.
 func (j *Journal) keep(tx *transaction, save Save, s *session, now time.Time) (err error) {
 	text := save.Text.Reveal()
 	if text == nil || strings.TrimSpace(*text) == "" {
 		return nil
 	}
-	original := j.entries[save.Entry]
-	kept := entryRecord{Kind: entryKind, written: written{Dialect: dialect}}
-	if original != nil {
-		if kept, err = tx.entry(save.Entry); err != nil {
-			return err
-		}
-	}
-	save.change(&kept)
-	kept.Created, kept.Edited, kept.Deleted, kept.WriterNotTold = now, now, time.Time{}, true
-
-	earlier := j.entries[s.kept.Entry]
+	original, earlier := j.entries[save.Entry], j.entries[s.kept.Entry]
 	if s.kept.PastVersion != (securestore.ID{}) || earlier != nil && earlier.revision != s.keptRevision {
 		earlier = nil
 	}
+	kept := entryRecord{Kind: entryKind, written: written{Dialect: dialect}}
+	if j.pastVersions[s.kept.PastVersion] != nil {
+		var found pastVersionRecord
+		found, err = tx.pastVersion(s.kept.PastVersion)
+		kept.written = found.written
+	} else if earlier != nil {
+		kept, err = tx.entry(s.kept.Entry)
+	} else if original != nil {
+		kept, err = tx.entry(save.Entry)
+	}
+	if err != nil {
+		return err
+	}
+	if err := tx.putTags(j.change(&kept, save)); err != nil {
+		return err
+	}
+	kept.Edited, kept.Deleted, kept.DeletedWithTag, kept.WriterNotTold = now, time.Time{}, false, true
+
 	if earlier == nil && original != nil && !original.isDeleted() {
 		if j.pastVersions[s.kept.PastVersion] == nil {
 			s.kept = KeptAt{save.Entry, securestore.NewID()}
 		}
-		return tx.putPastVersion(pastVersion{s.kept.PastVersion, pastVersionRecord{pastVersionKind, save.Entry, now.UTC(), kept.written}})
+		return tx.putPastVersion(s.kept.PastVersion, pastVersionRecord{pastVersionKind, save.Entry, now.UTC(), kept.written})
 	}
 	if j.pastVersions[s.kept.PastVersion] != nil {
 		if err := tx.deletePastVersion(s.kept.PastVersion); err != nil {
 			return err
 		}
 	}
-	if earlier != nil {
-		kept.Created = earlier.Created
-	} else {
-		s.kept = KeptAt{Entry: securestore.NewID()}
+	if earlier == nil {
+		s.kept, kept.Created = KeptAt{Entry: securestore.NewID()}, now
 	}
 	s.keptRevision = tx.Version()
-	return tx.putEntry(entry{s.kept.Entry, s.keptRevision, kept})
+	return tx.putEntry(s.kept.Entry, s.keptRevision, kept)
 }

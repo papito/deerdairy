@@ -21,23 +21,33 @@ import (
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
-// describe says what a writer can see: the entries, each with its past versions.
+// describe says what a writer can see: the entries with their tags, each with its past versions, and the tags.
 func (d *desk) describe() string {
 	d.Helper()
+	needs := func(tag securestore.ID) string {
+		if text := d.needs(tag); text != "" {
+			return " " + text
+		}
+		return ""
+	}
 	with := func(id securestore.ID, text string) string {
-		if past := d.pastTexts(id); past != nil {
+		var past []string
+		for _, p := range must(d.PastVersions(id))(d.T).Reveal() {
+			past = append(past, must(d.PastVersion(p.ID))(d.T).Reveal().Text+d.marks(p.Tags)+needs(p.NeededTag))
+		}
+		if past != nil {
 			return fmt.Sprintf("%s (%s)", text, strings.Join(past, ", "))
 		}
 		return text
 	}
 	var live, deleted []string
-	for _, e := range must(d.Day(today))(d.T).Reveal() {
-		live = append(live, with(e.ID, e.Text))
+	for _, e := range must(d.Day(today, nil))(d.T).Reveal().Entries {
+		live = append(live, with(e.ID, e.Text+d.marks(e.Tags)))
 	}
-	for _, e := range must(d.RecentlyDeleted())(d.T).Reveal() {
-		deleted = append(deleted, with(e.ID, e.FirstLine))
+	for _, e := range must(d.RecentlyDeleted(nil))(d.T).Reveal().Entries {
+		deleted = append(deleted, with(e.ID, e.FirstLine+d.marks(e.Tags)+needs(e.NeededTag)))
 	}
-	found := strings.Join(live, ", ") + " | deleted: " + strings.Join(deleted, ", ")
+	found := strings.Join(live, ", ") + " | deleted: " + strings.Join(deleted, ", ") + d.describeTags()
 	if notTold := must(d.NotYetTold())(d.T); notTold != nil {
 		found += fmt.Sprintf(" | %d that the writer was not told about", len(notTold))
 	}
@@ -49,6 +59,8 @@ type scene struct {
 	d                                    *desk
 	id, old, past                        securestore.ID
 	fresh, current, late, lateForDeleted *tab
+
+	tags map[string]securestore.ID
 }
 
 const beforeChange = "second (first) | deleted: old (older)"
@@ -75,11 +87,94 @@ func (s *scene) save(ctx context.Context, tab *tab, text string) error {
 	return err
 }
 
-// changes has one change of each kind, and what the writer sees after it.
-var changes = map[string]struct {
+// tagScene is the same for all tests, because making it takes many saves. It also has deleted tags: "Trip", which an entry and
+// a past version need, and "Old", whose name is in use again.
+var tagScene struct {
+	once     sync.Once
+	database []byte
+	scene    scene
+	now      time.Time
+}
+
+func setTagScene(d *desk) *scene {
+	d.Helper()
+	tagScene.once.Do(func() {
+		fillDrawer(d)
+		s := scene{d: d, old: d.tagged("", "Trip").save.Entry, id: d.tagged("", "Trip").save.Entry}
+		d.edit(s.id).write("trip").retag("-Trip")
+		s.past = must(d.PastVersions(s.id))(d.T).Reveal()[0].ID
+		d.tagged("old", "Old")
+		d.mustAll(d.deleteTag("Trip"), d.deleteTag("Old"))
+		s.current = d.edit(d.tagged("new", "old").save.Entry)
+		s.tags = make(map[string]securestore.ID)
+		for _, name := range []string{"Work", "Home", "-Trip", "-Old"} {
+			s.tags[name] = d.tag(name)
+		}
+		d.time()
+		closeJournal(d.T, d.Journal)
+		tagScene.database, tagScene.scene, tagScene.now = must(os.ReadFile(d.paths.Database))(d.T), s, d.now
+		d.open()
+	})
+	s := tagScene.scene
+	closeJournal(d.T, d.Journal)
+	d.must(os.WriteFile(d.paths.Database, tagScene.database, 0o600))
+	d.now = tagScene.now
+	d.open()
+	s.d, s.current = d, &tab{d, s.current.save}
+	return &s
+}
+
+// kind is one kind of change, and what the writer sees after it.
+type kind struct {
 	do    func(ctx context.Context, s *scene) error
-	after string
-}{
+	after string // empty for changes to tags, which begin with setTagScene
+}
+
+func (k kind) set(d *desk) *scene {
+	d.Helper()
+	if k.after != "" {
+		return setScene(d)
+	}
+	return setTagScene(d)
+}
+
+// states returns what the writer sees before and after the change.
+func (k kind) states(t *testing.T) (before, after string) {
+	t.Helper()
+	d := sitDown(t)
+	s := k.set(d)
+	before = d.describe()
+	d.must(k.do(t.Context(), s))
+	if after = d.describe(); before == after || k.after != "" && after != k.after {
+		t.Errorf("changed %s\n   into %s\n   want %s", before, after, k.after)
+	}
+	return before, after
+}
+
+var changes = map[string]kind{
+	"saving a new tag": {do: func(ctx context.Context, s *scene) error {
+		s.current.save.NewTags = hideAll("New", "Newer")
+		return s.save(ctx, s.current, "newest")
+	}},
+	"renaming a tag": {do: func(ctx context.Context, s *scene) error {
+		return s.d.ChangeTag(ctx, journal.TagChange{ID: s.tags["Work"], Name: hide("Job")}, s.d.now)
+	}},
+	"merging tags": {do: func(ctx context.Context, s *scene) error {
+		return s.d.MergeTags(ctx, s.tags["Work"], s.tags["Home"], s.d.now)
+	}},
+	"deleting a tag":  {do: func(ctx context.Context, s *scene) error { return s.d.DeleteTag(ctx, s.tags["Work"], s.d.now) }},
+	"restoring a tag": {do: func(ctx context.Context, s *scene) error { return s.d.RestoreTag(ctx, s.tags["-Trip"], s.d.now) }},
+	"restoring a tag whose name is in use": {do: func(ctx context.Context, s *scene) error {
+		err := s.d.RestoreTag(ctx, s.tags["-Old"], s.d.now)
+		if errors.Is(err, securestore.ErrNotFound) {
+			return nil // it was replaced before
+		}
+		return err
+	}},
+	"deleting a tag for good":               {do: func(ctx context.Context, s *scene) error { return s.d.DeleteTagForGood(ctx, s.tags["-Trip"], s.d.now) }},
+	"restoring an entry with its tag":       {do: func(ctx context.Context, s *scene) error { return s.d.Restore(ctx, s.old, s.d.now) }},
+	"restoring a past version with its tag": {do: func(ctx context.Context, s *scene) error { return s.d.RestorePastVersion(ctx, s.past, s.d.now) }},
+
 	"saving a new entry": {
 		func(ctx context.Context, s *scene) error { return s.save(ctx, s.fresh, "new") },
 		"second (first), new | deleted: old (older)",
@@ -131,23 +226,24 @@ func (d *desk) expectState(when, want string) {
 
 func TestChangeWithAnUnknownResult(t *testing.T) {
 	for name, change := range changes {
-		for saved, want := range map[bool]string{true: change.after, false: beforeChange} {
+		before, after := change.states(t)
+		for saved, want := range map[bool]string{true: after, false: before} {
 			t.Run(fmt.Sprintf("%s, saved: %v", name, saved), func(t *testing.T) {
 				d := sitDown(t)
-				s := setScene(d)
+				s := change.set(d)
 				letRead := failAtTheEnd(t, d.paths, saved)
 				if err := change.do(t.Context(), s); !errors.Is(err, securestore.ErrUnsure) {
 					t.Errorf("got %v", err)
 				}
-				if _, err := d.Day(today); err == nil {
+				if _, err := d.Day(today, nil); err == nil {
 					t.Error("the journal answered although it cannot know the answer")
 				}
 				letRead()
 				d.expectState("afterwards", want)
 				d.must(change.do(t.Context(), s))
-				d.expectState("after trying again", change.after)
+				d.expectState("after trying again", after)
 				d.lock()
-				d.expectState("after locking", change.after)
+				d.expectState("after locking", after)
 			})
 		}
 	}
@@ -174,9 +270,10 @@ func TestChangeStoppedByLocking(t *testing.T) {
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
 			failed := 0
+			before, after := change.states(t)
 			for step := 1; ; step++ {
 				d := sitDown(t)
-				s := setScene(d)
+				s := change.set(d)
 				ctx, stop := context.WithCancel(t.Context())
 				reached := false
 				doAtStep(t, step, func() { reached = true; stop() })
@@ -184,12 +281,12 @@ func TestChangeStoppedByLocking(t *testing.T) {
 				stop()
 				switch {
 				case err == nil:
-					d.expectState("saved", change.after)
+					d.expectState("saved", after)
 				case errors.Is(err, context.Canceled):
 					failed++
-					d.expectState(fmt.Sprintf("stopped at step %d", step), beforeChange)
+					d.expectState(fmt.Sprintf("stopped at step %d", step), before)
 					d.must(change.do(t.Context(), s))
-					d.expectState("after trying again", change.after)
+					d.expectState("after trying again", after)
 				default:
 					t.Fatal(err)
 				}
@@ -207,8 +304,9 @@ func TestChangeStoppedByLocking(t *testing.T) {
 func TestClosingDuringAChange(t *testing.T) {
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
+			_, after := change.states(t)
 			d := sitDown(t)
-			s := setScene(d)
+			s := change.set(d)
 			closed := make(chan error)
 			doAtStep(t, 1, func() { go func() { closed <- d.Close() }() })
 			err := change.do(t.Context(), s)
@@ -223,7 +321,7 @@ func TestClosingDuringAChange(t *testing.T) {
 				}
 			}
 			d.open()
-			d.expectState("after opening again", change.after)
+			d.expectState("after opening again", after)
 		})
 	}
 }
@@ -253,10 +351,7 @@ const (
 
 func TestChangeStoppedAtAnyStepIsKeptCompletelyOrNotAtAll(t *testing.T) {
 	tests := maps.Clone(changes)
-	tests["cleaning up"] = struct {
-		do    func(ctx context.Context, s *scene) error
-		after string
-	}{
+	tests["cleaning up"] = kind{
 		func(_ context.Context, s *scene) error {
 			s.d.now = s.d.now.Add(journal.KeepFor)
 			s.d.lock()
@@ -264,10 +359,12 @@ func TestChangeStoppedAtAnyStepIsKeptCompletelyOrNotAtAll(t *testing.T) {
 		},
 		"second | deleted: ",
 	}
+	tests["cleaning up tags"] = kind{do: tests["cleaning up"].do}
 	if folder := os.Getenv(folderVariable); folder != "" {
-		s := setScene(sitDownAt(t, pathsIn(folder)))
+		test := tests[os.Getenv("JOURNAL_TEST_CHANGE")]
+		s := test.set(sitDownAt(t, pathsIn(folder)))
 		doAtStep(t, must(strconv.Atoi(os.Getenv(stepVariable)))(t), func() { os.Exit(stoppingCode) })
-		s.d.must(tests[os.Getenv("JOURNAL_TEST_CHANGE")].do(t.Context(), s))
+		s.d.must(test.do(t.Context(), s))
 		return
 	}
 	if testing.Short() {
@@ -276,6 +373,7 @@ func TestChangeStoppedAtAnyStepIsKeptCompletelyOrNotAtAll(t *testing.T) {
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			before, after := test.states(t)
 			for step, finished := 1, false; !finished; step++ {
 				d := &desk{T: t, paths: newJournal(t), now: now.Add(time.Hour)}
 				command := exec.CommandContext(t.Context(), must(os.Executable())(t), "-test.run", "^TestChangeStoppedAtAnyStepIsKeptCompletelyOrNotAtAll$")
@@ -286,7 +384,7 @@ func TestChangeStoppedAtAnyStepIsKeptCompletelyOrNotAtAll(t *testing.T) {
 					t.Fatalf("step %d: %v\n%s", step, err, output)
 				}
 				d.open()
-				if got := d.describe(); got != test.after && (finished || got != beforeChange) {
+				if got := d.describe(); got != after && (finished || got != before) {
 					t.Errorf("stopped at step %d: %s", step, got)
 				}
 				closeJournal(t, d.Journal)
@@ -309,10 +407,10 @@ func TestNothingWrittenIsEverLost(t *testing.T) {
 			var tabs []*tab
 			last := make(map[*tab]string) // what each tab wrote last
 			everyone := func() (ids []securestore.ID) {
-				for _, e := range must(d.Day(today))(t).Reveal() {
+				for _, e := range must(d.Day(today, nil))(t).Reveal().Entries {
 					ids = append(ids, e.ID)
 				}
-				for _, e := range must(d.RecentlyDeleted())(t).Reveal() {
+				for _, e := range must(d.RecentlyDeleted(nil))(t).Reveal().Entries {
 					ids = append(ids, e.ID)
 				}
 				return ids
@@ -401,7 +499,7 @@ func TestTabsCanSaveAtTheSameTime(t *testing.T) {
 				} else if !saved.OutOfDate {
 					accepted[i]++
 				}
-				if _, err := d.Day(today); err != nil {
+				if _, err := d.Day(today, nil); err != nil {
 					t.Error(err)
 				}
 				_ = d.Settings()

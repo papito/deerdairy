@@ -34,7 +34,7 @@ func Create(ctx context.Context, paths securestore.Paths, passphrase ChosenPassp
 	return read(securestore.Create(ctx, paths, passphrase.passphrase, recoveryKey, contentVersion, now))
 }
 
-// Open unlocks a journal with its passphrase or recovery key, and removes deleted entries and past versions that are older than KeepFor.
+// Open unlocks a journal with its passphrase or recovery key, and removes what was deleted or replaced longer ago than KeepFor.
 func Open(ctx context.Context, paths securestore.Paths, secret securestore.Secret, now time.Time) (*Journal, error) {
 	j, err := read(securestore.Open(ctx, paths, secret))
 	if err == nil {
@@ -64,13 +64,14 @@ func read(store *securestore.Store, err error) (opened *Journal, _ error) {
 		}
 	}
 	slices.SortFunc(j.live, compareEntries)
+	slices.SortFunc(j.deleted, latestDeletedFirst)
 	if unknown > 0 {
 		slog.Error("ignored records that cannot be understood", "count", unknown)
 	}
 	return j, nil
 }
 
-// learn does not keep j.live in order. The caller sorts it once at the end.
+// learn does not keep the lists of entries in order. The caller sorts them once at the end.
 func (j *Journal) learn(record securestore.Record) error {
 	var content struct {
 		Kind string `json:"kind"`
@@ -88,19 +89,24 @@ func (j *Journal) learn(record securestore.Record) error {
 		if err != nil {
 			return err
 		}
-		e := &entry{record.ID(), record.Version(), found}
-		e.Text = ""
+		e := newEntry(record.ID(), record.Version(), found)
 		j.entries[e.id] = e
-		if !e.isDeleted() {
-			j.live = append(j.live, e)
-		}
+		list, _ := j.listOf(e)
+		*list = append(*list, e)
 		return nil
 	case pastVersionKind:
 		found, err := readPastVersion(record, nil)
 		if err != nil {
 			return err
 		}
-		j.putPastVersion(pastVersion{record.ID(), found})
+		j.pastVersions[record.ID()] = newPastVersion(record.ID(), found)
+		return nil
+	case tagKind:
+		found, err := readTag(record)
+		if err != nil {
+			return err
+		}
+		j.tags[record.ID()] = newTag(record.ID(), found)
 		return nil
 	}
 	return errNotUnderstood
@@ -209,20 +215,32 @@ func (tx *transaction) pastVersion(id securestore.ID) (pastVersionRecord, error)
 	return readPastVersion(tx.Record(id))
 }
 
-func (tx *transaction) putEntry(e entry) error {
-	return tx.put(e.id, string(e.Date), e.entryRecord, func() { tx.journal.putEntry(e) })
+// putEntry takes the revision that the entry will have. A change to a tag itself keeps the old one.
+func (tx *transaction) putEntry(id securestore.ID, revision int64, record entryRecord) error {
+	e := newEntry(id, revision, record)
+	return tx.put(id, string(record.Date), record, func() { tx.journal.putEntry(e) })
 }
 
 func (tx *transaction) deleteEntry(id securestore.ID) error {
 	return tx.delete(id, func() { tx.journal.removeEntry(id) })
 }
 
-func (tx *transaction) putPastVersion(p pastVersion) error {
-	return tx.put(p.id, pastVersionKind, p.pastVersionRecord, func() { tx.journal.putPastVersion(p) })
+func (tx *transaction) putPastVersion(id securestore.ID, record pastVersionRecord) error {
+	p := newPastVersion(id, record)
+	return tx.put(id, pastVersionKind, record, func() { tx.journal.pastVersions[id] = p })
 }
 
 func (tx *transaction) deletePastVersion(id securestore.ID) error {
 	return tx.delete(id, func() { delete(tx.journal.pastVersions, id) })
+}
+
+func (tx *transaction) putTag(id securestore.ID, record tagRecord) error {
+	t := newTag(id, record)
+	return tx.put(id, tagKind, record, func() { tx.journal.tags[id] = t })
+}
+
+func (tx *transaction) deleteTag(id securestore.ID) error {
+	return tx.delete(id, func() { delete(tx.journal.tags, id) })
 }
 
 // ID stays the same for as long as the journal exists. It can be read without unlocking the journal.

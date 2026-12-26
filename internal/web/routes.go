@@ -76,6 +76,28 @@ func (s *Server) routes() []route {
 		{"POST /api/recovery-key/remove", withOpenJournal(s.removeRecoveryKey)},
 		{"GET /api/settings", withOpenJournal(s.settings)},
 		{"POST /api/settings", withOpenJournal(s.changeSettings)},
+
+		{"POST /api/entries/save", withOpenJournal(s.saveEntry)},
+		{"POST /api/entries/read", askAboutOne((*journal.Journal).Entry)},
+		{"POST /api/entries/list", question(listEntries)},
+		{"POST /api/entries/delete", changeOne(s, (*journal.Journal).Delete)},
+		{"POST /api/entries/restore", changeOne(s, (*journal.Journal).Restore)},
+		{"POST /api/entries/delete-for-good", changeOne(s, (*journal.Journal).DeleteForGood)},
+		{"POST /api/day", question(readDay)},
+		{"POST /api/calendar", question(showCalendar)},
+		{"POST /api/recently-deleted", question(listDeleted)},
+		{"POST /api/past-versions/list", askAboutOne((*journal.Journal).PastVersions)}, // of an entry
+		{"POST /api/past-versions/read", askAboutOne((*journal.Journal).PastVersion)},
+		{"POST /api/past-versions/restore", changeOne(s, (*journal.Journal).RestorePastVersion)},
+		{"POST /api/past-versions/clear", changeOne(s, (*journal.Journal).ClearPastVersions)}, // all of an entry
+		{"GET /api/kept", questionWithoutBody(listKept)},
+		{"POST /api/kept/told", change(s, markTold)},
+		{"GET /api/tags", questionWithoutBody((*journal.Journal).Tags)},
+		{"POST /api/tags/change", change(s, changeTag)},
+		{"POST /api/tags/merge", change(s, mergeTags)},
+		{"POST /api/tags/delete", changeOne(s, (*journal.Journal).DeleteTag)},
+		{"POST /api/tags/restore", changeOne(s, (*journal.Journal).RestoreTag)},
+		{"POST /api/tags/delete-for-good", changeOne(s, (*journal.Journal).DeleteTagForGood)},
 	}
 }
 

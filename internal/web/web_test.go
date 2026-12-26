@@ -404,14 +404,17 @@ func TestPageExplainsEveryKnownProblem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	codes := []string{"newer", "too_early", "wrong_passphrase", "wrong_recovery_key", "recovery_key_typo"}
+	codes := []string{
+		"gone", "image_not_allowed", "link_not_allowed", "newer", "recovery_key_typo", "tag_name_taken", "too_early", "too_large",
+		"wrong_passphrase", "wrong_recovery_key",
+	}
 	for _, k := range known {
 		if k.answer != errBadRequest {
 			codes = append(codes, k.answer.Code)
 		}
 	}
 	for _, code := range codes {
-		if !regexp.MustCompile(`\t` + code + `: (m\.|typoText)`).Match(texts) {
+		if !regexp.MustCompile(`\t` + code + `: (m\.|typoText|\()`).Match(texts) {
 			t.Errorf("the page has no text for %s", code)
 		}
 	}

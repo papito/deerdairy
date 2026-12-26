@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+// Save refuses images, so this one is put into the journal without it.
+func TestFirstLineIsNotTheDescriptionOfAnImage(t *testing.T) {
+	d := sitDown(t)
+	id := d.newEntry().write("The lake").save.Entry
+	d.changeRecord(id, `"text":"`, `"text":"![a lake](attachments/1.jpg)\n\n`)
+	d.must(d.Delete(t.Context(), id, d.time()))
+	d.expect("Recently deleted", d.deleted(), "2026-12-25 The lake")
+}
+
 func TestFirstLine(t *testing.T) {
 	d := sitDown(t)
 	for text, want := range map[string]string{
@@ -15,7 +24,6 @@ func TestFirstLine(t *testing.T) {
 		"1. First\n2. Second":                              "First",
 		"> > A quote\n> > goes on\n\nEnd":                  "A quote goes on",
 		"-\n- after an empty item":                         "after an empty item",
-		"![a lake](attachments/1.jpg)\n\nThe lake":         "The lake",
 		"[The *lake*](https://example.com \"title\")":      "The lake",
 		"<https://example.com> and `a * b  c`":             "https://example.com and a * b c",
 		"Fish &amp; chips \\*fresh\\* &lt;b> &#x1F98C; \\": "Fish & chips *fresh* <b> 🦌 \\",
@@ -32,7 +40,7 @@ func TestFirstLine(t *testing.T) {
 	} {
 		id := d.newEntry().write(text).save.Entry
 		d.must(d.Delete(t.Context(), id, d.time()))
-		listed := must(d.RecentlyDeleted())(t).Reveal()
+		listed := must(d.RecentlyDeleted(nil))(t).Reveal().Entries
 		if got := listed[0].FirstLine; got != want {
 			t.Errorf("%q: got %q, want %q", text, got, want)
 		}

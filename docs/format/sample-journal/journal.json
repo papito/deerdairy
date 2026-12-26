@@ -80,7 +80,9 @@
         "kept": "2026-12-25T07:25:00Z",
         "text": "To be continued tomorrow",
         "dialect": "commonmark-0.31.2+strikethrough+tasklist",
-        "tags": [],
+        "tags": [
+          "a0020000000000000000000000000000"
+        ],
         "attachments": [],
         "edited": "2026-12-25T08:25:00+01:00",
         "writerNotTold": true
@@ -95,7 +97,10 @@
         "created": "2026-12-24T21:10:00-05:00",
         "text": "Continued, and finished.",
         "dialect": "commonmark-0.31.2+strikethrough+tasklist",
-        "tags": [],
+        "tags": [
+          "a0010000000000000000000000000000",
+          "a0020000000000000000000000000000"
+        ],
         "attachments": [],
         "edited": "2026-12-25T08:20:00+01:00"
       }
@@ -116,11 +121,48 @@
       }
     },
     {
+      "id": "7f030000000000000000000000000000",
+      "description": "2026-12-24",
+      "content": {
+        "kind": "entry",
+        "date": "2026-12-24",
+        "created": "2026-12-25T08:26:00+01:00",
+        "text": "",
+        "dialect": "commonmark-0.31.2+strikethrough+tasklist",
+        "tags": [
+          "a0020000000000000000000000000000"
+        ],
+        "attachments": [],
+        "edited": "2026-12-25T08:26:00+01:00",
+        "deleted": "2026-12-25T07:29:30Z",
+        "deletedWithTag": true
+      }
+    },
+    {
       "id": "90030000000000000000000000000000",
       "description": "settings",
       "content": {
         "kind": "settings",
         "lockAfterMinutes": 30
+      }
+    },
+    {
+      "id": "a0010000000000000000000000000000",
+      "description": "tag",
+      "content": {
+        "kind": "tag",
+        "name": "Größe & 日記",
+        "color": "teal",
+        "emoji": "👩‍👩‍👧"
+      }
+    },
+    {
+      "id": "a0020000000000000000000000000000",
+      "description": "tag",
+      "content": {
+        "kind": "tag",
+        "name": "Commute",
+        "deleted": "2026-12-25T07:29:30Z"
       }
     },
     {

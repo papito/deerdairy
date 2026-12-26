@@ -1,6 +1,6 @@
 import { m } from "./paraglide/messages.js";
 
-type Details = { seconds?: number; unusable?: string; group?: number; characters?: number };
+type Details = { seconds?: number; unusable?: string; group?: number; characters?: number; tag?: string; address?: string };
 
 /** A failed request, with the server's error code, or a mistake that the page found itself. */
 export class ServerError extends Error {
@@ -35,14 +35,18 @@ const fields: Record<string, string> = {
 const texts: Record<string, (details: Details) => string> = {
 	damaged: m.error_damaged,
 	disk_full: m.error_disk_full,
+	gone: m.error_gone,
+	image_not_allowed: ({ address = "" }) => m.error_image_not_allowed({ address }),
 	in_use: m.error_in_use,
 	journal_exists: m.error_journal_exists,
 	journal_open: m.error_journal_open,
 	key_slots_damaged: m.error_key_slots_damaged,
 	key_unsure: m.notice_key_unsure,
+	link_not_allowed: ({ address = "" }) => m.error_link_not_allowed({ address }),
 	locked: m.error_locked,
 	newer: m.error_newer,
 	no_permission: m.error_no_permission,
+	not_an_emoji: m.error_not_an_emoji,
 	not_found: m.error_not_found,
 	passphrase_common: m.error_passphrase_common,
 	passphrase_mismatch: m.error_passphrase_mismatch,
@@ -52,7 +56,11 @@ const texts: Record<string, (details: Details) => string> = {
 	passphrase_unsure: m.notice_passphrase_unsure,
 	quitting: m.error_quitting,
 	recovery_key_typo: typoText,
+	tag_name_taken: m.error_tag_name_taken,
+	tag_name_too_long: m.error_tag_name_too_long,
+	tag_name_unusable: m.error_tag_name_unusable,
 	too_early: m.error_too_early,
+	too_large: m.error_too_large,
 	unreadable: m.error_unreadable,
 	wrong_group: ({ group = 0 }) => m.key_type_wrong({ number: group }),
 	wrong_passphrase: m.error_wrong_passphrase,

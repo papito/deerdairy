@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -141,7 +142,7 @@ func (tab *tab) move(day journal.Date) {
 
 func (d *desk) texts(day journal.Date) (found []string) {
 	d.Helper()
-	for _, e := range must(d.Day(day))(d.T).Reveal() {
+	for _, e := range must(d.Day(day, nil))(d.T).Reveal().Entries {
 		found = append(found, e.Text)
 	}
 	return found
@@ -150,14 +151,14 @@ func (d *desk) texts(day journal.Date) (found []string) {
 func (d *desk) pastTexts(id securestore.ID) (found []string) {
 	d.Helper()
 	for _, p := range must(d.PastVersions(id))(d.T).Reveal() {
-		found = append(found, p.Text)
+		found = append(found, must(d.PastVersion(p.ID))(d.T).Reveal().Text)
 	}
 	return found
 }
 
 func (d *desk) deleted() (found []string) {
 	d.Helper()
-	for _, e := range must(d.RecentlyDeleted())(d.T).Reveal() {
+	for _, e := range must(d.RecentlyDeleted(nil))(d.T).Reveal().Entries {
 		found = append(found, string(e.Date)+" "+e.FirstLine)
 	}
 	return found
@@ -417,6 +418,21 @@ func useStoreAfter(d *desk, check func(records map[string]int)) {
 	d.open()
 }
 
+// changeRecord changes the JSON of a record without the journal package.
+func (d *desk) changeRecord(id securestore.ID, old, new string) {
+	d.Helper()
+	closeJournal(d.T, d.Journal)
+	useStore(d.T, d.paths, func(store *securestore.Store) error {
+		record, err := store.Record(id)
+		if err != nil {
+			return err
+		}
+		content := strings.Replace(string(record.Content()), old, new, 1)
+		return store.Update(d.Context(), d.now, func(tx *securestore.Tx) error { return tx.Put(id, record.Description(), []byte(content)) })
+	})
+	d.open()
+}
+
 func TestEmptiedEntryGoesToRecentlyDeletedAsItWasBeforeTheSession(t *testing.T) {
 	for name, edit := range map[string]func(*tab){
 		"at once":                   func(*tab) {},
@@ -484,7 +500,7 @@ func TestSavesCanBeRepeatedAndOvertakeEachOther(t *testing.T) {
 	answer := send(third)
 	revision := d.entry(id).Revision
 	for _, save := range []journal.Save{second, first, third, third} {
-		if got := send(save); got != answer {
+		if got := send(save); !reflect.DeepEqual(got, answer) {
 			t.Errorf("got %+v, want %+v", got, answer)
 		}
 	}
@@ -495,7 +511,7 @@ func TestSavesCanBeRepeatedAndOvertakeEachOther(t *testing.T) {
 
 	// Even if the entry was changed elsewhere, a repeated save gets the same answer as before, and not the new revision.
 	d.edit(id).write("elsewhere")
-	if got := send(third); got != answer {
+	if got := send(third); !reflect.DeepEqual(got, answer) {
 		t.Errorf("got %+v, want %+v", got, answer)
 	}
 	tab.save.Number, tab.save.Base = 3, answer.Revision
@@ -608,7 +624,7 @@ func TestOutOfDateSaveWithoutTextKeepsNothing(t *testing.T) {
 	}
 	late.save.Date, late.save.Text = "2026-12-01", securestore.Hidden[*string]{}
 	late.save.Number++
-	if saved := must(late.send())(t); saved != (journal.Saved{OutOfDate: true}) {
+	if saved := must(late.send())(t); !reflect.DeepEqual(saved, journal.Saved{OutOfDate: true}) {
 		t.Errorf("got %+v", saved)
 	}
 	d.expectToday("newer")
@@ -763,7 +779,7 @@ func TestRestoringAPastVersion(t *testing.T) {
 	version := func(text string) securestore.ID {
 		t.Helper()
 		for _, p := range must(d.PastVersions(id))(t).Reveal() {
-			if p.Text == text {
+			if must(d.PastVersion(p.ID))(t).Reveal().Text == text {
 				return p.ID
 			}
 		}
@@ -806,21 +822,12 @@ func TestRestoringAPastVersion(t *testing.T) {
 	}
 }
 
-// Tags and attachments come with later features, but what is there must not be lost.
-func TestTagsAndAttachmentsStayWithTheirText(t *testing.T) {
+// The record of a tag can be damaged, for example.
+func TestAttachmentsAndUnknownTagsStayWithTheirText(t *testing.T) {
 	d := sitDown(t)
 	id := d.newEntry().write("one").save.Entry
 	const with = `"tags":["0123456789abcdef0123456789abcdef"],"attachments":["fedcba9876543210fedcba9876543210"]`
-	closeJournal(t, d.Journal)
-	useStore(t, d.paths, func(store *securestore.Store) error {
-		record, err := store.Record(id)
-		if err != nil {
-			return err
-		}
-		content := strings.Replace(string(record.Content()), `"tags":[],"attachments":[]`, with, 1)
-		return store.Update(t.Context(), now, func(tx *securestore.Tx) error { return tx.Put(id, record.Description(), []byte(content)) })
-	})
-	d.open()
+	d.changeRecord(id, `"tags":[],"attachments":[]`, with)
 	d.edit(id).write("two")
 	d.must(d.Delete(t.Context(), id, d.time()))
 	d.must(d.Restore(t.Context(), id, d.time()))
@@ -956,6 +963,7 @@ func TestRecordsThatCannotBeUnderstoodAreLeftAlone(t *testing.T) {
 		strings.Replace(start, "0.31.2", "0.99", 1) + date + times + `}`,
 		strings.Replace(start, `"text":"text"`, `"text":["text"]`, 1) + date + times + `,"deleted":"2020-01-01T00:00:00Z"}`,
 		`{"kind":"past version","entry":"0123456789abcdef0123456789abcdef","text":"text","dialect":"commonmark-0.31.2+strikethrough+tasklist","edited":"2020-01-01T00:00:00Z"}`,
+		`{"kind":"tag","color":"red"}`, `{"kind":"tag","name":" "}`, `{"kind":"tag","name":"Work","color":"beige"}`, `{"kind":"tag","name":["Work"]}`,
 		`{"kind":"past version","text":"text","dialect":"commonmark-0.31.2+strikethrough+tasklist","edited":"2020-01-01T00:00:00Z","kept":"2020-01-01T00:00:00Z"}`,
 	}
 	useStore(t, d.paths, func(store *securestore.Store) error {
@@ -969,6 +977,9 @@ func TestRecordsThatCannotBeUnderstoodAreLeftAlone(t *testing.T) {
 	d.open()
 	d.expectToday("fine")
 	d.expect("Recently deleted", d.deleted())
+	if tags := d.tags(); len(tags.Tags)+len(tags.Deleted) > 0 {
+		t.Errorf("found %+v", tags)
+	}
 	d.newEntry().write("still works")
 	useStoreAfter(d, func(records map[string]int) {
 		if records["strange"] != len(contents) {
@@ -987,24 +998,29 @@ func TestRecordsAreAsTheFormatDocumentSays(t *testing.T) {
 	d.edit(tab.save.Entry).write("A quiet day at the lake.")
 	late.writeTooLate("A quiet day at home.")
 	d.must(d.Delete(t.Context(), tab.save.Entry, d.time()))
+	d.tagged("", "Lake")
+	lake := d.tag("Lake")
+	d.mustAll(d.ChangeTag(t.Context(), journal.TagChange{ID: lake, Color: hide("blue"), Emoji: hide("🦌")}, d.time()), d.deleteTag("Lake"))
 	closeJournal(t, d.Journal)
 	document := string(must(os.ReadFile("../../docs/format.md"))(t))
 	document = strings.ReplaceAll(document, "\n  ", "")
+	descriptions := make(map[string]int)
 	useStore(t, d.paths, func(store *securestore.Store) error {
 		for record, err := range store.Records() {
 			if err != nil {
 				return err
 			}
-			content := strings.ReplaceAll(string(record.Content()), tab.save.Entry.String(), "202122232425262728292a2b2c2d2e2f")
+			content := strings.NewReplacer(tab.save.Entry.String(), "202122232425262728292a2b2c2d2e2f", lake.String(), "303132333435363738393a3b3c3d3e3f").Replace(string(record.Content()))
 			if !strings.Contains(document, "= "+content+"\n") {
 				t.Errorf("this is not in the format document: %s", content)
 			}
-			if want := map[bool]string{true: "2026-12-24", false: "past version"}[record.ID() == tab.save.Entry]; record.Description() != want {
-				t.Errorf("the description is %q, want %q", record.Description(), want)
-			}
+			descriptions[record.Description()]++
 		}
 		return nil
 	})
+	if want := map[string]int{"2026-12-24": 1, "past version": 2, "2026-12-25": 1, "tag": 1}; !maps.Equal(descriptions, want) {
+		t.Errorf("descriptions: %v, want %v", descriptions, want)
+	}
 	d.open()
 }
 
@@ -1019,6 +1035,15 @@ func TestContentPrintsAsHidden(t *testing.T) {
 	tab.writeTooLate(private + "?")
 	d.edit(tab.save.Entry).write("")
 	d.must(d.Delete(t.Context(), tab.save.Entry, d.time()))
+	tab.save.NewTags = hideAll(private)
+	_, addressErr := tab.try("[a](file:///" + private + ")")
+	tagged := d.tagged("", private)
+	last := must(tagged.send())(t)
+	tagID := d.tag(private)
+	change := journal.TagChange{ID: tagID, Name: hide(private + "\n"), Emoji: hide(private)}
+	tagErr := d.ChangeTag(t.Context(), change, now)
+	d.newEntry().retag("Work")
+	takenErr := d.rename("Work", private)
 	_, dateErr := d.Save(t.Context(), journal.Save{Date: "05/06/1987 " + private}, now)
 	jsonErr := json.Unmarshal([]byte(`{"date":"`+private+`"}`), new(journal.Save))
 	for name, value := range map[string]any{
@@ -1026,10 +1051,21 @@ func TestContentPrintsAsHidden(t *testing.T) {
 		"journal inside":   struct{ J *journal.Journal }{d.Journal},
 		"save":             tab.save,
 		"entry":            must(d.Entry(tab.save.Entry))(t),
-		"day":              must(d.Day(day))(t),
+		"day":              must(d.Day(day, nil))(t),
 		"past versions":    must(d.PastVersions(tab.save.Entry))(t),
-		"Recently deleted": must(d.RecentlyDeleted())(t),
+		"Recently deleted": must(d.RecentlyDeleted(nil))(t),
 		"date":             day,
+		"range":            journal.Range{From: day, To: day},
+		"list":             must(d.List(journal.Range{}, nil))(t),
+		"calendar":         must(d.Days(day, today))(t),
+		"tags":             must(d.Tags())(t),
+		"past version":     must(d.PastVersion(must(d.PastVersions(tab.save.Entry))(t).Reveal()[0].ID))(t),
+		"tag change":       change,
+		"tag error":        tagErr,
+		"name error":       takenErr,
+		"address error":    addressErr,
+		"address":          errors.Unwrap(fmt.Errorf("%w", addressErr)),
+		"saved":            last,
 		"invalid save":     dateErr,
 	} {
 		for _, format := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {

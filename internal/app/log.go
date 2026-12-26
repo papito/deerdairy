@@ -175,7 +175,8 @@ func logNumbers(folder string) (numbers []int, err error) {
 var constant = []error{
 	ErrJournalOpen, ErrLocked, ErrQuitting, ErrRunning, errCrashed, errRunningFile,
 	disk.ErrInUse,
-	journal.ErrInvalidSave, journal.ErrInvalidSettings, journal.ErrPassphraseCommon, journal.ErrPassphraseRepeats,
+	journal.ErrInvalidSave, journal.ErrInvalidSettings, journal.ErrNoSuchColor, journal.ErrNotAnEmoji, journal.ErrTagNameTooLong,
+	journal.ErrTagNameUnusable, journal.ErrPassphraseCommon, journal.ErrPassphraseRepeats,
 	journal.ErrPassphraseSequence, journal.ErrPassphraseTooShort,
 	securestore.ErrChangedElsewhere, securestore.ErrClosed, securestore.ErrDamaged, securestore.ErrDiskFull,
 	securestore.ErrJournalExists, securestore.ErrKeySlotsDamaged, securestore.ErrNoPermission, securestore.ErrNotFound,

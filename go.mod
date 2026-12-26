@@ -3,6 +3,7 @@ module github.com/papito/deerdairy
 go 1.27.5
 
 require (
+	github.com/rivo/uniseg v0.4.7
 	github.com/yuin/goldmark v1.8.8
 	golang.org/x/crypto v0.62.0
 	golang.org/x/sys v0.51.0

@@ -133,19 +133,19 @@ func TestTheAppUnderstandsTheSample(t *testing.T) {
 	defer func() { _ = opened.Close() }()
 	var found []string
 	for _, day := range []entries.Date{"2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26"} {
-		listed, err := opened.Day(day)
+		listed, err := opened.Day(day, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, entry := range listed.Reveal() {
+		for _, entry := range listed.Reveal().Entries {
 			versions, err := opened.PastVersions(entry.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			found = append(found, fmt.Sprintf("%s, %d past versions", string(day), len(versions.Reveal())))
+			found = append(found, fmt.Sprintf("%s, %d tags, %d past versions", string(day), len(entry.Tags), len(versions.Reveal())))
 		}
 	}
-	deleted, err := opened.RecentlyDeleted()
+	deleted, err := opened.RecentlyDeleted(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,8 +153,15 @@ func TestTheAppUnderstandsTheSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"2026-12-23, 0 past versions", "2026-12-24, 2 past versions", "2026-12-26, 0 past versions"}
-	if !slices.Equal(found, want) || len(deleted.Reveal()) != 1 || len(notTold) != 1 || opened.Settings().LockAfterMinutes != 30 {
-		t.Errorf("found %q, %d deleted, %d not told yet, %+v", found, len(deleted.Reveal()), len(notTold), opened.Settings())
+	tags, err := opened.Tags()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"2026-12-23, 0 tags, 0 past versions", "2026-12-24, 1 tags, 2 past versions", "2026-12-26, 0 tags, 0 past versions"}
+	if !slices.Equal(found, want) || deleted.Reveal().Total != 2 || len(notTold) != 1 || opened.Settings().LockAfterMinutes != 30 {
+		t.Errorf("found %q, %d deleted, %d not told yet, %+v", found, deleted.Reveal().Total, len(notTold), opened.Settings())
+	}
+	if live, gone := tags.Reveal().Tags, tags.Reveal().Deleted; len(live) != 1 || live[0].Entries != 1 || len(gone) != 1 || gone[0].Returning != 1 {
+		t.Errorf("found %+v and %+v", live, gone)
 	}
 }

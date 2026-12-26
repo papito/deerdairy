@@ -1,16 +1,16 @@
 package journal
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
-// KeepFor is the shortest time that deleted entries and past versions are kept.
+// KeepFor is the shortest time that deleted entries, deleted tags and past versions are kept.
 const KeepFor = 30 * 24 * time.Hour
 
 // Entry is a whole entry. Methods return it hidden, because it is content.
@@ -19,31 +19,37 @@ type Entry struct {
 	Revision int64            `json:"revision"`
 	Text     string           `json:"text"`
 	Date     Date             `json:"date"`
-	Tags     []securestore.ID `json:"tags"`
+	Tags     []securestore.ID `json:"tags"` // without deleted ones
 	// Created and Edited are in the time zone where the writer was.
 	Created time.Time `json:"created"`
 	Edited  time.Time `json:"edited"`
 	// WrittenOnAnotherDay means that the entry date is not the day on which the entry was created.
 	WrittenOnAnotherDay bool `json:"writtenOnAnotherDay,omitzero"`
-	// Deleted is zero unless the entry is in Recently deleted.
-	Deleted time.Time `json:"deleted,omitzero"`
+	inRecentlyDeleted
 }
 
-// ListedEntry is what a list shows of an entry.
-type ListedEntry struct {
-	ID        securestore.ID   `json:"id"`
-	FirstLine string           `json:"firstLine"`
-	Date      Date             `json:"date"`
-	Tags      []securestore.ID `json:"tags"`
-	Deleted   time.Time        `json:"deleted,omitzero"`
+// inRecentlyDeleted is zero for an entry that is not there.
+type inRecentlyDeleted struct {
+	Deleted time.Time `json:"deleted,omitzero"`
+	Until   time.Time `json:"until,omitzero"` // the entry can be restored at least until then
+	// NeededTag is a deleted tag that is restored together with the entry, because the entry has nothing else.
+	NeededTag securestore.ID `json:"neededTag,omitzero"`
 }
 
 type PastVersion struct {
 	ID     securestore.ID   `json:"id"`
-	Text   string           `json:"text"`
 	Tags   []securestore.ID `json:"tags"`
 	Edited time.Time        `json:"edited"`
-	Kept   time.Time        `json:"kept"` // when it became a past version
+	Kept   time.Time        `json:"kept"`  // when it became a past version
+	Until  time.Time        `json:"until"` // it is kept at least until then
+	// NeededTag is a deleted tag that is restored together with the past version, because that has nothing else.
+	NeededTag securestore.ID `json:"neededTag,omitzero"`
+}
+
+// PastVersionText is a past version with its text.
+type PastVersionText struct {
+	PastVersion
+	Text string `json:"text"`
 }
 
 // Entry returns one entry, which can be in Recently deleted.
@@ -59,23 +65,6 @@ func (j *Journal) Entry(id securestore.ID) (none securestore.Hidden[Entry], _ er
 	return securestore.Hide(found), nil
 }
 
-// Day returns the entries of a day in the order in which they were created.
-func (j *Journal) Day(day Date) (none securestore.Hidden[[]Entry], _ error) {
-	if err := j.begin(); err != nil {
-		return none, err
-	}
-	defer j.mu.Unlock()
-	entries := []Entry{}
-	for _, e := range j.on(day) {
-		found, err := j.read(e.id)
-		if err != nil {
-			return none, err
-		}
-		entries = append(entries, found)
-	}
-	return securestore.Hide(entries), nil
-}
-
 func (j *Journal) read(id securestore.ID) (Entry, error) {
 	e := j.entries[id]
 	if e == nil {
@@ -83,55 +72,51 @@ func (j *Journal) read(id securestore.ID) (Entry, error) {
 	}
 	found, err := readEntry(j.store.Record(id))
 	return Entry{
-		ID: id, Revision: e.revision, Text: found.Text, Date: found.Date, Tags: found.Tags, Created: found.Created, Edited: found.Edited,
-		WrittenOnAnotherDay: Date(found.Created.Format(time.DateOnly)) != found.Date, Deleted: found.Deleted,
+		ID: id, Revision: e.revision, Text: found.Text, Date: found.Date, Tags: j.visible(found.Tags), Created: found.Created, Edited: found.Edited,
+		WrittenOnAnotherDay: Date(found.Created.Format(time.DateOnly)) != found.Date, inRecentlyDeleted: j.inRecentlyDeleted(e),
 	}, err
 }
 
-// RecentlyDeleted lists the deleted entries, the latest first.
-func (j *Journal) RecentlyDeleted() (none securestore.Hidden[[]ListedEntry], _ error) {
-	if err := j.begin(); err != nil {
-		return none, err
+func (v *view) inRecentlyDeleted(e *entry) (none inRecentlyDeleted) {
+	if !e.isDeleted() {
+		return none
 	}
-	defer j.mu.Unlock()
-	entries := []ListedEntry{}
-	for id, e := range j.entries {
-		if !e.isDeleted() {
-			continue
-		}
-		found, err := readEntry(j.store.Record(id))
-		if err != nil {
-			return none, err
-		}
-		entries = append(entries, ListedEntry{id, firstLine(found.Text), found.Date, found.Tags, found.Deleted})
-	}
-	slices.SortFunc(entries, func(a, b ListedEntry) int { return cmp.Or(b.Deleted.Compare(a.Deleted), compareIDs(a.ID, b.ID)) })
-	return securestore.Hide(entries), nil
+	return inRecentlyDeleted{e.Deleted, e.Deleted.Add(KeepFor), v.neededTagID(e.bare, e.Tags)}
 }
 
-// Delete moves an entry to Recently deleted.
+// Delete moves an entry to Recently deleted. It does nothing if the entry is already there.
 func (j *Journal) Delete(ctx context.Context, id securestore.ID, now time.Time) error {
 	return j.setDeleted(ctx, id, now, now.UTC())
 }
 
-// Restore brings an entry back from Recently deleted.
+// Restore brings an entry back from Recently deleted, together with its NeededTag. It does nothing if the entry is not there.
 func (j *Journal) Restore(ctx context.Context, id securestore.ID, now time.Time) error {
 	return j.setDeleted(ctx, id, now, time.Time{})
 }
 
-// setDeleted does nothing if the entry is already where it should be, so that a request can be repeated.
 func (j *Journal) setDeleted(ctx context.Context, id securestore.ID, now, deleted time.Time) error {
 	if err := j.begin(); err != nil {
 		return err
 	}
 	defer j.mu.Unlock()
+	e := j.entries[id]
+	if e == nil {
+		return securestore.ErrNotFound
+	} else if e.isDeleted() != deleted.IsZero() {
+		return nil
+	}
 	return j.update(ctx, now, func(tx *transaction) error {
+		if deleted.IsZero() {
+			if err := tx.restoreNeededTag(e.bare, e.Tags); err != nil {
+				return err
+			}
+		}
 		found, err := tx.entry(id)
-		if err != nil || found.Deleted.IsZero() == deleted.IsZero() {
+		if err != nil {
 			return err
 		}
-		found.Deleted = deleted
-		return tx.putEntry(entry{id, tx.Version(), found})
+		found.Deleted, found.DeletedWithTag = deleted, false
+		return tx.putEntry(id, tx.Version(), found)
 	})
 }
 
@@ -164,7 +149,7 @@ func (tx *transaction) deletePastVersions(versions []*pastVersion) error {
 	return nil
 }
 
-// PastVersions returns the past versions of an entry, the latest first.
+// PastVersions lists the past versions of an entry, the latest first.
 func (j *Journal) PastVersions(id securestore.ID) (none securestore.Hidden[[]PastVersion], _ error) {
 	if err := j.begin(); err != nil {
 		return none, err
@@ -172,42 +157,61 @@ func (j *Journal) PastVersions(id securestore.ID) (none securestore.Hidden[[]Pas
 	defer j.mu.Unlock()
 	versions := []PastVersion{}
 	for _, p := range j.pastVersionsOf(id) {
-		found, err := readPastVersion(j.store.Record(p.id))
-		if err != nil {
-			return none, err
-		}
-		versions = append(versions, PastVersion{p.id, found.Text, found.Tags, found.Edited, found.Kept})
+		versions = append(versions, j.describePastVersion(p))
 	}
 	return securestore.Hide(versions), nil
 }
 
+func (v *view) describePastVersion(p *pastVersion) PastVersion {
+	return PastVersion{p.id, v.visible(p.Tags), p.Edited, p.Kept, p.Kept.Add(KeepFor), v.neededTagID(p.bare, p.Tags)}
+}
+
+func (j *Journal) PastVersion(id securestore.ID) (none securestore.Hidden[PastVersionText], _ error) {
+	if err := j.begin(); err != nil {
+		return none, err
+	}
+	defer j.mu.Unlock()
+	p := j.pastVersions[id]
+	if p == nil {
+		return none, securestore.ErrNotFound
+	}
+	found, err := readPastVersion(j.store.Record(id))
+	if err != nil {
+		return none, err
+	}
+	return securestore.Hide(PastVersionText{j.describePastVersion(p), found.Text}), nil
+}
+
 // RestorePastVersion makes a past version the current text of its entry, which must not be in Recently deleted. What was there
-// becomes a past version too. The time must come from LocalTime.
+// becomes a past version too. The NeededTag of the past version is restored. The time must come from LocalTime.
 func (j *Journal) RestorePastVersion(ctx context.Context, id securestore.ID, now time.Time) error {
 	if err := j.begin(); err != nil {
 		return err
 	}
 	defer j.mu.Unlock()
+	p := j.pastVersions[id]
+	if p == nil || j.entries[p.Entry] == nil || j.entries[p.Entry].isDeleted() {
+		return securestore.ErrNotFound
+	}
 	return j.update(ctx, now, func(tx *transaction) error {
+		if err := tx.restoreNeededTag(p.bare, p.Tags); err != nil {
+			return err
+		}
 		restored, err := tx.pastVersion(id)
 		if err != nil {
 			return err
 		}
-		current, err := tx.entry(restored.Entry)
-		if err != nil {
+		current, err := tx.entry(p.Entry)
+		if err != nil || current.sameAs(restored.written) {
 			return err
-		} else if !current.Deleted.IsZero() {
-			return securestore.ErrNotFound
-		} else if current.sameAs(restored.written) {
-			return nil
 		}
 		current.WriterNotTold, restored.WriterNotTold = false, false
-		if err := tx.putPastVersion(pastVersion{securestore.NewID(), pastVersionRecord{pastVersionKind, restored.Entry, now.UTC(), current.written}}); err != nil {
+		if err := tx.putPastVersion(securestore.NewID(), pastVersionRecord{pastVersionKind, p.Entry, now.UTC(), current.written}); err != nil {
 			return err
 		}
 		current.written = restored.written
 		current.Edited = now
-		return tx.putEntry(entry{restored.Entry, tx.Version(), current})
+		return tx.putEntry(p.Entry, tx.Version(), current)
 	})
 }
 
@@ -253,7 +257,7 @@ func (j *Journal) MarkTold(ctx context.Context, kept []KeptAt) error {
 					return err
 				}
 				found.WriterNotTold = false
-				if err := tx.putPastVersion(pastVersion{p.id, found}); err != nil {
+				if err := tx.putPastVersion(p.id, found); err != nil {
 					return err
 				}
 			} else if k.PastVersion == (securestore.ID{}) && e != nil && e.WriterNotTold {
@@ -262,7 +266,7 @@ func (j *Journal) MarkTold(ctx context.Context, kept []KeptAt) error {
 					return err
 				}
 				found.WriterNotTold = false
-				if err := tx.putEntry(entry{e.id, e.revision, found}); err != nil {
+				if err := tx.putEntry(e.id, e.revision, found); err != nil {
 					return err
 				}
 			}
@@ -278,7 +282,7 @@ func (j *Journal) cleanUp(ctx context.Context, now time.Time) {
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	entries, pastVersions := 0, 0
+	entries, pastVersions, tags := 0, 0, 0
 	err := j.update(ctx, time.Time{}, func(tx *transaction) error {
 		waiting := make(map[securestore.ID]bool) // entries with a past version that has to stay
 		for id, p := range j.pastVersions {
@@ -300,11 +304,26 @@ func (j *Journal) cleanUp(ctx context.Context, now time.Time) {
 				return err
 			}
 		}
+		for _, t := range slices.SortedFunc(maps.Values(j.tags), func(a, b *tag) int { return a.Deleted.Compare(b.Deleted) }) {
+			if !t.isDeleted() || now.Sub(t.Deleted) < KeepFor {
+				continue
+			}
+			// An entry or past version that has to stay may have nothing but this tag.
+			if isLast, err := tx.isLastOf(t.id); err != nil {
+				return err
+			} else if isLast {
+				continue
+			}
+			tags++
+			if err := tx.deleteTagForGood(t.id); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
-		slog.Error("could not remove old deleted entries and past versions", "error", err)
-	} else if entries+pastVersions > 0 {
-		slog.Debug("removed old deleted entries and past versions", "entries", entries, "past versions", pastVersions)
+		slog.Error("could not remove what was deleted or replaced long ago", "error", err)
+	} else if entries+pastVersions+tags > 0 {
+		slog.Debug("removed what was deleted or replaced long ago", "entries", entries, "past versions", pastVersions, "tags", tags)
 	}
 }

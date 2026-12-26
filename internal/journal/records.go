@@ -16,6 +16,7 @@ import (
 const (
 	entryKind       = "entry"
 	pastVersionKind = "past version"
+	tagKind         = "tag"
 
 	dialect = "commonmark-0.31.2+strikethrough+tasklist"
 )
@@ -52,7 +53,8 @@ type written struct {
 	WriterNotTold bool `json:"writerNotTold,omitzero"`
 }
 
-func (w written) isEmpty() bool { return strings.TrimSpace(w.Text) == "" && len(w.Attachments) == 0 }
+// isBare means that there is nothing but tags.
+func (w written) isBare() bool { return strings.TrimSpace(w.Text) == "" && len(w.Attachments) == 0 }
 
 func (w written) sameAs(other written) bool {
 	return w.Text == other.Text && slices.Equal(w.Tags, other.Tags) && slices.Equal(w.Attachments, other.Attachments)
@@ -64,6 +66,8 @@ type entryRecord struct {
 	Created time.Time `json:"created"`
 	written
 	Deleted time.Time `json:"deleted,omitzero"`
+	// DeletedWithTag means that the writer deleted the last tag of an entry that had nothing else.
+	DeletedWithTag bool `json:"deletedWithTag,omitzero"`
 }
 
 type pastVersionRecord struct {
@@ -71,6 +75,12 @@ type pastVersionRecord struct {
 	Entry securestore.ID `json:"entry"`
 	Kept  time.Time      `json:"kept"` // when it became a past version
 	written
+}
+
+type tagRecord struct {
+	Kind string `json:"kind"`
+	Look
+	Deleted time.Time `json:"deleted,omitzero"`
 }
 
 var errNotUnderstood = errors.New("the content of a record cannot be understood")
@@ -100,4 +110,12 @@ func readPastVersion(record securestore.Record, err error) (found pastVersionRec
 		err = errNotUnderstood
 	}
 	return found, cmp.Or(err, found.check())
+}
+
+func readTag(record securestore.Record) (found tagRecord, err error) {
+	err = json.Unmarshal(record.Content(), &found)
+	if err == nil && (strings.TrimSpace(found.Name) == "" || found.Color != "" && !slices.Contains(colors, found.Color)) {
+		err = errNotUnderstood
+	}
+	return found, err
 }

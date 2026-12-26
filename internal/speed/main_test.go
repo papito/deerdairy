@@ -4,7 +4,7 @@ import "testing"
 
 func TestFullSizeJournalStaysWithinTheSpeedLimits(t *testing.T) {
 	if testing.Short() {
-		t.Skip("saves 60,000 records")
+		t.Skip("saves 60,000 records several times")
 	}
 	found, err := measure(t.Context(), t.TempDir())
 	if err != nil {
@@ -18,5 +18,12 @@ func TestFullSizeJournalStaysWithinTheSpeedLimits(t *testing.T) {
 	// only their average shows how slow it is.
 	if limit := max(saveLimit, 2*flushesPerSave*found.flush.average); found.save.median > limit {
 		t.Errorf("saving an entry took longer than %v", limit)
+	}
+	for _, found := range found.inDays {
+		for _, q := range found.questions {
+			if q.median > questionLimit {
+				t.Errorf("entries %s: %s took longer than %v", found.shape.name, q.name, questionLimit)
+			}
+		}
 	}
 }

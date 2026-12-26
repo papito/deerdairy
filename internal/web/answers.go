@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -23,6 +24,9 @@ type problem struct {
 	Unusable   string `json:"unusable,omitzero"`
 	Group      int    `json:"group,omitzero"`
 	Characters int    `json:"characters,omitzero"`
+
+	Tag     securestore.ID `json:"tag,omitzero"`     // that already has the name
+	Address string         `json:"address,omitzero"` // of a link or image that cannot be saved
 }
 
 func (p *problem) Error() string { return p.Code }
@@ -34,10 +38,12 @@ var (
 	errNoPassphrase = &problem{status: http.StatusForbidden, Code: "new_passphrase_needed"}
 	errLocked       = &problem{status: http.StatusUnauthorized, Code: "locked"}
 	errNotFound     = &problem{status: http.StatusNotFound, Code: "not_found"}
-	errWrongMethod  = &problem{status: http.StatusMethodNotAllowed, Code: "wrong_method"}
-	errNotJSON      = &problem{status: http.StatusUnsupportedMediaType, Code: "not_json"}
-	errTooLarge     = &problem{status: http.StatusRequestEntityTooLarge, Code: "too_large"}
-	errBadRequest   = &problem{status: http.StatusBadRequest, Code: "bad_request"}
+	// errGone means that an entry, a past version or a tag is not there anymore, or not where the page thinks.
+	errGone        = &problem{status: http.StatusNotFound, Code: "gone"}
+	errWrongMethod = &problem{status: http.StatusMethodNotAllowed, Code: "wrong_method"}
+	errNotJSON     = &problem{status: http.StatusUnsupportedMediaType, Code: "not_json"}
+	errTooLarge    = &problem{status: http.StatusRequestEntityTooLarge, Code: "too_large"}
+	errBadRequest  = &problem{status: http.StatusBadRequest, Code: "bad_request"}
 	// errRepeated says nothing about how the first request ended.
 	errRepeated = &problem{status: http.StatusConflict, Code: "repeated"}
 	errInternal = &problem{status: http.StatusInternalServerError, Code: "internal"}
@@ -57,6 +63,11 @@ var known = []struct {
 	{journal.ErrPassphraseRepeats, &problem{status: http.StatusBadRequest, Code: "passphrase_repeats"}},
 	{journal.ErrPassphraseSequence, &problem{status: http.StatusBadRequest, Code: "passphrase_sequence"}},
 	{journal.ErrInvalidSettings, errBadRequest},
+	{journal.ErrInvalidSave, errBadRequest},
+	{journal.ErrNoSuchColor, errBadRequest},
+	{journal.ErrNotAnEmoji, &problem{status: http.StatusBadRequest, Code: "not_an_emoji"}},
+	{journal.ErrTagNameTooLong, &problem{status: http.StatusBadRequest, Code: "tag_name_too_long"}},
+	{journal.ErrTagNameUnusable, &problem{status: http.StatusBadRequest, Code: "tag_name_unusable"}},
 	{securestore.ErrDamaged, &problem{status: http.StatusConflict, Code: "damaged"}},
 	{securestore.ErrNotFound, errNotFound},
 	{securestore.ErrJournalExists, &problem{status: http.StatusConflict, Code: "journal_exists"}},
@@ -81,6 +92,18 @@ func answerTo(err error) *problem {
 	var typo *securestore.RecoveryKeyTypoError
 	if errors.As(err, &typo) {
 		return &problem{status: http.StatusBadRequest, Code: "recovery_key_typo", Unusable: typo.Unusable, Group: typo.Group, Characters: typo.Characters}
+	}
+	var taken *journal.TagNameTakenError
+	if errors.As(err, &taken) {
+		return &problem{status: http.StatusConflict, Code: "tag_name_taken", Tag: taken.Tag}
+	}
+	var refused *journal.AddressError
+	if errors.As(err, &refused) {
+		code := "link_not_allowed"
+		if refused.IsImage {
+			code = "image_not_allowed"
+		}
+		return &problem{status: http.StatusBadRequest, Code: code, Address: refused.Address.Reveal()}
 	}
 	for _, k := range known {
 		if errors.Is(err, k.err) {
@@ -142,12 +165,18 @@ func send(w http.ResponseWriter, status int, value any) error {
 const maxJSON = 64 << 10 // bytes
 
 func receive(w http.ResponseWriter, r *http.Request, into any) error {
+	return receiveUpTo(w, r, maxJSON, into)
+}
+
+func receiveUpTo(w http.ResponseWriter, r *http.Request, limit int64, into any) error {
 	if types := r.Header["Content-Type"]; len(types) != 1 || types[0] != "application/json" {
 		return errNotJSON
 	}
-	err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, maxJSON), into, json.RejectUnknownMembers(true))
+	err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, limit), into, json.RejectUnknownMembers(true))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
+		// A browser that cannot send the rest may never read the answer.
+		_, _ = io.CopyN(io.Discard, r.Body, 10*limit)
 		return errTooLarge
 	} else if err != nil {
 		slog.Debug("received JSON that cannot be used", "error", err)

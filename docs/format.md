@@ -306,6 +306,7 @@ This section describes content version 1. The content is an object, and its fiel
 |---|---|---|
 | `entry` | The entry date | One piece of the journal, with its text, tags and attachments |
 | `past version` | `past version` | What an entry contained before an editing session, or before an older text was restored. It can also be a text from a browser tab that was out of date |
+| `tag` | `tag` | The name and look of one tag |
 | `settings` | `settings` | The settings that are kept in the journal. There is at most one such record, with a random identifier like any other. It does not exist until a setting is changed |
 
 Dates are written as `2026-12-24`. Times are RFC 3339 times with their offset from UTC.
@@ -316,7 +317,7 @@ Both an `entry` and a `past version` have these fields:
 |---|---|
 | `text` | The text, exactly as it was written. Line ends can be of any kind. It can be empty if there are tags or attachments |
 | `dialect` | How to read the text. It is always `commonmark-0.31.2+strikethrough+tasklist`: Markdown as in CommonMark 0.31.2, with strikethrough and task lists as in GitHub Flavored Markdown |
-| `tags` | A list with the identifiers of the tags, in hex |
+| `tags` | A list with the identifiers of the [tags](#tags), in hex. The list can include deleted tags, which the app does not show, and identifiers without a `tag` record, which you can ignore |
 | `attachments` | A list with the identifiers of the [attachments](#attachments), in hex |
 | `edited` | When this content was last changed. The offset is that of the place where the writer was |
 | `writerNotTold` | `true` if this text was written in a browser tab that was out of date, and the app has not told the writer yet where it kept the text. Otherwise missing |
@@ -328,6 +329,7 @@ An `entry` also has these fields:
 | `date` | The entry date: the day that the entry belongs to. The writer chooses it, and it can differ from the day in `created` |
 | `created` | When the entry was created. The offset is that of the place where the writer was. Entries of the same day are shown in this order |
 | `deleted` | When the entry was moved to Recently deleted. Missing if it is not there |
+| `deletedWithTag` | `true` if the entry had nothing but tags, and is in Recently deleted because the last of them was deleted. The entry is restored when one of its tags is restored. Otherwise missing |
 
 A `past version` also has these fields:
 
@@ -349,7 +351,33 @@ content of a past version from an out-of-date tab = {"kind":"past version","entr
 content of a deleted entry = {"kind":"entry","date":"2026-12-24","created":"2026-12-24T21:15:00-05
   :00","text":"A quiet day at the lake.","dialect":"commonmark-0.31.2+strikethrough+tasklist","tag
   s":[],"attachments":[],"edited":"2026-12-24T21:16:00-05:00","deleted":"2026-12-25T02:18:00Z"}
+content of an entry that was deleted with its tag = {"kind":"entry","date":"2026-12-25","created"
+  :"2026-12-24T21:20:00-05:00","text":"","dialect":"commonmark-0.31.2+strikethrough+tasklist","tag
+  s":["303132333435363738393a3b3c3d3e3f"],"attachments":[],"edited":"2026-12-24T21:20:00-05:00","d
+  eleted":"2026-12-25T02:22:00Z","deletedWithTag":true}
 ```
+
+#### Tags
+
+A `tag` has these fields:
+
+| Field | Meaning |
+|---|---|
+| `name` | The name. It has up to 50 characters as a person counts them. Two tags that are not deleted never have the same name, or names that differ only in capitals |
+| `color` | `red`, `orange`, `yellow`, `lime`, `green`, `teal`, `sky`, `blue`, `indigo`, `purple`, `pink` or `brown`. Missing if the tag has no color |
+| `emoji` | One emoji. Missing if the tag has none |
+| `deleted` | When the tag was moved to Recently deleted. Missing if it is not there |
+
+If a tag was merged into another one, it is in Recently deleted, and the entries and past versions that had it have the identifiers of both tags.
+
+The app removes a deleted tag from everything that has it, and then its record, when it opens the journal at least 30 days after `deleted`. The tag stays as long as a deleted entry or a past version has nothing but this tag.
+
+```text
+content of a deleted tag = {"kind":"tag","name":"Lake","color":"blue","emoji":"🦌","deleted":"2026
+  -12-25T02:22:00Z"}
+```
+
+#### Settings
 
 A `settings` record has these fields:
 

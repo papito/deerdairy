@@ -288,9 +288,10 @@ func TestLockTimeCanBeChanged(t *testing.T) {
 	s := newServer(t, nil)
 	tab := s.sessions.unlock(s.createJournal(), nil)
 	s.expect("POST", "/api/settings", tab, `{"lockAfterMinutes":30}`, 204, "")
-	for _, wrong := range []string{`{"lockAfterMinutes":31}`, `{"lockAfterMinutes":0}`, `{}`} {
+	for _, wrong := range []string{`{"lockAfterMinutes":31}`, `{"lockAfterMinutes":0}`, `{"other":1}`} {
 		s.expect("POST", "/api/settings", tab, wrong, 400, `{"error":"bad_request"}`)
 	}
+	s.expect("POST", "/api/settings", tab, `{}`, 204, "")
 	s.expect("GET", "/api/settings", tab, "", 200, `{"lockAfterMinutes":30,"lockChoices":[5,10,30,60],"hasRecoveryKey":true}`)
 }
 

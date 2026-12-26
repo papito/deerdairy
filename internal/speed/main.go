@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,9 +28,11 @@ const (
 	entries      = 50_000
 	pastVersions = 10_000
 	averageWords = 300
+	tags         = 100
 
-	checkLimit = 3 * time.Second
-	saveLimit  = 100 * time.Millisecond
+	checkLimit    = 3 * time.Second
+	saveLimit     = 100 * time.Millisecond
+	questionLimit = 50 * time.Millisecond
 
 	// SQLite flushes its rollback journal twice, the database once and, except on Windows, the folder twice.
 	flushesPerSave = 5
@@ -70,13 +73,14 @@ func run(ctx context.Context) (err error) {
 
 type speed struct {
 	passphraseKey, check, save, flush, changePassphrase timing
+	inDays                                              []inDays
 }
 
 type timing struct{ median, average, slowest time.Duration }
 
 func (s speed) String() string {
 	round := func(d time.Duration) time.Duration { return d.Round(100 * time.Microsecond) }
-	return fmt.Sprintf(`%d entries and %d past versions on %s/%s with %d processors
+	report := fmt.Sprintf(`%d entries and %d past versions on %s/%s with %d processors
 Turn the passphrase into a key: %v
 Check and read all records:     %v (limit %v)
 Save an entry:                  %v (limit %v), slowest %v
@@ -86,16 +90,47 @@ The passphrase was changed only once. The other times, except the slowest save, 
 `, entries, pastVersions, runtime.GOOS, runtime.GOARCH, runtime.NumCPU(),
 		round(s.passphraseKey.median), round(s.check.median), checkLimit, round(s.save.median), saveLimit, round(s.save.slowest),
 		round(s.flush.average), flushesPerSave, round(s.changePassphrase.median))
+	for _, found := range s.inDays {
+		report += fmt.Sprintf("Questions about %d entries %s (limit %v)\n", entries, found.shape.name, questionLimit)
+		for _, q := range found.questions {
+			report += fmt.Sprintf("  %-40s %v, slowest %v\n", q.name, round(q.median), round(q.slowest))
+		}
+		report += "Changes to a tag that all of them have\n"
+		for _, c := range found.changes {
+			report += fmt.Sprintf("  %-40s %v\n", c.name, round(c.median))
+		}
+	}
+	return report
 }
 
 func measure(ctx context.Context, folder string) (found speed, err error) {
-	paths := securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
+	if found, err = measureStorage(ctx, filepath.Join(folder, "storage")); err != nil {
+		return found, err
+	}
+	for i, shape := range shapes {
+		answers, err := measureJournal(ctx, filepath.Join(folder, fmt.Sprint("journal", i)), shape)
+		if err != nil {
+			return found, err
+		}
+		found.inDays = append(found.inDays, answers)
+	}
+	return found, nil
+}
+
+var version = securestore.ContentVersion{Number: 1, OldestApp: "1.0.0"}
+
+func pathsIn(folder string) securestore.Paths {
+	return securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
+}
+
+func measureStorage(ctx context.Context, folder string) (found speed, err error) {
+	paths := pathsIn(folder)
 	passphrase, err := securestore.NewPassphrase("a passphrase for measuring")
 	if err != nil {
 		return found, err
 	}
 	recoveryKey := securestore.NewRecoveryKey()
-	store, err := securestore.Create(ctx, paths, passphrase, &recoveryKey, securestore.ContentVersion{Number: 1, OldestApp: "1.0.0"}, time.Now())
+	store, err := securestore.Create(ctx, paths, passphrase, &recoveryKey, version, time.Now())
 	if err != nil {
 		return found, err
 	}
@@ -114,21 +149,8 @@ func measure(ctx context.Context, folder string) (found speed, err error) {
 	if err := repeat(3, task{&found.passphraseKey, open(passphrase)}); err != nil {
 		return found, err
 	}
-
-	ids := make([]securestore.ID, entries+pastVersions)
-	if err := store.Update(ctx, time.Now(), func(tx *securestore.Tx) error {
-		for i := range ids {
-			ids[i] = securestore.NewID()
-			content := entry()
-			if i >= entries {
-				content = pastVersion(ids[i-entries])
-			}
-			if err := tx.Put(ids[i], "2026-12-24", content); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
+	ids, err := fill(ctx, store, shapes[0])
+	if err != nil {
 		return found, err
 	}
 	// The recovery key avoids the slow step of turning a passphrase into a key.
@@ -137,7 +159,7 @@ func measure(ctx context.Context, folder string) (found speed, err error) {
 	}
 	save := func() error {
 		return store.Update(ctx, time.Now(), func(tx *securestore.Tx) error {
-			return tx.Put(ids[rand.IntN(entries)], "2026-12-24", entry())
+			return tx.Put(ids[rand.IntN(entries)], "2026-12-24", shapes[0].entry(nil))
 		})
 	}
 	if err := repeat(100, task{&found.save, save}, task{&found.flush, func() error { return flushNewFile(folder) }}); err != nil {
@@ -185,20 +207,72 @@ func repeat(times int, tasks ...task) error {
 	return nil
 }
 
-func entry() []byte {
-	return fmt.Appendf(nil, `{"kind":"entry","date":"2026-%02d-%02d","created":"2026-12-24T21:15:00-05:00",%s}`, 1+rand.IntN(12), 1+rand.IntN(28), written())
+// shape says how the entries of a journal are spread. All of them have the first tag.
+type shape struct {
+	name      string
+	days      int
+	moreTags  int // each entry has up to this many
+	wordsEach int // on average
 }
 
-func pastVersion(entry securestore.ID) []byte {
-	return fmt.Appendf(nil, `{"kind":"past version","entry":"%s","kept":%q,%s}`, entry, time.Now().Format(time.RFC3339), written())
+var shapes = []shape{
+	{"over 20 years, with some of 100 tags", 20 * 365, 4, averageWords},
+	{"on one day", 1, 4, averageWords},
+	{"on one day, with nothing but one tag", 1, 0, 0},
 }
 
-func written() []byte {
+// fill returns the identifiers of the entries.
+func fill(ctx context.Context, store *securestore.Store, shape shape) (ids []securestore.ID, err error) {
+	tagIDs := make([]securestore.ID, tags)
+	err = store.Update(ctx, time.Now(), func(tx *securestore.Tx) error {
+		for i := range tagIDs {
+			tagIDs[i] = securestore.NewID()
+			if err := tx.Put(tagIDs[i], "tag", fmt.Appendf(nil, `{"kind":"tag","name":"Tag %03d"}`, i)); err != nil {
+				return err
+			}
+		}
+		for range entries {
+			ids = append(ids, securestore.NewID())
+			if err := tx.Put(ids[len(ids)-1], "2026-12-24", shape.entry(tagIDs)); err != nil {
+				return err
+			}
+		}
+		for i := range pastVersions {
+			content := fmt.Appendf(nil, `{"kind":"past version","entry":"%s","kept":%q,%s}`, ids[i], time.Now().Format(time.RFC3339), shape.written(tagIDs))
+			if err := tx.Put(securestore.NewID(), "past version", content); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return ids, err
+}
+
+func (s shape) entry(tagIDs []securestore.ID) []byte {
+	day := lastDay.AddDate(0, 0, -rand.IntN(s.days))
+	created := day.Add(time.Duration(rand.IntN(24*60*60)) * time.Second)
+	return fmt.Appendf(nil, `{"kind":"entry","date":%q,"created":%q,%s}`, day.Format(time.DateOnly), created.Format(time.RFC3339), s.written(tagIDs))
+}
+
+func (s shape) written(tagIDs []securestore.ID) []byte {
 	words := strings.Fields("a quiet day at the lake with three herons and rain on the roof while we drink tea and wait for friends from the city")
 	content := []byte(`"text":"`)
-	for range averageWords/3 + rand.IntN(averageWords*4/3) {
+	for range s.wordsEach/3 + rand.IntN(s.wordsEach*4/3+1) {
 		content = append(content, words[rand.IntN(len(words))]...)
 		content = append(content, ' ')
 	}
-	return append(content, `","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-24T21:15:00-05:00"`...)
+	var chosen []securestore.ID
+	if tagIDs != nil {
+		chosen = append(chosen, tagIDs[0])
+		for range rand.IntN(s.moreTags + 1) {
+			if id := tagIDs[1+rand.IntN(tags-1)]; !slices.Contains(chosen, id) {
+				chosen = append(chosen, id)
+			}
+		}
+	}
+	list, err := json.Marshal(chosen)
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Appendf(content, `","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":%s,"attachments":[],"edited":"2026-12-24T21:15:00-05:00"`, list)
 }

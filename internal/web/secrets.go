@@ -148,12 +148,16 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request, handle *app.Ha
 
 func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
 	var body struct {
-		LockAfterMinutes int `json:"lockAfterMinutes"`
+		LockAfterMinutes *int `json:"lockAfterMinutes"` // nil if it stays the same
 	}
 	if err := receive(w, r, &body); err != nil {
 		return err
 	}
 	return done(w, handle.Use(r.Context(), func(ctx context.Context, j *journal.Journal) error {
-		return j.ChangeSettings(ctx, func(settings *journal.Settings) { settings.LockAfterMinutes = body.LockAfterMinutes })
+		return j.ChangeSettings(ctx, func(settings *journal.Settings) {
+			if body.LockAfterMinutes != nil {
+				settings.LockAfterMinutes = *body.LockAfterMinutes
+			}
+		})
 	}))
 }

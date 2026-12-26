@@ -114,6 +114,14 @@ func useServer(t *testing.T, folder string) {
 	post("/api/recovery-key", second, `{"passphrase":"the quiet `+recognizable+`","recoveryKey":"`+secondRecoveryKey+`"}`, http.StatusNoContent)
 	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"`+recognizable+`"}`, http.StatusBadRequest)
 	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"another `+recognizable+`"}`, http.StatusNoContent)
+	useEntries(t, func(method, path, body string, want int) string {
+		t.Helper()
+		status, answer := send(method, path, second, "same-origin", jsonType, body)
+		if status != want {
+			t.Fatalf("%s: status %d, %s", path, status, answer)
+		}
+		return answer
+	})
 	awaitSearch(t, folder)
 	post("/api/goodbye", second, page, http.StatusNoContent)
 	must(events.Body.Close())
@@ -159,4 +167,49 @@ func useServer(t *testing.T, folder string) {
 	}))
 	post("/api/quit", first, "", http.StatusNoContent)
 	must(errors.Join(<-ended, claim.Close()))
+}
+
+// useEntries uses every route for entries and tags.
+func useEntries(t *testing.T, send func(method, path, body string, want int) string) {
+	const (
+		day     = `"date":"2026-12-24"`
+		session = `"entry":"0123456789abcdef0123456789abcdef","session":"fedcba9876543210fedcba9876543210",` + day
+		entry   = `{"id":"0123456789abcdef0123456789abcdef"}`
+	)
+	ok, noContent := http.StatusOK, http.StatusNoContent
+	send("POST", "/api/entries/save", `{`+session+`,"number":1,"text":"The `+recognizable+`","newTags":["`+recognizable+`"]}`, ok)
+	send("POST", "/api/entries/save", `{`+session+`,"number":2,"text":"[a](file:`+recognizable+`)"}`, http.StatusBadRequest)
+	send("POST", "/api/entries/save", `{"`+recognizable+`":"`+recognizable+`"}`, http.StatusBadRequest)
+	send("POST", "/api/entries/save", `{`+strings.Replace(session, "fed", "abc", 1)+`,"number":1,"text":"The other `+recognizable+`"}`, ok) // out of date
+	for path, body := range map[string]string{
+		"/api/entries/read": entry, "/api/entries/list": `{}`, "/api/day": `{` + day + `}`, "/api/recently-deleted": `{}`,
+		"/api/calendar": `{"from":"2026-12-01","to":"2026-12-31"}`,
+	} {
+		send("POST", path, body, ok)
+	}
+	kept := send("GET", "/api/kept", "", ok)
+	send("POST", "/api/kept/told", `{"kept":`+kept+`}`, noContent)
+
+	idIn := func(answer string) string {
+		found := regexp.MustCompile(`"id":"[0-9a-f]{32}"`).FindString(answer)
+		if found == "" {
+			t.Fatalf("there is no identifier in %s", answer)
+		}
+		return `{` + found + `}`
+	}
+	version := idIn(send("POST", "/api/past-versions/list", entry, ok))
+	send("POST", "/api/past-versions/read", version, ok)
+	send("POST", "/api/past-versions/restore", version, noContent)
+	send("POST", "/api/past-versions/clear", entry, noContent)
+	tag := idIn(send("GET", "/api/tags", "", ok))
+	change := strings.TrimSuffix(tag, "}")
+	send("POST", "/api/tags/change", change+`,"name":"The `+recognizable+`"}`, noContent)
+	send("POST", "/api/tags/change", change+`,"emoji":"`+recognizable+`"}`, http.StatusBadRequest)
+	send("POST", "/api/tags/merge", change+`,"into":"0123456789abcdef0123456789abcdef"}`, http.StatusNotFound)
+	for _, path := range []string{"/api/tags/delete", "/api/tags/restore", "/api/tags/delete", "/api/tags/delete-for-good"} {
+		send("POST", path, tag, noContent)
+	}
+	for _, path := range []string{"/api/entries/delete", "/api/entries/restore", "/api/entries/delete", "/api/entries/delete-for-good"} {
+		send("POST", path, entry, noContent)
+	}
 }
