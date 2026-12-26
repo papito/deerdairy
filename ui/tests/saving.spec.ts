@@ -58,7 +58,7 @@ test("an entry that was only opened is never sent", async ({ openTab }) => {
 	await page.clock.install();
 	await page.reload();
 	await createJournal(page);
-	const texts = ["* a\n* b\n\n\n__x__ <b>\n\n[l]: https://example.com\n", "| a |\r\n|---|\r\n\r\n&nbsp;\r\n", "```\nopen", "- [ ] &#x20;\n1) one\n3) two", "\\\n<!-- -->"];
+	const texts = ["* a\n* b\n\n\n__x__ <b>\n\n[l]: https://example.com\n", "| a |\r\n|---|\r\n\r\n&nbsp;\r\n", "```\nopen", "- [ ] &#x20;\n1) one\n3) two", "\\\n<!-- -->", "a&#x20;&#x9;&#xA;\n\n&#x20;\n\n__b__&#32;"];
 	for (const text of texts) await addEntry(page, text);
 	const saves = recordRequests(page, "/api/entries/save");
 	await page.reload();
@@ -329,12 +329,29 @@ const watchClipboard = (page: Page, refusesHTML = false) =>
 
 const copied = (page: Page): Promise<Clipboard> => page.evaluate(() => (window as any).copied);
 
+/** What Safari puts on the clipboard for this HTML: only what a page would show. */
+async function asShown(context: BrowserContext, html: string): Promise<string> {
+	const page = await context.newPage();
+	await page.setContent(html);
+	const shown = await page.evaluate(() => {
+		const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+		while (texts.nextNode()) {
+			const text = texts.currentNode as Text;
+			if (getComputedStyle(text.parentElement!).whiteSpace === "normal") text.data = text.data.replace(/[ \t\n]+/g, " ");
+		}
+		return document.body.innerHTML;
+	});
+	await page.close();
+	return shown;
+}
+
 test("a text that was copied because it cannot be saved keeps its formatting in a new entry", async ({ openTab }) => {
 	const page = await openTab();
 	await createJournal(page);
 	const text = [
 		"## Heading", "**Bold**, *italic*, ~~old~~ and `code` with [a link](https://example.com/ \"Title\")", "- [ ] open\n- [x] done", "> quote", "- one\n  - two",
-		"### Lower", "1. first\n2. second", "5\\*3\\*2 = 30 and \\_\\_init\\_\\_", "line one\\\nline two", "```\ncode\n```", "***", "The end",
+		"### Lower", "1. first\n2. second", "5\\*3\\*2 = 30 and \\_\\_init\\_\\_", "line one\\\nline two", "two  spaces", "&#x20;  indented\\\n&#x9;tab  x",
+		"```\ncode  x\n\n  y\n```", "***", "The end",
 	].join("\n\n");
 	await addEntry(page, text);
 	await page.reload();
@@ -357,7 +374,7 @@ test("a text that was copied because it cannot be saved keeps its formatting in 
 	await expectOpen(page);
 	await page.unroute(savePath);
 	await startEntry(page);
-	await bring(page, "paste", content);
+	await bring(page, "paste", { ...content, html: await asShown(page.context(), content.html!) });
 	await expectSaved(page);
 	expect((await storedTexts(page)).map((text) => text.trim()).sort()).toEqual([`${text}!`, text].sort());
 });

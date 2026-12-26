@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
 	breakConnections, choosePassphrase, click, createJournal, expect, expectGone, expectLocked, expectOpen, expectScreen, field, isCovered, lock,
-	makeBreakable, openAddress, passphrase, recordRequests, setVisibility, test, unlock,
+	makeBreakable, openAddress, passphrase, recordRequests, setVisibility, startEntry, test, unlock,
 } from "./app.ts";
 
 const quit = (page: Page) => click(page, m.quit());
@@ -273,6 +273,22 @@ test("a closed tab says goodbye", async ({ app, openTab }) => {
 	await expectScreen(page, m.setup_title());
 	await page.goto("about:blank");
 	await expect.poll(() => app.log()).toContain('route="POST /api/goodbye" status=204');
+});
+
+test("locking waits only until the pages have finished their last save", async ({ app, openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	// Without a goodbye from the page, every lock would take two seconds. With one, only a very busy computer needs that long.
+	await expect(async () => {
+		await startEntry(page);
+		await page.keyboard.type("Last words");
+		await lock(page);
+		await expectLocked(page);
+		await unlock(page);
+		await expectOpen(page);
+		const [, seconds = 0] = [...(await app.log()).matchAll(/"locked the journal".* took=(?:([\d.]+)s|\S+)/g)].at(-1)!;
+		expect(Number(seconds)).toBeLessThan(1.5);
+	}).toPass();
 });
 
 test("activity is reported at once, and then at most every 30 seconds", async ({ openTab }) => {

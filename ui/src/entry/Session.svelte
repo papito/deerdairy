@@ -115,9 +115,10 @@
 		}
 	}
 
-	/** The editor reads the formatting only from HTML. */
+	/** The editor reads the formatting only from HTML. Safari copies HTML as a page would show it, so repeated spaces are lost without `pre-wrap`. */
 	async function copyFormatted(text: string) {
-		const forms = Object.entries({ "text/html": editor.readHTML(), "text/plain": text });
+		const html = `<div style="white-space: pre-wrap">${editor.readHTML()}</div>`;
+		const forms = Object.entries({ "text/html": html, "text/plain": text });
 		await navigator.clipboard.write([new ClipboardItem(Object.fromEntries(forms.map(([type, content]) => [type, new Blob([content], { type })])))]);
 	}
 

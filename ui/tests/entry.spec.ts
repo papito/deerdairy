@@ -217,6 +217,7 @@ test("empty lines and blocks are not saved as content", async ({ openTab }) => {
 		await page.keyboard.type(" ");
 		await page.keyboard.press("Shift+Enter");
 	}
+	await bring(page, "paste", { text: "  \n\n\t\n" });
 	await page.waitForTimeout(1500);
 	expect(await storedTexts(page)).toEqual([]);
 	await goBack(page);
@@ -228,11 +229,11 @@ test("empty lines and blocks are not saved as content", async ({ openTab }) => {
 
 /** The text with its line breaks, as the writer sees it. */
 const linesIn = (text: Locator) =>
-	text.evaluate((root) =>
-		[...root.children].map((block) =>
-			[...block.childNodes].map((node) => (node.nodeName !== "BR" ? node.textContent : (node as Element).className ? "" : "\n")).join(""),
-		).join("\n\n"),
-	);
+	text.evaluate((root) => {
+		const textOf = (node: Node): string =>
+			node.nodeName === "BR" ? ((node as Element).className ? "" : "\n") : (node.nodeValue ?? [...node.childNodes].map(textOf).join(""));
+		return [...root.children].map(textOf).join("\n\n");
+	});
 
 const plainTexts: Record<string, string> = {
 	"symbols inside words": "  5*3*2 = 30, snake_case_name, __init__, ~~x~~ and C:\\_new\\*x on \\\\server\\share",
@@ -241,6 +242,7 @@ const plainTexts: Record<string, string> = {
 	"brackets that look like links": "[1](https://example.com/) [2](javascript:x) ![3](https://tracker.example/x.png) <me@example.com> [4]\n\n[4]: https://example.com/",
 	"several paragraphs": "Dear Ana,\n\nline one\nline two\n\n\n\nafter three empty lines",
 	"spaces and tabs": "one\n    indented\n\ttab\ntwo  spaces  \nend",
+	"white space at the end of paragraphs": "one \n\ntwo\t \n\n   \n\n\t\n\nthree  \n  \n\n",
 	"HTML, code and dividers": "<b>x</b> &amp; &lt;\n```\ncode `x`\n```\n***\nTitle\n=====\nend\\",
 };
 
@@ -280,6 +282,7 @@ test("pasted plain text fits into the text around it", async ({ openTab }) => {
 	for (const [before, text, stored] of [
 		["Before  after", "*one*\ntwo", "Before \\*one\\*\\\ntwo! after\n"],
 		["### Title  end", "*one*\ntwo", "### Title \\*one\\*\n\ntwo! end\n"],
+		["### Title  end", "one\n\n\n\ntwo\nthree", "### Title one\n\n\\\n\\\ntwo\\\nthree! end\n"],
 		["- item  end", "- one\n\ntwo", "- item - one\n\n  two! end\n"],
 		["``` code  end", "*one*\n\n# two", "```\ncode *one*\n\n# two! end\n```\n"],
 	] as const) {
@@ -294,6 +297,24 @@ test("pasted plain text fits into the text around it", async ({ openTab }) => {
 		await expectOpen(page);
 		await startEntry(page);
 	}
+});
+
+test("white space at the end of a paragraph is stored as character references only if it was pasted", async ({ openTab }) => {
+	const page = await open(openTab);
+	await bring(page, "paste", { text: "*one*  \n\ntwo\t\n" });
+	await expectSaved(page);
+	expect(await storedTexts(page)).toEqual(["\\*one\\*&#x20;&#x20;\n\ntwo&#x9;&#xA;\n"]);
+	await goBack(page);
+	await openEntry(page, "one");
+	await editor(page).focus();
+	await page.keyboard.press("ControlOrMeta+a");
+	await page.keyboard.press("ArrowLeft");
+	await page.keyboard.type("So ");
+	await expect.poll(() => storedTexts(page)).toEqual(["So \\*one\\*&#x20;&#x20;\n\ntwo&#x9;&#xA;\n"]);
+	await page.keyboard.press("ControlOrMeta+a");
+	await page.keyboard.press("ArrowRight");
+	await page.keyboard.type("three  ");
+	await expect.poll(() => storedTexts(page)).toEqual(["So \\*one\\*&#x20;&#x20;\n\ntwo\t\\\nthree  \n"]);
 });
 
 const webPage = `<meta charset="utf-8"><h1 id="session" onclick="x()">Title</h1><script>window.ran = 1</script><style>p { color: red }</style>

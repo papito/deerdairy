@@ -25,7 +25,7 @@ import { AllSelection, type Command, EditorState, Plugin, Selection, TextSelecti
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { type $Command, $inputRule, $pasteRule, $prose } from "@milkdown/kit/utils";
 import { m } from "../paraglide/messages.js";
-import { markdown, readText, preparePasted, withText } from "./markdown.ts";
+import { markdown, preparePasted, readText, whiteSpaceAtEnd, withText } from "./markdown.ts";
 
 /** What the toolbar shows about the selection. */
 export type Format = CommonmarkFormat & { strikethrough: boolean; isTask: boolean };
@@ -203,8 +203,14 @@ const pastedText = $pasteRule(() => ({
 function literally(text: string, position: ResolvedPos): Slice {
 	const { schema } = position.doc.type;
 	const isHeading = position.parent.type.name === "heading"; // which cannot contain a line break
-	const paragraphs = text.replace(/\r\n?/g, "\n").split(isHeading ? "\n" : /(?<=[^\n])\n\n/);
-	return new Slice(Fragment.from(paragraphs.map((lines) => schema.nodes.paragraph!.create(null, linesOf(lines, schema, position.marks())))), 1, 1);
+	const paragraphs = text.replace(/\r\n?/g, "\n").split(isHeading ? /(?<=[^\n])\n\n(?!\n*$)|(?<=^[^\n]*)\n/ : /(?<=[^\n])\n\n(?!\n*$)/);
+	const nodes = paragraphs.map((lines) => {
+		const start = lines.replace(whiteSpaceAtEnd, "");
+		const end = linesOf(lines.slice(start.length), schema, position.marks());
+		const kept = end.map((node) => node.mark(schema.mark("kept").addToSet(node.marks)));
+		return schema.nodes.paragraph!.create(null, [...linesOf(start, schema, position.marks()), ...kept]);
+	});
+	return new Slice(Fragment.from(nodes), 1, 1);
 }
 
 const input = $prose(() => {

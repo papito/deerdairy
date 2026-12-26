@@ -11,7 +11,7 @@ import {
 import { strikethroughAttr, strikethroughSchema } from "@milkdown/kit/preset/gfm";
 import { Fragment, type Node, type TagParseRule } from "@milkdown/kit/prose/model";
 import type { MarkdownNode, NodeSchema } from "@milkdown/kit/transformer";
-import { $node, $remark } from "@milkdown/kit/utils";
+import { $mark, $node, $remark } from "@milkdown/kit/utils";
 import { gfmStrikethroughFromMarkdown, gfmStrikethroughToMarkdown } from "mdast-util-gfm-strikethrough";
 import { gfmTaskListItemFromMarkdown, gfmTaskListItemToMarkdown } from "mdast-util-gfm-task-list-item";
 import { gfmStrikethrough } from "micromark-extension-gfm-strikethrough";
@@ -33,6 +33,7 @@ const dialect = $remark("dialect", () => function () {
 
 const start = (node: MarkdownNode) => node.position!.start.offset!;
 const end = (node: MarkdownNode) => node.position!.end.offset!;
+export const whiteSpaceAtEnd = /(?<![ \t\n])[ \t\n]+$/;
 const hasText = (node: MarkdownNode): boolean => !!node.value || !!node.children?.some(hasText);
 
 /**
@@ -69,6 +70,13 @@ const keepUnknown = $remark("keepUnknown", () => () => (root, file) => {
 			const text = node.children![0]?.children;
 			if (text?.length === 1 && text[0]!.value === " ") text.pop();
 		}
+		// The parser drops white space at the end of a block, so any that is still there was stored as character references.
+		const last = ["paragraph", "heading"].includes(node.type) ? node.children!.at(-1) : undefined;
+		const [value] = (last?.type === "text" && whiteSpaceAtEnd.exec(last.value as string)) || [];
+		if (value) {
+			const rest = (last!.value as string).slice(0, -value.length);
+			node.children!.splice(-1, 1, ...(rest ? [{ ...last!, value: rest }] : []), { type: "kept", value });
+		}
 		return;
 	});
 	// The parser lets a heading begin at the definitions right before it.
@@ -98,12 +106,47 @@ const rawSchema = (name: "raw" | "raw_block", tag: string): NodeSchema => ({
 const raw = $node("raw", () => rawSchema("raw", "span"));
 const rawBlock = $node("raw_block", () => rawSchema("raw_block", "div"));
 
+/**
+ * Pasted white space at the end of a block, which Markdown would drop. It is stored as character references. Typed white space
+ * is not marked, because the text is saved at every pause, and each space before one would become a reference.
+ */
+const kept = $mark("kept", (ctx) => ({
+	inclusive: false,
+	parseDOM: [{ tag: "span[data-kept]" }],
+	toDOM: () => ["span", { "data-kept": "" }, 0],
+	parseMarkdown: {
+		match: (node) => node.type === "kept",
+		runner: (state, node, type) => {
+			state.openMark(type);
+			for (const part of (node.value as string).match(/\n|[ \t]+/g)!) part === "\n" ? state.addNode(hardbreakSchema.type(ctx)) : state.addText(part);
+			state.closeMark(type);
+		},
+	},
+	toMarkdown: { match: (mark) => mark.type.name === "kept", runner: () => {} },
+}));
+
+const isKept = (node: Node) => node.marks.some((mark) => mark.type.name === "kept");
+
+const keepEnd = ({ match, runner }: NodeSchema["toMarkdown"]): NodeSchema["toMarkdown"] => ({
+	match,
+	runner(state, node) {
+		const end = node.children.slice(node.children.findLastIndex(hasContent) + 1);
+		if (!end.some(isKept)) return runner(state, node);
+		const text = end.map((child) => child.textContent).join(""); // a line break is "\n"
+		const value = [...text].map((character) => `&#x${character.charCodeAt(0).toString(16).toUpperCase()};`).join("");
+		runner(state, node.copy(node.content.cut(0, node.content.size - text.length).addToEnd(node.type.schema.nodes.raw!.create({ value }))));
+	},
+});
+
+const paragraph = paragraphSchema.extendSchema((prev) => (ctx) => ({ ...prev(ctx), toMarkdown: keepEnd(prev(ctx).toMarkdown) }));
+
 const heading = headingSchema.extendSchema((prev) => (ctx) => ({
 	...prev(ctx),
 	attrs: { level: { default: 1, validate: "number" } },
 	parseDOM: [1, 2, 3, 4, 5, 6].map((level) => ({ tag: `h${level}`, attrs: { level } })),
 	// The title of the page is the only heading of the first level.
 	toDOM: (node) => [`h${node.attrs.level}`, { "aria-level": Math.min(node.attrs.level + 1, 6) }, 0],
+	toMarkdown: keepEnd(prev(ctx).toMarkdown),
 }));
 
 const lineBreak = hardbreakSchema.extendSchema((prev) => (ctx) => ({
@@ -199,10 +242,10 @@ const listItem = listItemSchema.extendSchema((prev) => (ctx) => {
 
 /** Everything that is needed to read and write Markdown. */
 export const markdown = [
-	docSchema, paragraphAttr, paragraphSchema, headingIdGenerator, headingAttr, headingSchema, heading, hardbreakAttr, hardbreakSchema,
+	docSchema, paragraphAttr, paragraphSchema, paragraph, headingIdGenerator, headingAttr, headingSchema, heading, hardbreakAttr, hardbreakSchema,
 	lineBreak, blockquoteAttr, blockquoteSchema, codeBlockAttr, codeBlockSchema, hrAttr, hrSchema, bulletListAttr, bulletListSchema,
 	orderedListAttr, orderedListSchema, listItemAttr, listItemSchema, listItem, rawBlock, raw, emphasisAttr, emphasisSchema, emphasis, strongAttr,
-	strongSchema, strong, strikethroughAttr, strikethroughSchema, strikethrough, inlineCodeAttr, inlineCodeSchema, linkAttr, linkSchema, link, textSchema,
+	strongSchema, strong, strikethroughAttr, strikethroughSchema, strikethrough, inlineCodeAttr, inlineCodeSchema, linkAttr, linkSchema, link, kept, textSchema,
 	dialect, remarkMarker, keepUnknown, remarkLineBreak,
 ].flat();
 
@@ -231,14 +274,14 @@ function hasContent(node: Node): boolean {
 	return node.children.some(hasContent);
 }
 
-/** Markdown has no empty paragraphs. Those that are needed, for example in an empty list item, stay. */
+/** Markdown has no empty paragraphs. Those that are needed, for example in an empty list item, stay. So do those with pasted white space. */
 function withoutEmptyParagraphs(node: Node): Node {
 	if (node.isTextblock || node.isLeaf) return node;
 	const first = node.type.name === "list_item" ? 1 : 0;
-	const kept = node.children.filter((child, i) => i < first || child.type.name !== "paragraph" || hasContent(child)).map(withoutEmptyParagraphs);
-	if (kept.length === 0) kept.push(node.firstChild!);
-	const isSame = kept.length === node.childCount && kept.every((child, i) => child === node.child(i));
-	return isSame ? node : node.copy(Fragment.from(kept));
+	const needed = node.children.filter((child, i) => i < first || child.type.name !== "paragraph" || hasContent(child) || child.children.some(isKept)).map(withoutEmptyParagraphs);
+	if (needed.length === 0) needed.push(node.firstChild!);
+	const isSame = needed.length === node.childCount && needed.every((child, i) => child === node.child(i));
+	return isSame ? node : node.copy(Fragment.from(needed));
 }
 
 /** The text of the editor as it has to be stored. */
