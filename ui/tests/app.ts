@@ -437,4 +437,15 @@ function findProblems(): string[] {
 	return problems;
 }
 
+/** The next save reaches the server only when the test lets it. */
+export async function holdNextSave(page: Page) {
+	const [started, released] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+	await page.route("**/api/entries/save", async (route) => {
+		started.resolve();
+		await released.promise;
+		await route.continue();
+	}, { times: 1 });
+	return { started: started.promise, release: released.resolve };
+}
+
 export { expect };

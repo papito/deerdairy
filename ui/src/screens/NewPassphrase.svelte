@@ -14,13 +14,7 @@
 
 	async function change() {
 		await server.checkNewPassphrase(passphrase, repeated);
-		try {
-			await server.changePassphrase(passphrase);
-			step = "changed";
-		} catch (error) {
-			if (!(await server.hasNewPassphrase())) throw error;
-			step = "unclear";
-		}
+		step = await server.changePassphrase(passphrase);
 		passphrase = repeated = "";
 	}
 

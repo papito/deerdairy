@@ -1,6 +1,6 @@
 # Deer Dairy v1 spec
 
-Deer Dairy is a private, encrypted journal that one person keeps on their own computer. It is a Go program that runs a small local server and shows the journal in the browser.
+Deer Dairy is a private, encrypted journal that one person keeps on their own computer. It is a Go program that runs a small local server and shows the journal in its own window, or in the browser on Linux.
 
 Terms are defined in the [glossary](../GLOSSARY.md). Decisions that would be hard to reverse are explained in the [ADRs](adr/).
 
@@ -115,7 +115,7 @@ Deer Dairy export 2026-12-24/
 - **Visible without the passphrase:** roughly how many entries and attachments there are, their approximate sizes, when files changed, and which records differ between two copies. See [ADR 0001](adr/0001-journal-files-reveal-counts-and-sizes.md).
 - **Not covered:** malware running as the user, administrators, browser extensions that can read every page, an older genuine copy of the whole journal put in place of the current one, memory that the operating system writes to disk, and being forced to reveal the passphrase.
 - After unlocking, the app shows when the journal last changed, which helps the writer notice an older copy. The documentation recommends full-disk encryption.
-- The warning about browser extensions appears once, after a journal is created, and stays in settings under Privacy. It suggests a separate browser profile without extensions.
+- Where the journal is shown in the browser, a warning about browser extensions appears once, after a journal is created, and stays in settings under Privacy. It suggests a separate browser profile without extensions.
 
 ### Passphrase
 
@@ -225,11 +225,18 @@ Saving mostly waits for the disk. If the disk is slow, the speed test lets a sav
 
 ### Start
 
-1. Take a file lock on the data folder. If another copy holds it, ask that copy to open a tab, then exit.
+1. Take a file lock on the data folder. If another copy holds it, ask that copy to show its window or open a tab, then exit.
 2. Read the settings and start the server on `127.0.0.1`.
-3. Open the browser on the setup screen, the unlock screen, or a page that explains a problem.
+3. Open the window or the browser on the setup screen, the unlock screen, or a page that explains a problem.
 
-The running copy leaves its address and a random token in a file only the user can read. That token can only open a tab. On macOS, a small AppKit event loop is needed to notice a second launch. If the server cannot start, the app shows a native dialog, or a local error page on Linux.
+The running copy leaves its address and a random token in a file only the user can read. That token can only show the window or open a tab. If the server cannot start, the app shows a native dialog, or a local error page on Linux.
+
+### Window
+
+- On macOS and Windows, the journal has one window, which uses the system's web engine: WKWebView or WebView2. On Linux, and on Windows without WebView2, it opens in a browser tab.
+- The window shows only Deer Dairy's own page and stores no website data on disk. Links open in the browser.
+- Closing the window locks the journal first, because otherwise the last words typed would be lost. If a change could not be saved, the app asks before closing. The app keeps running, and Open in its menu shows the window again.
+- The app adds what the web engine does not do by itself: printing, saving and choosing files, and access to the microphone.
 
 ### Setup
 
@@ -250,6 +257,7 @@ The journal locks when:
 - the writer chooses Lock
 - nothing has been typed, clicked or scrolled for 10 minutes by the wall clock (the choices are 5, 10, 30 and 60 minutes, and it cannot be turned off)
 - the computer sleeps, the screen locks or the user switches accounts, where the system reports it
+- the window is closed
 - the last tab has been closed for a minute, or no tab has contacted the app for three minutes
 
 Recording speech counts as activity, and so does an export, restore, backup or repair the writer started. Lock, sleep and Quit stop such a job, which leaves nothing half finished.
@@ -263,7 +271,7 @@ Locking happens in this order:
 ### Quit
 
 - Quit, logout and shutdown all lock first and then exit, within four seconds.
-- The app quits by itself after being locked with no open tab for 30 minutes.
+- The app quits by itself after being locked with no window or open tab for 30 minutes.
 - Open, Lock and Quit are in a menu bar or tray icon. Lock and Quit are also on the page, because some Linux desktops show no icon.
 
 ### Upgrades
@@ -314,7 +322,7 @@ The writer picks a folder and a date, and enters the passphrase or recovery key 
 3. Unlocking gives the session a second secret, which is needed to read or change the journal. Locking makes the second secret useless. The first still works, so the writer can unlock again in the same tab. Quitting ends both.
 
 - A locked session can only try a passphrase or recovery key, create a journal, restore a backup, or switch to a journal that was set aside. For restoring, it can list folder names and backups, but no other files.
-- Several tabs can be open, each unlocked with the passphrase. Reloading or duplicating an unlocked tab keeps it unlocked. A tab without a session says to open Deer Dairy from its icon.
+- In the browser, several tabs can be open, each unlocked with the passphrase. Reloading or duplicating an unlocked tab keeps it unlocked. A tab without a session says to open Deer Dairy from its icon.
 - After five wrong tries, each further one waits longer, up to 30 seconds. There is no lockout. Each journal has its own count, which is kept when the journal is set aside and when the writer switches back to it. While the app runs, only the correct passphrase or recovery key for that journal resets it.
 
 ### Every request
@@ -414,7 +422,7 @@ ui/                    Svelte source and the built files
 | `export` | Write an export of a selection | File names, headers, link changes |
 | `app` | Start, unlock, lock, quit | The one open journal, the order of starting and stopping, the idle timer, the file lock |
 | `web` | An HTTP handler | Sessions, request checks, headers, routes |
-| `desktop` | Open a browser, show the menu, report sleep and screen lock, show an error | Each operating system's own code |
+| `desktop` | Show the window or open a browser, show the menu, report sleep and screen lock, show an error | Each operating system's own code |
 | `speech` | Audio in, text out | The separate program and the model download |
 | `settings` | Typed settings with defaults | The file and how it is saved |
 
@@ -436,7 +444,7 @@ ui/                    Svelte source and the built files
 | Whether to check for new versions, and when the app last did | Spell checker, shortcuts |
 | | Speech to text: on or off, and language |
 
-If `settings.json` is damaged, the app uses defaults for what it cannot read, keeps the old file as `settings.damaged.json`, and says so. Developers can use `--data-dir`, `--log-level` and `--no-browser`.
+If `settings.json` is damaged, the app uses defaults for what it cannot read, keeps the old file as `settings.damaged.json`, and says so. Developers can use `--data-dir`, `--log-level` and `--no-browser`, which prints the address instead of opening the window or the browser.
 
 ### Logging
 
@@ -467,7 +475,7 @@ Most tests are integration tests on a real journal in a temporary folder. All of
 - A short Python program, written only from `docs/format.md`, opens a sample journal.
 - The speed limits above hold at full size.
 - Installers work on clean Windows and Linux machines: install, start, unlock, quit, uninstall.
-- By hand on macOS: second launch, sleep, screen lock, logout, menu bar, VoiceOver, and typing Japanese or Chinese.
+- By hand on macOS: the window, second launch, sleep, screen lock, logout, menu bar, VoiceOver, and typing Japanese or Chinese.
 
 ## Releases
 
@@ -499,6 +507,7 @@ Each step ends with something that works and is tested.
 
 - **Editor, step 3:** the author has not compared Milkdown with CodeMirror by hand. Firefox, screen readers and Japanese or Chinese input have not been tested. Entries are Markdown, so the editor can still change.
 - **Speech, step 7:** test the engine and model with real dictation on the author's Mac and an older Windows laptop. If a one-minute recording takes more than 15 seconds or the text needs heavy correction, use Whisper Small in the same engine.
+- **Window, step 6:** a prototype on macOS 27 handled setup, writing, copying and pasting, saving, printing, closing and quitting. Not tried yet: WebView2, the microphone, VoiceOver, Japanese or Chinese input, and macOS 13, whose web engine must send `Sec-Fetch-Site`.
 - **Signing, step 6:** the author still has to approve the yearly cost and having a legal name shown on the certificate.
 - **Speed:** only one fast Mac has been measured. Check unlocking, including the Argon2id settings, on an older computer in step 1.
 - **Security claims:** the app never claims to be audited unless it has been.

@@ -7,7 +7,7 @@
 	import Message from "../controls/Message.svelte";
 	import { day, localDay } from "../dates.ts";
 	import Editor from "../editor/Editor.svelte";
-	import { errorText, ServerError } from "../errors.ts";
+	import { errorText, isUnsure } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
 	import { type DeletedTag, type Entry, server, type Tag } from "../server.svelte.ts";
 	import { Writing } from "../writing.svelte.ts";
@@ -40,22 +40,23 @@
 	let title: HTMLElement;
 	let tagField: TagField;
 	let copied = $state("");
-	let isGone = $state(false); // deleted in another tab
 	// svelte-ignore state_referenced_locally
-	const writing = new Writing(entry, () => editor.readText(), () => editor.countCharacters());
-	const { outOfDate, failure } = $derived(writing);
-	let hasDeleted = false; // the writer asked for it, but it may have failed
-	let deleteFailure = $state.raw<unknown>();
-	const hasWarning = $derived(!entry.deleted && !!(outOfDate || isGone || failure || deleteFailure));
+	const writing = new Writing(entry, {
+		readText: () => editor.readText(),
+		countCharacters: () => editor.countCharacters(),
+		confirmTag: () => tagField.confirm(),
+		onnewer: (now) => onnewer(now, page.querySelector(".text")!.contains(document.activeElement), tagField.current()),
+		onleave: () => onleave(),
+	});
+	const { problem, isEditable: editable } = $derived(writing);
 	let warningHeight = $state(0);
-	const coveredHeight = $derived(hasWarning ? warningHeight : 0);
+	const coveredHeight = $derived(problem ? warningHeight : 0);
 	let isBarVisible = $state(true);
 	const status = $derived.by(() => {
-		if (outOfDate || isGone) return "";
-		if (failure) return m.entry_not_saved();
+		if (problem?.kind === "out_of_date" || problem?.kind === "gone") return "";
+		if (problem?.kind === "not_saved") return m.entry_not_saved();
 		return { saving: m.entry_saving(), saved: m.entry_saved(), empty: "" }[writing.status];
 	});
-	const editable = $derived(!server.state.damage && !entry.deleted && !outOfDate && !isGone);
 	const written = $derived(entry.created?.slice(0, 10) ?? localDay());
 
 	onMount(() => {
@@ -82,27 +83,9 @@
 
 	let wasCovered = false;
 	$effect(() => {
-		if (!server.covered && wasCovered) void untrack(look);
+		if (!server.covered && wasCovered) void untrack(() => writing.look());
 		wasCovered = server.covered;
 	});
-
-	/** Checks whether the entry was deleted, or changed in another tab. */
-	async function look() {
-		if (writing.status !== "saved" || !editable) return;
-		try {
-			const now = await server.readEntry(writing.id);
-			if (!writing.isSaved) return;
-			if (now.deleted) leaveDeleted();
-			else if (now.revision !== writing.revision) onnewer(now, page.querySelector(".text")!.contains(document.activeElement), tagField.current());
-		} catch (error) {
-			if (writing.isSaved && error instanceof ServerError && error.code === "gone") leaveDeleted();
-		}
-	}
-
-	function leaveDeleted() {
-		if (hasDeleted) leaveForGood();
-		else isGone = true;
-	}
 
 	async function copy() {
 		copied = "";
@@ -122,34 +105,8 @@
 		await navigator.clipboard.write([new ClipboardItem(Object.fromEntries(forms.map(([type, content]) => [type, new Blob([content], { type })])))]);
 	}
 
-	function openInstead() {
-		writing.markSeen();
-		onopen(outOfDate?.kept?.entry ?? writing.id);
-	}
-
-	let hasLeft = false;
-
-	/** The entry is not here anymore, so Back in the browser must not lead to it. */
-	function leaveForGood() {
-		if (hasLeft) return;
-		hasLeft = true;
-		writing.stop();
-		writing.status = "empty";
-		if (server.writing === writing) onleave(); // otherwise, the writer has already gone somewhere else
-	}
-
-	async function remove() {
-		if (!(await writing.mayGoOn())) return;
-		deleteFailure = undefined;
-		if (writing.status === "empty" || !writing.revision) return leaveForGood();
-		hasDeleted = true;
-		try {
-			await server.deleteEntry(writing.id);
-			leaveForGood();
-		} catch (error) {
-			await look(); // without a clear answer, the entry may have been deleted
-			if (!hasLeft) deleteFailure = error;
-		}
+	async function openInstead(id = writing.id) {
+		if (await writing.mayGoOn()) onopen(id);
 	}
 </script>
 
@@ -159,7 +116,7 @@
 			{#if back}<span translate="no">{back}</span>{:else}{m.back()}{/if}
 		</Button>
 		<span class="soft">{isBarVisible || !editable ? status : ""}</span>
-		{#if editable}<Button look="quiet" icon="bin" label={m.entry_delete()} onclick={remove} />{/if}
+		{#if editable}<Button look="quiet" icon="bin" label={m.entry_delete()} onclick={() => writing.remove()} />{/if}
 	</div>
 
 	{#if news}<Message>{news}</Message>{/if}
@@ -174,28 +131,28 @@
 					<DeletedEntryButtons
 						entry={{ id: writing.id, deleted: entry.deleted, neededTag: entry.neededTag }}
 						onrestored={() => onopen(writing.id, m.restored_entry({ date: day(entry.date) }))}
-						ongone={leaveForGood}
+						ongone={() => writing.leaveForGood()}
 					/>
 				</div>
 			{/if}
 		</Message>
-	{:else if hasWarning}
+	{:else if problem}
 		<div class="warning" bind:offsetHeight={warningHeight}>
 			<Message kind="warning">
-				{#if outOfDate}
-					<p>{outOfDate.kept?.pastVersion ? m.out_of_date_version() : outOfDate.kept ? m.out_of_date_deleted() : m.out_of_date_nothing()}</p>
+				{#if problem.kind === "out_of_date"}
+					<p>{problem.kept?.pastVersion ? m.out_of_date_version() : problem.kept ? m.out_of_date_deleted() : m.out_of_date_nothing()}</p>
 					<div class="actions">
-						<Button onclick={openInstead}>{outOfDate.kept && !outOfDate.kept.pastVersion ? m.out_of_date_open_new() : m.out_of_date_load()}</Button>
+						<Button onclick={() => openInstead(problem.kept?.entry)}>{problem.kept && !problem.kept.pastVersion ? m.out_of_date_open_new() : m.out_of_date_load()}</Button>
 						{@render copying()}
 					</div>
-				{:else if isGone}
+				{:else if problem.kind === "gone"}
 					<p>{m.entry_gone()}</p>
 					<div class="actions">{@render copying()}</div>
-				{:else if failure}
-					<p><strong>{m.entry_failed()}</strong> {["interrupted", "internal"].includes(failure.code) ? m.entry_keeps_trying() : errorText(failure)}</p>
+				{:else if problem.kind === "not_saved"}
+					<p><strong>{m.entry_failed()}</strong> {isUnsure(problem.error) ? m.entry_keeps_trying() : errorText(problem.error)}</p>
 					<div class="actions">{@render copying()}</div>
 				{:else}
-					<p><strong>{m.entry_not_deleted()}</strong> {errorText(deleteFailure)}</p>
+					<p><strong>{m.entry_not_deleted()}</strong> {errorText(problem.error)}</p>
 				{/if}
 			</Message>
 		</div>
@@ -216,16 +173,13 @@
 		autofocus={inText}
 		status={isBarVisible ? undefined : status}
 		{coveredHeight}
-		onchange={() => {
-			writing.changeText();
-			deleteFailure = undefined;
-		}}
+		onchange={() => writing.changeText()}
 		onescape={() => title.focus()}
 		bind:this={editor!}
 	/>
 	<PastVersions
 		{writing}
-		canChange={!server.state.damage && !entry.deleted && !isGone}
+		canChange={editable || problem?.kind === "out_of_date"}
 		tags={withDeleted}
 		onrestored={() => onopen(writing.id, m.version_restored())}
 		oncleared={() => title.focus()}

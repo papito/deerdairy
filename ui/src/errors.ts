@@ -8,17 +8,22 @@ export class ServerError extends Error {
 	readonly details: Details;
 	/** The name of the field that the error is about, or "" if it is not about one. */
 	readonly field: string;
-	/** The path of the request that the server answered with this error, or that was never sent because of it. It is missing if there was no answer. */
-	readonly path?: string;
 
-	constructor(code: string, details: Details = {}, field = fields[code] ?? "", path?: string) {
+	constructor(code: string, details: Details = {}, field = fields[code] ?? "") {
 		super(code);
 		this.code = code;
 		this.details = details;
 		this.field = field;
-		this.path = path;
 	}
 }
+
+const unsureCodes = ["internal", "interrupted", "key_unsure", "passphrase_unsure", "repeated"];
+
+/**
+ * Tells whether a failed request may still have changed something. If it cannot have, the server refused it, or it was never
+ * sent. An error that is not a ServerError comes from an answer that the page could not read.
+ */
+export const isUnsure = (error: unknown) => !(error instanceof ServerError) || unsureCodes.includes(error.code);
 
 const fields: Record<string, string> = {
 	passphrase_common: "new",

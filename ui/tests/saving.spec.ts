@@ -2,7 +2,7 @@ import type { BrowserContext, Page, Route } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
 	addEntry, alert, allTags, answerOf, type App, ask, breakConnections, bring, click, type Clipboard, createJournal, editor, entries, expect, expectGone, expectLocked,
-	expectOpen, expectSaved, goBack, isCovered, lock, makeBreakable, openAddress, openEntry, recordRequests, setVisibility, startEntry, staysInHistory, storedTexts, tagField, test, today, unlock,
+	expectOpen, expectSaved, goBack, holdNextSave, isCovered, lock, makeBreakable, openAddress, openEntry, recordRequests, setVisibility, startEntry, staysInHistory, storedTexts, tagField, test, today, unlock,
 } from "./app.ts";
 
 const savePath = "**/api/entries/save";
@@ -244,6 +244,10 @@ for (const [name, lose] of Object.entries({
 	"the connection breaks": (route: Route) => route.abort(),
 	"the answer is lost": lostAnswer,
 	"the server does not know whether it saved": unsureAnswer,
+	"half of the answer is lost": async (route: Route) => {
+		await answerOf(route);
+		await route.fulfill({ body: '{"revi' });
+	},
 })) {
 	test(`a save is repeated without a warning if ${name}`, async ({ openTab }) => {
 		const page = await openTab();
@@ -439,6 +443,53 @@ test("an entry can be deleted although its last change cannot be saved", async (
 	await click(page, m.leave_confirm());
 	await expectOpen(page);
 	expect(await storedTexts(page)).toEqual([]);
+});
+
+test("Back leads to an entry whose last change was given up, but not to one that was deleted in another tab", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	const id = await addEntry(page, "Saved");
+	await page.reload();
+	await openEntry(page, "Saved");
+	await page.route(savePath, diskFull);
+	await editor(page).click();
+	await type(page, "Lost");
+	await expect(alert(page)).toBeVisible();
+	await click(page, m.deleted_title());
+	await click(page, m.leave_confirm());
+	await expectOpen(page);
+	await page.goBack();
+	await expect(editor(page)).toHaveText("Saved");
+
+	await setVisibility(page, "hidden");
+	await ask(page, "/api/entries/delete", { id });
+	await setVisibility(page, "visible");
+	await expect(alert(page)).toContainText(m.entry_gone());
+	await click(page, m.deleted_title());
+	await expect(entries(page)).toHaveCount(1);
+	await page.goBack();
+	await expect(page.getByText(m.journal_empty())).toBeVisible();
+	await expectOpen(page);
+});
+
+test("a date that was changed back while it was being saved is not lost if the writer leaves at once", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	await addEntry(page, "Dated");
+	await page.reload();
+	await openEntry(page, "Dated");
+	const [{ date }] = (await ask(page, "/api/entries/list")).entries;
+	const save = await holdNextSave(page);
+	await page.getByTitle(m.entry_change_date()).click();
+	const dateField = page.getByLabel(m.entry_date(), { exact: true });
+	await dateField.fill("2025-01-31");
+	await save.started;
+	await dateField.press("Escape");
+	await click(page, m.deleted_title());
+	const saved = page.waitForResponse(savePath);
+	save.release();
+	await saved;
+	await expect.poll(async () => (await ask(page, "/api/entries/list")).entries[0].date).toBe(date);
 });
 
 test("a text that the server refuses is explained, and saved after it was changed", async ({ openTab }) => {

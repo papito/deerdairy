@@ -149,7 +149,7 @@ export class Trail {
 		const chosen = this.#next;
 		this.#next = undefined;
 		if (!leaves) return this.#returnBrowser();
-		const isGone = place.screen === "entry" && writing?.status !== "saved";
+		const isGone = place.screen === "entry" && (!writing || writing.isGone);
 		if (place.screen === "entry" && writing && !isGone) {
 			this.change({ ...place, id: writing.id });
 			this.lastEntry = writing.id;

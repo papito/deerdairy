@@ -7,7 +7,7 @@
 	import Message from "../controls/Message.svelte";
 	import { dateAndTime } from "../dates.ts";
 	import Text from "../editor/Text.svelte";
-	import { errorText, ServerError } from "../errors.ts";
+	import { errorText } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
 	import { type DeletedTag, type PastVersion, server, type Tag, type TagToRestore } from "../server.svelte.ts";
 	import type { Writing } from "../writing.svelte.ts";
@@ -53,24 +53,12 @@
 		}
 	}
 
-	async function finishWriting() {
-		if (!(await writing.finish())) throw writing.failure ?? new ServerError("interrupted");
-	}
-
 	async function restore() {
-		const seen = writing.outOfDate;
-		await finishWriting();
-		if (writing.outOfDate !== seen) return; // the writer must see first where the text is now
-		if (writing.status === "empty") await server.restoreEntry(writing.id); // the writer has emptied it, so it is in Recently deleted
-		await server.restorePastVersion(viewed!.id);
-		writing.markSeen();
-		writing.stop(); // what it has is not the current text anymore
-		onrestored();
+		if (await writing.restorePastVersion(viewed!.id)) onrestored();
 	}
 
 	async function clear() {
-		await finishWriting();
-		await server.clearPastVersions(writing.id);
+		await writing.clearPastVersions();
 		versions = [];
 	}
 

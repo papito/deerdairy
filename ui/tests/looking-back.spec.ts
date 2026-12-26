@@ -2,8 +2,8 @@ import type { Page } from "@playwright/test";
 import { day } from "../src/dates.ts";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, allTags, answerOf, ask, checkScreen, click, createJournal, editor, entries, expect, expectOpen, expectSaved, goBack, looks, newId, openEntry,
-	sidebar, startEntry, storedTexts, tabTo, tagNamed, test, today, unlock,
+	addEntry, alert, allTags, answerOf, ask, checkScreen, click, createJournal, editor, entries, expect, expectOpen, expectSaved, goBack, holdNextSave, looks, newId, openEntry,
+	sidebar, startEntry, storedTexts, tabTo, tagField, tagNamed, test, today, unlock,
 } from "./app.ts";
 
 const main = (page: Page) => page.getByRole("main");
@@ -327,17 +327,6 @@ async function viewVersion(page: Page, text: string) {
 	await expect(dialog(page)).toContainText(text);
 }
 
-/** The next save reaches the server only when the test lets it. */
-async function holdNextSave(page: Page) {
-	const [started, released] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-	await page.route("**/api/entries/save", async (route) => {
-		started.resolve();
-		await released.promise;
-		await route.continue();
-	}, { times: 1 });
-	return { started: started.promise, release: released.resolve };
-}
-
 test("a past version is restored after the open entry is saved, also while a save is running", async ({ openTab }) => {
 	const page = await openTab();
 	await createJournal(page);
@@ -435,6 +424,30 @@ test("a tab that turns out to be out of date says so instead of restoring", asyn
 	await noDialog(page);
 	await expect(alert(page)).toContainText(m.out_of_date_version());
 	expect(await storedTexts(page)).toEqual(["Theirs"]);
+});
+
+test("a past version is not restored before the writer has seen that a tag name was refused", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	await openChanged(page);
+	const save = await holdNextSave(page);
+	await editor(page).click();
+	await page.keyboard.press("End");
+	await page.keyboard.type("!");
+	await save.started;
+	const name = "x".repeat(51);
+	await tagField(page).fill(name);
+	await viewVersion(page, "Before");
+	await confirm(page, m.version_restore());
+	save.release();
+	await noDialog(page);
+	await expect(alert(page)).toHaveText(m.error_tag_name_too_long());
+	await expect(tagField(page)).toHaveValue(name);
+	expect(await storedTexts(page)).toEqual(["Now!\n"]);
+
+	await viewVersion(page, "Before");
+	await confirm(page, m.version_restore());
+	await expect(editor(page)).toHaveText("Before");
 });
 
 test("nothing is overwritten if the answer to restoring a past version is lost", async ({ openTab }) => {
