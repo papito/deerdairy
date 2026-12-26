@@ -134,3 +134,45 @@ func TestBackupFinishesWithoutThePage(t *testing.T) {
 		}
 	}
 }
+
+func TestOlderCopiesAreCountedAndThenDeleted(t *testing.T) {
+	s := newServer(t, nil)
+	tab := s.sessions.unlock(s.createJournal(), nil)
+	aside := filepath.Join(s.app.AsideFolder(), "2026-12-24")
+	if err := errors.Join(os.MkdirAll(aside, 0o700), os.WriteFile(filepath.Join(aside, "journal.db"), []byte("not a database"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	drive := filepath.Join(t.TempDir(), "drive")
+	if err := os.Mkdir(drive, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.expect("POST", "/api/backups/folder", tab, folderBody(drive), 204, "")
+	s.expect("POST", "/api/backups/make", tab, "", 204, "")
+	older := func(backups int) string {
+		return fmt.Sprintf(`{"backups":%d,"setAside":0,"unidentified":1,"asideFolder":%q}`, backups, s.app.AsideFolder())
+	}
+	s.expect("GET", "/api/backups/older", tab, "", 200, older(2))
+
+	if err := os.Rename(drive, drive+"-unplugged"); err != nil {
+		t.Fatal(err)
+	}
+	s.expect("GET", "/api/backups/older", tab, "", 409, `{"error":"backup_folder_missing"}`)
+	s.expect("POST", "/api/backups/delete-older", tab, "", 409, `{"error":"backup_folder_missing"}`)
+	if err := os.Rename(drive+"-unplugged", drive); err != nil {
+		t.Fatal(err)
+	}
+	s.expect("GET", "/api/backups/older", tab, "", 200, older(2))
+
+	inData := filepath.Join(s.folder, "backups")
+	journals, err := os.ReadDir(inData)
+	if err != nil || len(journals) != 1 {
+		t.Fatalf("%d journals have a backup in the data folder, %v", len(journals), err)
+	}
+	locked := filepath.Join(inData, journals[0].Name())
+	disktest.SetRights(t, locked, disktest.ReadingOnly)
+	s.expect("POST", "/api/backups/delete-older", tab, "", 409, `{"error":"older_copies_left"}`)
+	disktest.SetRights(t, locked, disktest.AllRights)
+	s.expect("GET", "/api/backups/older", tab, "", 200, older(2))
+	s.expect("POST", "/api/backups/delete-older", tab, "", 204, "")
+	s.expect("GET", "/api/backups/older", tab, "", 200, older(1))
+}

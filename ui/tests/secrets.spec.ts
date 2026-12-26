@@ -16,6 +16,16 @@ async function openSettings(page: Page) {
 	await expect(lockTime(page)).toBeVisible();
 }
 
+async function deleteOlder(page: Page) {
+	const dialog = page.getByRole("dialog");
+	await click(page, m.older_delete());
+	await expect(dialog).toContainText(m.older_text());
+	await dialog.getByRole("button", { name: m.older_delete() }).click();
+	await expect(dialog).toContainText(m.older_done_text());
+	await dialog.getByRole("button", { name: m.close() }).click();
+	await expect(dialog).toHaveCount(0);
+}
+
 const lockTime = (page: Page) => page.getByLabel(m.settings_lock());
 const status = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 
@@ -57,6 +67,7 @@ for (const look of looks) {
 			await expectScreen(page, m.passphrase_changed_title());
 			await expect(page.getByText(m.passphrase_changed_text())).toBeVisible();
 			await checkScreen(page);
+			await deleteOlder(page);
 			await click(page, m.settings_key_replace());
 			const newKey = await shownKey(page);
 			await click(page, m.continue());
@@ -66,6 +77,7 @@ for (const look of looks) {
 			await click(page, m.settings_key_replace());
 			await expectScreen(page, m.key_made_title());
 			await checkScreen(page);
+			await deleteOlder(page);
 			await click(page, m.done());
 			await expectOpen(page);
 
@@ -103,6 +115,7 @@ for (const look of looks) {
 			await click(page, m.settings_key_make());
 			await expectScreen(page, m.key_made_title());
 			await expect(page.getByText(m.key_made_text())).toBeVisible();
+			await expect(page.getByRole("button", { name: m.older_delete() })).toHaveCount(0); // the new key opens none of them
 			await click(page, m.done());
 			await expect(page.getByText(m.settings_key_exists())).toBeVisible();
 			await checkScreen(page);
@@ -129,6 +142,7 @@ for (const look of looks) {
 			await click(page, m.passphrase_change());
 			await expectScreen(page, m.passphrase_changed_title());
 			await expect(page.getByText(m.passphrase_changed_text())).toBeVisible();
+			await deleteOlder(page);
 			await click(page, m.done());
 
 			await click(page, m.settings_key_remove());
@@ -138,6 +152,7 @@ for (const look of looks) {
 			await click(page, m.settings_key_remove());
 			await expectScreen(page, m.key_removed_title());
 			await expect(page.getByText(m.key_removed_text())).toBeVisible();
+			await deleteOlder(page);
 			await click(page, m.done());
 			await expect(page.getByText(m.settings_key_missing())).toBeVisible();
 
@@ -400,6 +415,20 @@ test("a writer who has taken a new recovery key is told that it will never work 
 	await lockElsewhere(page);
 	await expectLocked(page);
 	await expect(useless(page)).toBeVisible();
+});
+
+test("locking the journal closes the question about older backups", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	await openSettings(page);
+	await click(page, m.older_delete());
+	await expect(page.getByRole("dialog")).toContainText(m.older_text());
+	await lockElsewhere(page);
+	await expectLocked(page);
+	await expect(page.locator("dialog")).toHaveCount(0);
+	await unlock(page);
+	await expectOpen(page);
+	await expect(page.locator("dialog")).toHaveCount(0);
 });
 
 test("a new recovery key that was added just before the journal was locked is not called useless", async ({ openTab }) => {

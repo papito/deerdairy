@@ -12,6 +12,7 @@
 	import { type JournalSettings, server, type Theme } from "../server.svelte.ts";
 	import Backups from "./Backups.svelte";
 	import ChangePassphrase from "./ChangePassphrase.svelte";
+	import DeleteOlderButton from "./DeleteOlderButton.svelte";
 	import Export from "./Export.svelte";
 	import Form from "./Form.svelte";
 	import NewRecoveryKey from "./NewRecoveryKey.svelte";
@@ -187,6 +188,7 @@
 {:else if step === "key_made"}
 	<Result title={m.key_made_title()} ondone={showList}>
 		<p>{settings?.hasRecoveryKey ? m.key_replaced_text() : m.key_made_text()}</p>
+		{#if settings?.hasRecoveryKey}<DeleteOlderButton />{/if}
 	</Result>
 {:else if step === "check_key"}
 	<Screen title={m.key_check_title()}>
@@ -212,7 +214,10 @@
 {:else if step === "export"}
 	<Export onback={showList} />
 {:else}
-	<Result title={m.key_removed_title()} ondone={showList}><p>{m.key_removed_text()}</p></Result>
+	<Result title={m.key_removed_title()} ondone={showList}>
+		<p>{m.key_removed_text()}</p>
+		<DeleteOlderButton />
+	</Result>
 {/if}
 
 {#if isShowingShortcuts}<Shortcuts onclose={() => (isShowingShortcuts = false)} />{/if}

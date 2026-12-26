@@ -82,6 +82,8 @@ func (s *Server) routes() []route {
 		{"GET /api/backups", withOpenJournal(s.backups)},
 		{"POST /api/backups/folder", withOpenJournal(s.setBackupFolder)},
 		{"POST /api/backups/make", withOpenJournal(s.makeBackup)},
+		{"GET /api/backups/older", withOpenJournal(s.olderCopies)},
+		{"POST /api/backups/delete-older", withOpenJournal(s.deleteOlderCopies)},
 
 		{"POST /api/entries/save", withOpenJournal(s.saveEntry)},
 		{"POST /api/entries/read", askAboutOne((*journal.Journal).Entry)},

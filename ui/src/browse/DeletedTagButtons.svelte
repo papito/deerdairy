@@ -5,6 +5,7 @@
 	import { errorText, ServerError } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
 	import { type DeletedTag, server, type TagToRestore } from "../server.svelte.ts";
+	import ConfirmForGood from "./ConfirmForGood.svelte";
 	import RestoredTag from "./RestoredTag.svelte";
 
 	/** The buttons for a tag in Recently deleted, and their questions. */
@@ -40,17 +41,11 @@
 {#if failure}<Message kind="warning">{failure}</Message>{/if}
 
 {#if question?.deletes}
-	<Confirm
-		title={m.delete_tag_title({ name: tag.name })}
-		action={m.delete_for_good()}
-		look="danger"
-		onconfirm={() => server.deleteTagForGood(tag.id)}
-		onclose={close}
-	>
+	<ConfirmForGood title={m.delete_tag_title({ name: tag.name })} onconfirm={() => server.deleteTagForGood(tag.id)} onclose={close}>
 		<p>{m.delete_final()}</p>
 		{#if question.tag.entriesGone}<p>{m.delete_tag_entries({ number: question.tag.entriesGone })}</p>{/if}
 		{#if question.tag.pastVersionsGone}<p>{m.delete_past_versions({ number: question.tag.pastVersionsGone })}</p>{/if}
-	</Confirm>
+	</ConfirmForGood>
 {:else if question}
 	<Confirm title={m.restore_tag_title({ name: tag.name })} action={m.restore()} onconfirm={restore} onclose={close}>
 		{#if !question.tag.entries && !question.replacement}<p>{m.restore_tag_unused()}</p>{/if}

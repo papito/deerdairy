@@ -3,6 +3,7 @@
 	import Field from "../controls/Field.svelte";
 	import { m } from "../paraglide/messages.js";
 	import { server } from "../server.svelte.ts";
+	import DeleteOlderButton from "./DeleteOlderButton.svelte";
 	import Form from "./Form.svelte";
 	import NewPassphraseFields from "./NewPassphraseFields.svelte";
 	import Result from "./Result.svelte";
@@ -25,7 +26,10 @@
 </script>
 
 {#if isChanged}
-	<Result title={m.passphrase_changed_title()} ondone={onback}><p>{m.passphrase_changed_text()}</p></Result>
+	<Result title={m.passphrase_changed_title()} ondone={onback}>
+		<p>{m.passphrase_changed_text()}</p>
+		<DeleteOlderButton />
+	</Result>
 {:else}
 	<Screen title={m.passphrase_change()}>
 		<Form action={m.passphrase_change()} tries working={m.passphrase_changing()} onsubmit={change}>

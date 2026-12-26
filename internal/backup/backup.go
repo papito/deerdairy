@@ -94,6 +94,11 @@ func sortNewestFirst(backups []Backup) {
 // kept. It creates the root, but not the folder that holds the root. If saving the time fails, it returns the error, but the
 // new backup stays. If deleting fails, it only logs that.
 func Make(ctx context.Context, j *journal.Journal, root string, now time.Time) (Backup, error) {
+	return makeThen(ctx, j, root, now, deleteOutdated)
+}
+
+// makeThen deletes older backups only after the new one is good. No other backup is made meanwhile.
+func makeThen(ctx context.Context, j *journal.Journal, root string, now time.Time, deleteOlder func(made Backup) (deleted int)) (Backup, error) {
 	start := time.Now()
 	select {
 	case making <- struct{}{}:
@@ -111,7 +116,7 @@ func Make(ctx context.Context, j *journal.Journal, root string, now time.Time) (
 		slog.Info("made a backup, but could not save its time", "error", err)
 		return Backup{}, err
 	}
-	deleted := deleteOutdated(b)
+	deleted := deleteOlder(b)
 	slog.Info("made a backup", "took", time.Since(start), "deleted", deleted)
 	return b, nil
 }
@@ -122,7 +127,7 @@ func (b *Backup) write(ctx context.Context, j *journal.Journal) error {
 			return securestore.ExplainFileError(err)
 		}
 	}
-	removeUnfinished(b.folder())
+	_ = removeUnfinished(b.folder())
 	atStep()
 
 	unchecked := b.Paths()
@@ -149,13 +154,14 @@ func makeFolder(path string) error {
 	return disk.FlushFolder(filepath.Dir(path))
 }
 
-func removeUnfinished(folder string) {
-	files, _ := os.ReadDir(folder)
+func removeUnfinished(folder string) error {
+	files, err := os.ReadDir(folder)
 	for _, file := range files {
-		if _, err := time.Parse(nameLayout+temporarySuffix, file.Name()); err == nil {
-			_ = os.Remove(filepath.Join(folder, file.Name()))
+		if _, parseErr := time.Parse(nameLayout+temporarySuffix, file.Name()); parseErr == nil {
+			err = errors.Join(err, os.Remove(filepath.Join(folder, file.Name())))
 		}
 	}
+	return securestore.ExplainFileError(err)
 }
 
 func (b *Backup) finish(ctx context.Context, unchecked securestore.Paths, secret securestore.CopySecret) error {

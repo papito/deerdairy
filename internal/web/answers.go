@@ -60,6 +60,8 @@ var known = []struct {
 	{app.ErrLocked, errLocked},
 	{app.ErrQuitting, &problem{status: http.StatusServiceUnavailable, Code: "quitting"}},
 	{app.ErrJournalOpen, &problem{status: http.StatusConflict, Code: "journal_open"}},
+	// This comes before the errors that say why, because they would mean that there is no new backup.
+	{backup.ErrNotAllDeleted, &problem{status: http.StatusConflict, Code: "older_copies_left"}},
 	{app.ErrBackupFolderMissing, &problem{status: http.StatusConflict, Code: "backup_folder_missing"}},
 	{app.ErrBackupFolderNotReadable, &problem{status: http.StatusConflict, Code: "backup_folder_not_readable"}},
 	{app.ErrBackupFolderNotWritable, &problem{status: http.StatusConflict, Code: "backup_folder_not_writable"}},

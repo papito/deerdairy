@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ConfirmForGood from "../browse/ConfirmForGood.svelte";
 	import EntryTags from "../browse/EntryTags.svelte";
 	import RestoredTag from "../browse/RestoredTag.svelte";
 	import { timeLeft } from "../clock.svelte.ts";
@@ -111,9 +112,9 @@
 {/if}
 
 {#if isClearing}
-	<Confirm title={m.versions_clear_title()} action={m.delete_for_good()} look="danger" onconfirm={clear} onclose={closeQuestion}>
+	<ConfirmForGood title={m.versions_clear_title()} onconfirm={clear} onclose={closeQuestion}>
 		<p>{m.versions_clear_text()}</p>
-	</Confirm>
+	</ConfirmForGood>
 {/if}
 
 <style>

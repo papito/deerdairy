@@ -2,6 +2,7 @@
 	import Button from "../controls/Button.svelte";
 	import { m } from "../paraglide/messages.js";
 	import { server } from "../server.svelte.ts";
+	import DeleteOlderButton from "./DeleteOlderButton.svelte";
 	import Form from "./Form.svelte";
 	import NewPassphraseFields from "./NewPassphraseFields.svelte";
 	import NewRecoveryKey from "./NewRecoveryKey.svelte";
@@ -38,6 +39,7 @@
 {:else if step === "changed"}
 	<Screen title={m.passphrase_changed_title()}>
 		<p>{m.passphrase_changed_text()}</p>
+		<DeleteOlderButton />
 		<p>{m.new_passphrase_key_text()}</p>
 		<Button onclick={() => (step = "key")}>{m.settings_key_replace()}</Button>
 		<Button look="primary" onclick={() => server.refresh()}>{m.new_passphrase_keep_key()}</Button>
@@ -53,5 +55,8 @@
 		onback={() => (step = "changed")}
 	/>
 {:else}
-	<Result title={m.key_made_title()} ondone={() => server.refresh()}><p>{m.key_replaced_text()}</p></Result>
+	<Result title={m.key_made_title()} ondone={() => server.refresh()}>
+		<p>{m.key_replaced_text()}</p>
+		<DeleteOlderButton />
+	</Result>
 {/if}

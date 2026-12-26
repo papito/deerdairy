@@ -173,6 +173,16 @@ func useServer(t *testing.T, folder string) {
 	post("/api/lock", newest(), "", http.StatusNoContent)
 	post("/api/unlock", first, passphrase, http.StatusOK)
 
+	post("/api/backups/delete-older", newest(), "", http.StatusConflict) // the drive is not connected
+	post("/api/backups/folder", newest(), `{"folder":""}`, http.StatusNoContent)
+	status, older := send("GET", "/api/backups/older", newest(), "same-origin", jsonType, "")
+	if !regexp.MustCompile(`"backups":[1-9]\d*,"setAside":[1-9]`).MatchString(older) {
+		t.Errorf("older copies: status %d, %s", status, older)
+	}
+	backupStep = func() { awaitSearch(t, folder) }
+	post("/api/backups/delete-older", newest(), "", http.StatusNoContent)
+	backupStep = func() {}
+
 	for _, secret := range []string{first, newest(), launchToken, recognizable} {
 		for _, site := range []string{"same-origin", "cross-site", recognizable} {
 			for _, path := range []string{"/", "/api/state", "/api/session", "/api/contact", "/api/" + recognizable, "/" + recognizable + "/../?" + recognizable} {

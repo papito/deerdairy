@@ -42,6 +42,9 @@ export type Settings = JournalSettings & { theme?: Theme; lockChoices: number[];
 /** Without a folder, backups stay on this computer. The problem is an error code. */
 export type Backups = { folder?: string; last?: string; overdue?: boolean; problem?: string };
 
+/** What deleteOlderCopies would delete, and how many journals that were set aside are too damaged to tell whose copies they are. */
+export type OlderCopies = { backups: number; setAside: number; unidentified?: number; asideFolder?: string };
+
 export type Backup = { journal: string; made: string };
 /** The newest first. The current journal is missing if there is none, or if it cannot be identified. */
 export type BackupList = { backups: Backup[]; current?: string };
@@ -152,6 +155,8 @@ class Server {
 	/** Known while the journal is open. */
 	settings = $state.raw<Settings>();
 	backups = $state.raw<Backups>();
+	/** The page asks whether to delete older backups and copies. */
+	asksAboutOlderCopies = $state(false);
 
 	/** What the writer is changing. It is saved before the journal is closed in this page. */
 	writing?: Writing;
@@ -339,6 +344,19 @@ class Server {
 	async backUp() {
 		try {
 			await this.#send("/api/backups/make");
+		} finally {
+			await this.loadBackups().catch(() => {});
+		}
+	}
+
+	async olderCopies(): Promise<OlderCopies> {
+		return await (await this.#send("/api/backups/older", { method: "GET" })).json();
+	}
+
+	/** Makes a new backup first. */
+	async deleteOlderCopies() {
+		try {
+			await this.#send("/api/backups/delete-older");
 		} finally {
 			await this.loadBackups().catch(() => {});
 		}
@@ -740,7 +758,10 @@ class Server {
 	#show(view: View) {
 		if (this.#left) return;
 		if (view !== "open" && this.writing?.stop() === false) this.notice = "text_unsaved";
-		if (view !== "open") this.settings = this.backups = undefined;
+		if (view !== "open") {
+			this.settings = this.backups = undefined;
+			this.asksAboutOlderCopies = false;
+		}
 		if (this.#newKey && view !== this.view && view !== "open") this.notice = this.isNewKeyUseless ? "key_useless" : "key_unsure";
 		this.view = view;
 		flushSync(); // what was visible must be gone before the page does anything else
