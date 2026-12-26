@@ -1,8 +1,8 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, type App, ask, breakConnections, click, createJournal, editor, expect, expectGone, expectLocked, expectOpen, expectSaved,
-	isCovered, lock, makeBreakable, openAddress, openEntry, recordRequests, setVisibility, startEntry, storedTexts, tagField, test, unlock,
+	addEntry, alert, type App, ask, breakConnections, click, createJournal, editor, entries, expect, expectGone, expectLocked, expectOpen, expectSaved,
+	goBack, isCovered, lock, makeBreakable, openAddress, openEntry, recordRequests, setVisibility, startEntry, storedTexts, tagField, test, today, unlock,
 } from "./app.ts";
 
 const savePath = "**/api/entries/save";
@@ -61,7 +61,7 @@ test("an entry that was only opened is never sent", async ({ openTab }) => {
 	for (const text of texts) await addEntry(page, text);
 	const saves = recordRequests(page, "/api/entries/save");
 	await page.reload();
-	const buttons = page.getByRole("listitem").getByRole("button");
+	const buttons = entries(page).getByRole("button");
 	await expect(buttons).toHaveCount(texts.length);
 	for (let i = 0; i < texts.length; i++) {
 		await buttons.nth(i).click();
@@ -70,7 +70,7 @@ test("an entry that was only opened is never sent", async ({ openTab }) => {
 		await page.clock.runFor(10_000);
 		await setVisibility(page, "hidden");
 		await setVisibility(page, "visible");
-		await click(page, m.back());
+		await goBack(page);
 		await expectOpen(page);
 	}
 	expect(saves).toEqual([]);
@@ -95,7 +95,7 @@ const endings: Record<string, (page: Page, other: Page, app: App) => Promise<unk
 	"the page is left": (page) => page.goto("about:blank"),
 	"the tab is closed": (page) => page.close({ runBeforeUnload: true }),
 	"the page is loaded again": (page) => page.reload(),
-	"the writer goes back": (page) => click(page, m.back()),
+	"the writer goes back": (page) => goBack(page),
 	"the writer locks the journal": (page) => lock(page),
 	"another tab locks the journal": (_page, other) => lock(other),
 	"the writer quits": (page) => click(page, m.quit()),
@@ -264,7 +264,7 @@ test("a full disk is explained at once, and the text can be copied until there i
 	expect(await page.evaluate(() => (window as any).copied)).toBe("# Precious words\n");
 	await page.context().setOffline(false);
 
-	await click(page, m.back());
+	await goBack(page);
 	const dialog = page.getByRole("dialog", { name: m.leave_title() });
 	await dialog.getByRole("button", { name: m.leave_stay() }).click();
 	await lock(page);
@@ -354,8 +354,25 @@ test("two tabs with one entry never overwrite each other", async ({ openTab }) =
 	// The writer has seen this, so the app does not mention it again.
 	await lock(page);
 	await openAfterLock(page);
-	await expect(page.getByRole("listitem")).toHaveCount(1);
+	await expect(entries(page)).toHaveCount(1);
 	await expect(page.getByText(m.kept_version())).toHaveCount(0);
+});
+
+test("a writer who goes back at once still learns that the text was kept elsewhere", async ({ openTab }) => {
+	const [page, other] = await openTwo(openTab);
+	const id = await addEntry(page, "Original");
+	await page.reload();
+	await openEntry(page, "Original");
+	await editor(page).click();
+	await ask(other, "/api/entries/save", { entry: id, session: "f".repeat(32), number: 1, base: (await ask(other, "/api/entries/read", { id })).revision, date: today(), text: "Newer" });
+	await type(page, "Mine");
+	await goBack(page);
+	await expect(alert(page)).toContainText(m.out_of_date_version());
+	await goBack(page);
+	await expectOpen(page);
+	await page.reload();
+	await expectOpen(page);
+	await expect.poll(() => page.evaluate(async () => (await fetch("/api/kept", { headers: { Authorization: `Bearer ${sessionStorage.getItem("journal")}` } })).json())).toEqual([]);
 });
 
 test("the text of an entry that was deleted in another tab becomes a new entry", async ({ openTab }) => {
@@ -380,7 +397,7 @@ test("after the next unlock, the app tells the writer about a text that was kept
 	await page.reload();
 	await openEntry(page, "Original");
 	await editor(page).click();
-	await ask(other, "/api/entries/save", { entry: id, session: "f".repeat(32), number: 1, base: (await ask(other, "/api/entries/read", { id })).revision, date: "2026-12-24", text: "Newer" });
+	await ask(other, "/api/entries/save", { entry: id, session: "f".repeat(32), number: 1, base: (await ask(other, "/api/entries/read", { id })).revision, date: today(), text: "Newer" });
 	await type(page, "Mine");
 	await lock(other);
 	await expectLocked(page);
@@ -389,10 +406,10 @@ test("after the next unlock, the app tells the writer about a text that was kept
 	await other.reload();
 	await click(other, m.kept_open());
 	await expect(editor(other)).toHaveText("Newer");
-	await click(other, m.back());
-	await expect(other.getByRole("listitem")).toHaveCount(1);
+	await goBack(other);
+	await expect(entries(other)).toHaveCount(1);
 	await other.reload();
-	await expect(other.getByRole("listitem")).toHaveCount(1);
+	await expect(entries(other)).toHaveCount(1);
 	await expect(other.getByText(m.kept_version())).toHaveCount(0);
 });
 
@@ -403,14 +420,14 @@ test("a page that is shown again has the newer version, or says that the entry w
 	await openEntry(page, "Original");
 	await setVisibility(page, "hidden");
 	const { revision } = await ask(other, "/api/entries/read", { id });
-	await ask(other, "/api/entries/save", { entry: id, session: "f".repeat(32), number: 1, base: revision, date: "2026-12-24", text: "Newer" });
+	await ask(other, "/api/entries/save", { entry: id, session: "f".repeat(32), number: 1, base: revision, date: today(), text: "Newer" });
 	await setVisibility(page, "visible");
 	await expect(editor(page)).toHaveText("Newer");
 	await setVisibility(page, "hidden");
 	await ask(other, "/api/entries/delete", { id });
 	await setVisibility(page, "visible");
 	await expect(alert(page)).toContainText(m.entry_gone());
-	await click(page, m.back());
+	await goBack(page);
 	await expectOpen(page);
 });
 

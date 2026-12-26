@@ -68,7 +68,7 @@ jobs:
           done
           rm -r internal/{leaf,stranger} internal/{disk,journal,securestore,settings,web}/broken.go
 
-  ui:
+  ui-build:
     strategy:
       fail-fast: false
       matrix:
@@ -115,8 +115,36 @@ jobs:
           git reset --hard --quiet
           git clean --force --quiet dist
 
-      - name: Install the browsers
-        run: npx playwright install --only-shell ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium firefox webkit
+  ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+        browser: [chromium, firefox, webkit]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Test in the browsers
-        run: npm test
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "*.sum"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.0.2
+        with:
+          node-version-file: ui/.node-version
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install the packages without running their scripts
+        run: npm ci
+
+      - name: Install the browser
+        run: npx playwright install --only-shell ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ matrix.browser }}
+
+      - name: Test
+        run: npm test -- --project ${{ matrix.browser }}

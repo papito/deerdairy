@@ -3,6 +3,7 @@
 	import { errorText } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
 	import type { Tag as TagData } from "../server.svelte.ts";
+	import { byName } from "../tags.ts";
 	import type { Writing } from "../writing.svelte.ts";
 
 	type Props = { writing: Writing; tags: TagData[]; editable: boolean };
@@ -11,7 +12,6 @@
 
 	const mostChoices = 8;
 	const id = $props.id();
-	const alphabetical = new Intl.Collator(navigator.language).compare;
 	const simplify = (name: string) => name.trim().normalize().toLowerCase();
 
 	let input = $state<HTMLInputElement>();
@@ -22,7 +22,7 @@
 	const shown = $derived(writing.tags.flatMap((tagId) => tags.find((tag) => tag.id === tagId) ?? []));
 	const found = $derived(
 		tags.filter((tag) => !writing.tags.includes(tag.id) && simplify(tag.name).includes(simplify(typed)))
-			.sort((a, b) => alphabetical(a.name, b.name))
+			.sort(byName)
 			.slice(0, mostChoices),
 	);
 	const same = $derived(tags.find((tag) => simplify(tag.name) === simplify(typed)));

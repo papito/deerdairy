@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { m } from "../src/paraglide/messages.js";
-import { checkScreen, click, editor, expect, expectOpen, expectScreen, looks, tagField, test, unlock, unlockWithKey } from "./app.ts";
+import { checkScreen, click, editor, entries, expect, expectOpen, expectScreen, goBack, looks, showAll, tagField, test, unlock, unlockWithKey } from "./app.ts";
 
 const sample = "../docs/format/sample-journal";
 const secrets = JSON.parse(readFileSync(`${sample}/secrets.json`, "utf8"));
@@ -40,12 +40,13 @@ for (const look of looks) {
 			}
 			await checkScreen(page);
 			await expect(page.getByRole("button", { name: m.entry_new() })).toHaveCount(0);
-			await page.getByRole("listitem").getByRole("button").first().click();
+			await showAll(page);
+			await entries(page).getByRole("button").first().click();
 			await expect(editor(page)).toHaveAttribute("contenteditable", "false");
 			await expect(editor(page)).toHaveText(/\S/);
 			for (const way of [page.getByRole("toolbar"), tagField(page), page.getByRole("button", { name: m.entry_delete() })]) await expect(way).toHaveCount(0);
 			await checkScreen(page);
-			await click(page, m.back());
+			await goBack(page);
 			await expectOpen(page);
 			await click(page, m.settings());
 			await expect(page.getByText(m.settings_damage())).toBeVisible();
@@ -64,7 +65,7 @@ for (const look of looks) {
 			const page = await openTab();
 			await click(page, m.locked_forgot());
 			await unlockWithKey(page, secrets.recoveryKey);
-			await expectOpen(page);
+			await expectScreen(page, m.open_title());
 			await expect(page.getByText(m.damage_passphrase())).toBeVisible();
 			await expect(page.getByRole("button", { name: m.settings() })).toHaveCount(0);
 			await checkScreen(page);

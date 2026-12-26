@@ -70,9 +70,9 @@ export class Writing {
 		this.#showSaved();
 	}
 
-	/** True if the server has confirmed everything. */
+	/** True if the server has confirmed everything, or the session is over. */
 	get isSaved() {
-		return this.#edits === this.#savedEdits && this.date === this.#savedDate && this.#tagChanges.length === 0 && !this.#isUnsure;
+		return this.#isOver || (this.#edits === this.#savedEdits && this.date === this.#savedDate && this.#tagChanges.length === 0 && !this.#isUnsure);
 	}
 
 	get revision() {
@@ -121,6 +121,22 @@ export class Writing {
 		const leaves = await new Promise<boolean>((resolve) => (this.question = resolve));
 		this.question = undefined;
 		return leaves;
+	}
+
+	/**
+	 * Like mayLeave, for a writer who goes somewhere else in the open journal. If the last save has just shown that this tab is out
+	 * of date, the writer must see first where the text is now.
+	 */
+	async mayGoOn(): Promise<boolean> {
+		const seen = this.outOfDate;
+		if (!(await this.mayLeave()) || this.outOfDate !== seen) return false;
+		this.markSeen();
+		return true;
+	}
+
+	/** The writer knows where the text is, so the app must not mention it again. */
+	markSeen() {
+		if (this.outOfDate?.kept) void server.toldAboutKept([this.outOfDate.kept]).catch(() => {});
 	}
 
 	/** Starts a save that does not wait for an earlier one, because the page may not live for much longer. */

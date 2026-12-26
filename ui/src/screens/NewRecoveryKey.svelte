@@ -65,6 +65,14 @@
 		else action();
 	};
 
+	const showAgain = () => ((leave = undefined), (step = "show"), (message = ""));
+
+	/** Does the same as the button on the screen that goes back. */
+	export function goBack() {
+		if (leave || step === "type") showAgain();
+		else confirmed(onback)();
+	}
+
 	/** The server reads the whole key with the typed group in it, because it knows how a key can be typed. */
 	async function checkGroup(recoveryKey: string) {
 		const groups = recoveryKey.split("-");
@@ -97,7 +105,7 @@
 {#if leave}
 	<Screen title={m.key_leave_title()} focusTitle>
 		<p>{m.key_leave_text()}</p>
-		<Button look="primary" onclick={() => ((leave = undefined), (message = ""))}>{m.key_show_again()}</Button>
+		<Button look="primary" onclick={showAgain}>{m.key_show_again()}</Button>
 		<Button look="danger" onclick={leave}>{m.key_leave_confirm()}</Button>
 	</Screen>
 {:else if step === "show"}
@@ -137,7 +145,7 @@
 					{/if}
 				{/snippet}
 			</Form>
-			<Button look="quiet" onclick={() => (step = "show")}>{m.key_show_again()}</Button>
+			<Button look="quiet" onclick={showAgain}>{m.key_show_again()}</Button>
 		</Screen>
 	{/await}
 {/if}

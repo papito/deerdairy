@@ -39,12 +39,12 @@
 	--scrim: light-dark(rgb(20 20 30 / 0.3), rgb(0 0 0 / 0.55));
 
 	--tag-red: light-dark(#d0453a, #ef7067);
-	--tag-orange: light-dark(#d2691e, #f0964b);
-	--tag-yellow: light-dark(#ad8300, #e0b93b);
-	--tag-lime: light-dark(#6a9a1f, #a3c957);
-	--tag-green: light-dark(#2f9e5f, #5cc68a);
-	--tag-teal: light-dark(#1b9a9a, #4cc5c2);
-	--tag-sky: light-dark(#2f8fd6, #62b4ee);
+	--tag-orange: light-dark(#d1681e, #f0964b);
+	--tag-yellow: light-dark(#a87f00, #e0b93b);
+	--tag-lime: light-dark(#65921d, #a3c957);
+	--tag-green: light-dark(#2d975b, #5cc68a);
+	--tag-teal: light-dark(#1a9494, #4cc5c2);
+	--tag-sky: light-dark(#2e8bd1, #62b4ee);
 	--tag-blue: light-dark(#3f6fd8, #7ea2f6);
 	--tag-indigo: light-dark(#6558d3, #a09bf7);
 	--tag-purple: light-dark(#9a4fc4, #c18df0);

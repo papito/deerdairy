@@ -53,6 +53,9 @@ type DayPage struct {
 	Entries []Entry   `json:"entries"`
 	Total   int       `json:"total"`         // of the whole day
 	Next    *Position `json:"next,omitzero"` // missing on the last page
+	// The nearest days that have entries. If there is none, the field is missing.
+	PreviousDay Date `json:"previousDay,omitzero"`
+	NextDay     Date `json:"nextDay,omitzero"`
 }
 
 // Day returns the entries of a day in the order in which they were created. after is nil, or the Next of the previous page.
@@ -63,6 +66,13 @@ func (j *Journal) Day(day Date, after *Position) (none securestore.Hidden[DayPag
 	defer j.mu.Unlock()
 	list := j.between(day, day)
 	found := DayPage{Entries: []Entry{}, Total: len(list)}
+	end := len(j.between("", day))
+	if end > len(list) {
+		found.PreviousDay = j.live[end-len(list)-1].Date
+	}
+	if end < len(j.live) {
+		found.NextDay = j.live[end].Date
+	}
 	var err error
 	found.Next, err = page(list, compareEntries, after, func(e *entry) (int, error) {
 		read, err := j.read(e.id)

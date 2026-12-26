@@ -19,6 +19,7 @@
 	let failure = $state("");
 	let saved = $state(false);
 	let typed = $state(""); // a passphrase or recovery key
+	let newKey = $state<NewRecoveryKey>()!;
 	const isDamaged = !!server.state.damage;
 
 	$effect(() => {
@@ -63,6 +64,14 @@
 	}
 
 	const showList = () => (step = "list");
+
+	/** Does the same as the Back button on the screen. */
+	export function goBackWithin() {
+		if (step === "list") return false;
+		if (step === "new_key") newKey.goBack();
+		else showList();
+		return true;
+	}
 </script>
 
 {#if step === "list"}
@@ -108,6 +117,7 @@
 		working={m.passphrase_changing()}
 		onfinish={replaceKey}
 		onback={showList}
+		bind:this={newKey}
 	/>
 {:else if step === "key_made"}
 	<Result title={m.key_made_title()} ondone={showList}>

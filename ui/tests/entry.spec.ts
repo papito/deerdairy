@@ -1,8 +1,8 @@
 import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, ask, checkScreen, click, createJournal, editor, expect, expectLocked, expectOpen, expectSaved, field, lock, looks, openEntry,
-	setVisibility, startEntry, storedTexts, tabTo, tagField, test,
+	addEntry, alert, ask, checkScreen, click, createJournal, editor, entries, expect, expectLocked, expectOpen, expectSaved, field, goBack, lock, looks,
+	openEntry, setVisibility, showAll, startEntry, storedTexts, tabTo, tagField, test,
 } from "./app.ts";
 
 const toolbar = (page: Page) => page.getByRole("toolbar", { name: m.format_title() });
@@ -32,7 +32,8 @@ for (const look of looks) {
 			const [red] = [await ask(page, "/api/entries/save", { entry: "a".repeat(32), session: "b".repeat(32), number: 1, date: "2026-12-24", text: everyFormat, newTags: ["Red", "A tag with a name of fifty characters, as they say"] })];
 			await ask(page, "/api/tags/change", { id: red.tags[0], color: "red", emoji: "🦌" });
 			await page.reload();
-			await expect(page.getByRole("listitem")).toHaveCount(1);
+			await showAll(page);
+			await expect(entries(page)).toHaveCount(1);
 			await checkScreen(page);
 			await openEntry(page, "One");
 			await expect(page.getByText(m.entry_written({ date: "" }).replace(/\W+$/, ""))).toBeVisible();
@@ -55,7 +56,7 @@ for (const look of looks) {
 			await page.keyboard.type("x");
 			await expect(alert(page)).toBeVisible();
 			await checkScreen(page);
-			await click(page, m.back());
+			await goBack(page);
 			await expect(page.getByRole("dialog")).toBeVisible();
 			await checkScreen(page);
 			await click(page, m.leave_stay());
@@ -72,8 +73,8 @@ test("an entry can be written, formatted, linked, dated and tagged by keyboard a
 	await createJournal(page);
 	await addEntry(page, "Older", { newTags: ["Garden", "Reading"] });
 	await page.reload();
-	await expect(page.getByRole("listitem")).toHaveCount(1);
-	await tabTo(page, page.getByRole("button", { name: m.entry_new() }));
+	await expect(entries(page)).toHaveCount(1);
+	await tabTo(page, page.getByRole("button", { name: m.entry_new() }).last());
 	await page.keyboard.press("Enter");
 	await expect(editor(page)).toBeFocused();
 	await page.keyboard.type("Sunset over the ridge");
@@ -218,7 +219,7 @@ test("empty lines and blocks are not saved as content", async ({ openTab }) => {
 	}
 	await page.waitForTimeout(1500);
 	expect(await storedTexts(page)).toEqual([]);
-	await click(page, m.back());
+	await goBack(page);
 	await startEntry(page);
 	await page.keyboard.type("One\n\n\n\nTwo\n\n");
 	await expectSaved(page);
@@ -272,7 +273,7 @@ for (const kind of ["paste", "drop"] as const) {
 		await expectSaved(page);
 
 		// The Markdown in a pasted text is formatted, and everything else in it stays readable.
-		await click(page, m.back());
+		await goBack(page);
 		await startEntry(page);
 		await bring(page, kind, { text: "# Plain\n\n- *item*\n\n![cat](https://tracker.example/3.png) [bad](javascript:alert(1)) [ref] <b>tag</b> <file:///x>\n\n[ref]: vbscript:x\n\n<div>\nblock</div>" });
 		await expectSaved(page);
@@ -304,7 +305,7 @@ test("text that was copied from an entry comes back with its formatting", async 
 	expect(copied.text.trim()).toBe("# Title\n\nSome **bold** text");
 	await expectSaved(page);
 	for (const content of [{ text: copied.text }, copied]) {
-		await click(page, m.back());
+		await goBack(page);
 		await startEntry(page);
 		await bring(page, "paste", content);
 		await expectSaved(page);
@@ -442,7 +443,7 @@ test("a deleted entry can still be restored with its last words", async ({ openT
 	await page.keyboard.type("Last words");
 	await click(page, m.entry_delete());
 	await expectOpen(page);
-	await expect(page.getByRole("listitem")).toHaveCount(0);
+	await expect(entries(page)).toHaveCount(0);
 	expect((await ask(page, "/api/recently-deleted")).entries[0].firstLine).toBe("Last words");
 	await startEntry(page);
 	await click(page, m.entry_delete());

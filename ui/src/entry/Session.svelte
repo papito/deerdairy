@@ -16,7 +16,8 @@
 		entry: Pick<Entry, "date"> & Partial<Entry>;
 		/** Starts with the cursor in the text. */
 		inText: boolean;
-		back: string;
+		back?: string;
+		tags: Map<string, Tag>;
 		onleave: () => void;
 		/** Opens another entry instead, or this one again. */
 		onopen: (id: string) => void;
@@ -24,12 +25,11 @@
 		onnewer: (entry: Entry, inText: boolean) => void;
 	};
 
-	const { entry, inText, back, onleave, onopen, onnewer }: Props = $props();
+	const { entry, inText, back, tags, onleave, onopen, onnewer }: Props = $props();
 
 	let editor: Editor;
 	let page: HTMLElement;
 	let title: HTMLElement;
-	let tags = $state.raw<Tag[]>([]);
 	let copied = $state("");
 	let isGone = $state(false); // deleted in another tab
 	// svelte-ignore state_referenced_locally
@@ -40,21 +40,11 @@
 
 	onMount(() => {
 		server.writing = writing;
-		void loadTags();
 		if (!inText) title.focus();
 		return () => {
 			writing.stop();
 			if (server.writing === writing) server.writing = undefined;
 		};
-	});
-
-	async function loadTags() {
-		tags = await server.tags().catch(() => tags);
-	}
-
-	const unknownTags = $derived(writing.tags.filter((id) => !tags.some((tag) => tag.id === id)).join());
-	$effect(() => {
-		if (unknownTags) void untrack(loadTags); // one that was made just now, here or in another tab
 	});
 
 	let wasCovered = false;
@@ -86,26 +76,17 @@
 		}
 	}
 
-	/** The writer has seen this, so the app must not mention it again. */
-	function tellKept() {
-		if (outOfDate?.kept) void server.toldAboutKept([outOfDate.kept]).catch(() => {});
-	}
-
-	async function leave() {
-		if (!(await writing.mayLeave())) return;
-		tellKept();
-		onleave();
-	}
-
 	function openInstead() {
-		tellKept();
+		writing.markSeen();
 		onopen(outOfDate?.kept?.entry ?? writing.id);
 	}
 
 	async function remove() {
-		if (!(await writing.mayLeave())) return;
+		if (!(await writing.mayGoOn())) return;
 		try {
 			if (writing.status !== "empty" && writing.revision) await server.deleteEntry(writing.id);
+			writing.stop();
+			writing.status = "empty";
 			onleave();
 		} catch (error) {
 			writing.failure = error as ServerError;
@@ -115,7 +96,9 @@
 
 <article bind:this={page}>
 	<div class="bar">
-		<Button look="quiet" icon="back" onclick={leave}>{back}</Button>
+		<Button look="quiet" icon="back" aria-label={back && m.back_to({ place: back })} onclick={onleave}>
+			{#if back}<span translate="no">{back}</span>{:else}{m.back()}{/if}
+		</Button>
 		<span class="soft">
 			{#if outOfDate || isGone}{""}{:else if failure}{m.entry_not_saved()}{:else if writing.status === "saving"}{m.entry_saving()}{:else if writing.status === "saved"}{m.entry_saved()}{/if}
 		</span>
@@ -147,7 +130,7 @@
 			<EntryDate date={writing.date} {editable} onchange={(date) => writing.changeDate(date)} />
 		</h1>
 		{#if written !== writing.date}<p class="soft">{m.entry_written({ date: day(written) })}</p>{/if}
-		<TagField {writing} {tags} {editable} />
+		<TagField {writing} tags={[...tags.values()]} {editable} />
 	</header>
 
 	<Editor text={entry.text ?? ""} {editable} autofocus={inText} onchange={() => writing.changeText()} onescape={() => title.focus()} bind:this={editor!} />

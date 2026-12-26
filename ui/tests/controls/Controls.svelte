@@ -2,13 +2,14 @@
 	import Button from "../../src/controls/Button.svelte";
 	import Dialog from "../../src/controls/Dialog.svelte";
 	import Field from "../../src/controls/Field.svelte";
+	import Mark from "../../src/controls/Mark.svelte";
 	import Message from "../../src/controls/Message.svelte";
 	import Select from "../../src/controls/Select.svelte";
 	import Tag from "../../src/controls/Tag.svelte";
 	import { dateAndTime } from "../../src/dates.ts";
 	import { m } from "../../src/paraglide/messages.js";
+	import { colors } from "../../src/tags.ts";
 
-	const colors = ["red", "orange", "yellow", "lime", "green", "teal", "sky", "blue", "indigo", "purple", "pink", "brown"];
 
 	let asking = $state(false);
 	let lastChange = $state("");
@@ -26,13 +27,17 @@
 		<Button icon="lock" label={m.lock()} />
 		<Button icon="lock" label={m.lock()} look="quiet" />
 		<Button icon="bold" label={m.format_bold()} look="quiet" aria-pressed="true" />
+		<Button aria-pressed="true">{m.range_month()}</Button>
 	</section>
 
 	<section>
 		<Tag name="Garden" />
-		{#each colors as color (color)}
+		{#each Object.keys(colors) as color (color)}
 			<Tag name={color} {color} emoji="🦌" onremove={() => {}} />
+			<Mark {color} />
 		{/each}
+		<Mark />
+		<Mark emoji="🦌" />
 	</section>
 
 	<Field label={m.app_name()} value={m.app_name()} />

@@ -20,9 +20,9 @@ for (const look of looks) {
 		test("colors have enough contrast", async ({ controls }) => {
 			const text = {
 				"--ink": ["--page", "--paper", "--hover", "--button", "--button-hover", "--accent-soft", "--danger-soft", "--found"],
-				"--ink-soft": ["--page", "--paper", "--hover"],
-				"--ink-faint": ["--page", "--paper"],
-				"--accent": ["--page", "--paper"],
+				"--ink-soft": ["--page", "--paper", "--hover", "--accent-soft"],
+				"--ink-faint": ["--page", "--paper", "--hover", "--accent-soft"],
+				"--accent": ["--page", "--paper", "--hover", "--accent-soft"],
 				"--accent-ink": ["--accent", "--accent-hover"],
 				"--danger": ["--page", "--paper", "--button", "--button-hover"],
 			};
@@ -34,7 +34,7 @@ for (const look of looks) {
 			for (const [colors, needed] of [[text, 4.5], [shapes, 3]] as const) {
 				for (const [front, backs] of Object.entries(colors)) {
 					for (const back of backs) {
-						expect(await contrast(controls, front, back), `${front} on ${back}`).toBeGreaterThanOrEqual(needed);
+						expect(await contrast(controls, `var(${front})`, `var(${back})`), `${front} on ${back}`).toBeGreaterThanOrEqual(needed);
 					}
 				}
 			}
@@ -43,23 +43,31 @@ for (const look of looks) {
 			);
 			expect(tags).toHaveLength(12);
 			for (const tag of tags) {
-				for (const back of ["--page", "--paper"]) {
-					expect(await contrast(controls, tag, back), `${tag} on ${back}`).toBeGreaterThanOrEqual(3);
+				for (const back of ["--page", "--paper", "--hover", "--accent-soft"]) {
+					expect(await contrast(controls, `var(${tag})`, `var(${back})`), `${tag} on ${back}`).toBeGreaterThanOrEqual(3);
 				}
+			}
+			const pills = controls.locator(".tag");
+			await expect(pills).toHaveCount(13); // each color, and none
+			for (const pill of await pills.all()) {
+				const [front, back] = await pill.evaluate((element) => [getComputedStyle(element).color, getComputedStyle(element).backgroundColor] as const);
+				expect(await contrast(controls, front, back), await pill.textContent() ?? "").toBeGreaterThanOrEqual(4.5);
 			}
 		});
 	});
 }
 
 function contrast(page: Page, front: string, back: string) {
-	return page.evaluate((names) => {
-		const [lighter, darker] = names.map((name) => {
+	return page.evaluate((colors) => {
+		const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+		const [lighter, darker] = colors.map((color) => {
 			const probe = document.body.appendChild(document.createElement("i"));
-			probe.style.color = `var(${name})`;
-			const parts = getComputedStyle(probe).color.match(/^rgb\((\d+), (\d+), (\d+)\)$/)!.slice(1);
+			probe.style.color = color;
+			canvas.fillStyle = getComputedStyle(probe).color;
+			canvas.fillRect(0, 0, 1, 1);
 			probe.remove();
-			const [red, green, blue] = parts.map((part) => {
-				const value = Number(part) / 255;
+			const [red, green, blue] = [...canvas.getImageData(0, 0, 1, 1).data].map((part) => {
+				const value = part / 255;
 				return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 			}) as [number, number, number];
 			return 0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05;

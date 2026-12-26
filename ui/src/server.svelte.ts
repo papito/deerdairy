@@ -1,6 +1,7 @@
 import { flushSync } from "svelte";
 import { ServerError } from "./errors.ts";
 import { newId } from "./ids.ts";
+import type { Page } from "./listing.svelte.ts";
 import type { Writing } from "./writing.svelte.ts";
 
 type JournalState = "none" | "locked" | "open" | "problem";
@@ -32,7 +33,16 @@ export type Entry = {
 	deleted?: string;
 };
 export type ListedEntry = { id: string; firstLine: string; date: string; tags?: string[] };
-export type Tag = { id: string; name: string; color?: string; emoji?: string };
+/** Without a limit or a tag, a list is not narrowed by it. Both days are included. */
+export type Range = { from?: string; to?: string; tag?: string };
+export type EntryList = Page<ListedEntry> & { days?: number };
+/** The neighbors are the nearest days with entries. */
+export type DayEntries = Page<Entry> & { previousDay?: string; nextDay?: string };
+export type DaySummary = { date: string; entries: number; tags: string[] };
+
+export type Look = { name: string; color?: string; emoji?: string };
+/** withNothingElse counts the entries that go to Recently deleted together with the tag. */
+export type Tag = Look & { id: string; entries: number; withNothingElse: number };
 
 /** Fields that are missing have not changed. */
 export type Save = {
@@ -78,6 +88,8 @@ class Server {
 	/** The journal was created in this tab a moment ago. */
 	isNew = $state(false);
 	notice = $state<Notice>();
+	/** Goes up when what the page shows of the journal may be out of date. */
+	changes = $state(0);
 	/** How many seconds are left before a passphrase or recovery key can be tried again. */
 	wait = $state(0);
 
@@ -120,6 +132,7 @@ class Server {
 		for (const type of ["input", "keydown", "pointerdown", "scroll"]) {
 			addEventListener(type, () => this.#noteActivity(), { capture: true, passive: true });
 		}
+		addEventListener("focus", () => this.changes++); // the writer may come from another window with the journal
 		if (token) await this.#startSession(token);
 		if (this.#first) {
 			this.#attend();
@@ -209,17 +222,42 @@ class Server {
 		return await this.#ask("/api/entries/read", { id });
 	}
 
-	async listEntries(after?: unknown): Promise<{ entries: ListedEntry[]; next?: unknown }> {
-		return await this.#ask("/api/entries/list", { after });
+	async listEntries(range: Range, after?: object): Promise<EntryList> {
+		return await this.#ask("/api/entries/list", { ...range, after });
+	}
+
+	async readDay(date: string, after?: object): Promise<DayEntries> {
+		return await this.#ask("/api/day", { date, after });
+	}
+
+	/** Returns only the days with entries. */
+	async calendar(from: string, to: string): Promise<DaySummary[]> {
+		return await this.#ask("/api/calendar", { from, to });
 	}
 
 	/** If survives is set, the browser finishes the request even if the page is closed. */
 	async saveEntry(save: Save, survives: boolean): Promise<Saved> {
-		return await this.#ask("/api/entries/save", { ...save, offset: offset() }, { keepalive: survives, signal: AbortSignal.timeout(saveLimit) });
+		const saved = await this.#ask("/api/entries/save", { ...save, offset: offset() }, { keepalive: survives, signal: AbortSignal.timeout(saveLimit) });
+		this.changes++;
+		return saved;
 	}
 
 	async deleteEntry(id: string) {
-		await this.#send("/api/entries/delete", { body: { id, offset: offset() } });
+		await this.#changeJournal("/api/entries/delete", { id });
+	}
+
+	/** An empty color or emoji removes it. */
+	async changeTag(id: string, look: Partial<Look>) {
+		await this.#changeJournal("/api/tags/change", { id, ...look });
+	}
+
+	/** Moves the tag to Recently deleted, after adding the other one to everything that has it. */
+	async mergeTag(id: string, into: string) {
+		await this.#changeJournal("/api/tags/merge", { id, into });
+	}
+
+	async deleteTag(id: string) {
+		await this.#changeJournal("/api/tags/delete", { id });
 	}
 
 	async tags(): Promise<Tag[]> {
@@ -257,6 +295,15 @@ class Server {
 			this.#keep(secret, null);
 		} catch {
 			// This tab may still have an earlier session.
+		}
+	}
+
+	/** Even a failed change may have happened, or shows that something is out of date here. */
+	async #changeJournal(path: string, body: object) {
+		try {
+			await this.#send(path, { body: { ...body, offset: offset() } });
+		} finally {
+			this.changes++;
 		}
 	}
 

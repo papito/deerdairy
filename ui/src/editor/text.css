@@ -115,6 +115,11 @@
 	}
 }
 
+/* Not formatted yet. The Markdown keeps about the space that the formatted text will need. */
+.text.raw {
+	visibility: hidden;
+}
+
 .text[contenteditable="true"] {
 	min-height: 6em;
 	outline: none; /* the cursor shows the focus */

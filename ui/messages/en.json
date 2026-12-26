@@ -1,6 +1,7 @@
 {
 	"app_name": "Deer Dairy",
 	"back": "Back",
+	"back_to": "Back to {place}",
 	"continue": "Continue",
 	"done": "Done",
 	"lock": "Lock",
@@ -27,7 +28,75 @@
 	"format_code_block": "Code block",
 	"format_divider": "Divider",
 
+	"sidebar": "Journal",
+	"sidebar_show": "Show the calendar and tags",
+	"sidebar_skip": "Skip the sidebar",
+	"today": "Today",
+	"entries": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} entry",
+				"count=other": "{number} entries"
+			}
+		}
+	],
+	"entries_none": "No entries",
+	"entries_on_days": [
+		{
+			"declarations": ["input entries", "input days", "local entryCount = entries: plural", "local dayCount = days: plural"],
+			"selectors": ["entryCount", "dayCount"],
+			"match": {
+				"entryCount=one, dayCount=*": "{entries} entry",
+				"entryCount=other, dayCount=one": "{entries} entries on {days} day",
+				"entryCount=other, dayCount=other": "{entries} entries on {days} days"
+			}
+		}
+	],
+	"journal_empty": "Your journal is empty. Write a few words about today, or choose another day in the calendar.",
+	"day_empty": "Nothing is written on this day.",
+	"day_previous": "Previous day with entries: {date}",
+	"day_next": "Next day with entries: {date}",
+
+	"calendar": "Calendar",
+	"calendar_previous": "Previous month",
+	"calendar_next": "Next month",
+	"calendar_whole_month": "Show the whole month",
+	"calendar_day": [
+		{
+			"declarations": ["input number", "input date", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{date}: {number} entry.",
+				"count=other": "{date}: {number} entries."
+			}
+		}
+	],
+	"calendar_today": "Today.",
+	"calendar_tags": "Tags: {names}.",
+	"calendar_choosing": "{range}. Press Enter to show these days.",
+
+	"range": "Date range",
+	"range_from": "From",
+	"range_to": "To",
+	"range_since": "Since {date}",
+	"range_until": "Until {date}",
+	"range_choices": "Common date ranges",
+	"range_week": "Last 7 days",
+	"range_month": "This month",
+	"range_last_month": "Last month",
+	"range_quarter": "Last 3 months",
+	"range_all": "All entries",
+	"range_hint": "You can also choose the first day in the calendar, then hold Shift and choose the last one.",
+	"range_reversed": "The first day is after the last one.",
+	"list_empty": "There are no entries in this date range.",
+	"list_tag_empty": "No entries in this date range have this tag.",
+	"list_close": "Close the list",
+
 	"entry_new": "New entry",
+	"entry_open": "Open",
+	"entry_open_named": "Open: {name}",
 	"entry_date": "Entry date",
 	"entry_change_date": "Change the entry date",
 	"entry_written": "Written on {date}",
@@ -41,7 +110,6 @@
 	"entry_not_copied": "Your browser did not copy the text. Select it and copy it yourself.",
 	"entry_delete": "Delete this entry",
 	"entry_gone": "This entry was deleted in another tab.",
-	"entries_more": "Show more",
 
 	"out_of_date_version": "This entry was changed in another tab, so this tab has stopped saving. Your text was kept as a past version.",
 	"out_of_date_deleted": "This entry was deleted in another tab. Your text was kept as a new entry.",
@@ -63,6 +131,75 @@
 	"tag_add": "Add a tag",
 	"tag_create": "Create “{name}”",
 	"tag_remove": "Remove {name}",
+	"tags_empty": "Tags that you add to your entries appear here.",
+	"tag_edit": "Edit tag",
+	"tag_edit_text": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "This tag is on {number} entry. What you change here also changes in that entry.",
+				"count=other": "This tag is on {number} entries. What you change here changes everywhere."
+			}
+		}
+	],
+	"tag_name": "Name",
+	"tag_color": "Color",
+	"tag_emoji": "Emoji",
+	"tag_emoji_hint": "Choose an emoji, or type a different one.",
+	"tag_emoji_keys": "To see all emojis, press {keys}.",
+	"tag_working": "Working. This can take a few seconds.",
+	"tag_delete": "Delete tag",
+	"tag_delete_title": "Delete the tag “{name}”?",
+	"tag_delete_text": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "It will be removed from {number} entry.",
+				"count=other": "It will be removed from {number} entries."
+			}
+		}
+	],
+	"tag_delete_nothing_else": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} entry contains only this tag and will be deleted with it.",
+				"count=other": "{number} entries contain only this tag and will be deleted with it."
+			}
+		}
+	],
+	"tag_delete_after": "You can restore what is deleted here for at least 30 days, unless you delete it for good sooner.",
+	"tag_merge": "Merge",
+	"tag_merge_title": "Merge with the tag “{name}”?",
+	"tag_merge_text": [
+		{
+			"declarations": ["input number", "input old", "input name", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "If you merge them, “{name}” will be added to the {number} entry that has “{old}”.",
+				"count=other": "If you merge them, “{name}” will be added to the {number} entries that have “{old}”."
+			}
+		}
+	],
+	"tag_merge_taken": "Another tag already has this name.",
+	"tag_merge_after": "“{name}” keeps its color and emoji. “{old}” is deleted. You can restore it for at least 30 days, unless you delete it for good sooner.",
+
+	"color_none": "None",
+	"color_red": "Red",
+	"color_orange": "Orange",
+	"color_yellow": "Yellow",
+	"color_lime": "Lime",
+	"color_green": "Green",
+	"color_teal": "Teal",
+	"color_sky": "Sky",
+	"color_blue": "Blue",
+	"color_indigo": "Indigo",
+	"color_purple": "Purple",
+	"color_pink": "Pink",
+	"color_brown": "Brown",
 
 	"link_title": "Link",
 	"link_address": "Address",
@@ -178,7 +315,7 @@
 	"new_passphrase_keep_key": "Keep the recovery key",
 
 	"open_title": "Your journal is open",
-	"open_last_change": "Last changed on {date}",
+	"open_last_change": "Last change before this visit: {date}",
 	"open_last_change_unknown": "The date of the last change is unknown.",
 	"damage_title": "Part of your journal is damaged",
 	"damage_items": [

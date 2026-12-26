@@ -1,0 +1,239 @@
+<script lang="ts">
+	import { untrack } from "svelte";
+	import { MediaQuery } from "svelte/reactivity";
+	import { clock } from "../clock.svelte.ts";
+	import Button from "../controls/Button.svelte";
+	import { firstDay, lastDay, monthOf, toCalendar } from "../dates.ts";
+	import EntryView from "../entry/EntryView.svelte";
+	import KeptTexts from "../entry/KeptTexts.svelte";
+	import { m } from "../paraglide/messages.js";
+	import Damage from "../screens/Damage.svelte";
+	import Settings from "../screens/Settings.svelte";
+	import { server, type Tag } from "../server.svelte.ts";
+	import { byName } from "../tags.ts";
+	import { Trail } from "../trail.svelte.ts";
+	import DayView from "./DayView.svelte";
+	import ListView from "./ListView.svelte";
+	import { titleOf } from "./places.ts";
+	import Sidebar from "./Sidebar.svelte";
+
+	const trail = new Trail({ screen: "day" });
+	const isNarrow = new MediaQuery("width < 760px");
+	const { damage, lastChange } = server.state; // later, the last change is what the writer does here
+
+	let main = $state<HTMLElement>();
+	let drawer = $state<HTMLDialogElement>();
+	let tags = $state.raw<Map<string, Tag>>();
+	let month = $state(monthOf(clock.today));
+
+	const place = $derived(trail.current.place);
+	const known = $derived(tags ?? new Map<string, Tag>());
+
+	$effect(() => {
+		if (server.covered) return;
+		void server.changes;
+		let isOld = false;
+		server.tags().then((all) => {
+			if (!isOld) tags = new Map(all.sort(byName).map((tag) => [tag.id, tag]));
+		}, () => {}); // the right side explains what is wrong
+		return () => (isOld = true);
+	});
+
+	$effect(() => {
+		if (place.screen === "list" && place.tag && tags && !tags.has(place.tag)) trail.change({ ...place, tag: undefined });
+	});
+
+	/** The calendar turns to what the right side shows, unless a part of it is visible already. */
+	$effect(() => {
+		const { list } = trail;
+		const [from, to] = list.screen === "day" ? [list.day ?? clock.today, list.day ?? clock.today] : [list.from, list.to];
+		untrack(() => {
+			if (to && to < firstDay(month)) month = toCalendar(monthOf(to));
+			else if (from && from > lastDay(month)) month = toCalendar(monthOf(from));
+		});
+	});
+
+	$effect.pre(() => {
+		void trail.current.number;
+		scrollTo(0, 0); // a list that the writer comes back to then scrolls to where it was
+	});
+
+	/** What had the focus may be gone now. An entry takes the focus by itself. */
+	$effect(() => {
+		void place;
+		if (document.activeElement === document.body) focusTitle();
+	});
+
+	const focusTitle = () => main?.querySelector("h1")?.focus({ preventScroll: true });
+
+	const openDay = (day: string) => trail.go({ screen: "day", day: day === clock.today ? undefined : day });
+
+	function startEntry() {
+		const { list } = trail;
+		trail.go({ screen: "entry", date: (list.screen === "day" && list.day) || clock.today });
+	}
+
+	function openDrawer() {
+		drawer!.showModal();
+		drawer!.focus(); // instead of the button that locks the journal
+	}
+
+	function closeDrawer() {
+		drawer!.close();
+		focusTitle();
+	}
+</script>
+
+<svelte:window onpopstate={({ state }) => trail.follow(state)} />
+
+{#snippet sidebar(onchoose?: () => void)}
+	<Sidebar {trail} today={clock.today} bind:month {tags} {lastChange} onopen={openDay} onnew={startEntry} {onchoose} />
+{/snippet}
+
+{#if place.screen === "settings"}
+	<Settings onback={() => trail.back()} bind:this={trail.screen} />
+{:else}
+	<div class="browse">
+		{#if isNarrow.current}
+			<header>
+				<Button look="quiet" icon="menu" label={m.sidebar_show()} onclick={openDrawer} />
+				<p class="brand">{m.app_name()}</p>
+				<Button look="quiet" icon="lock" label={m.lock()} onclick={() => server.lock()} />
+			</header>
+			<dialog tabindex="-1" aria-label={m.sidebar()} onclick={({ target }) => target === drawer && drawer.close()} onkeydown={undefined} bind:this={drawer}>
+				<div class="side">
+					{@render sidebar(closeDrawer)}
+				</div>
+			</dialog>
+		{:else}
+			<div class="skip"><Button look="primary" onclick={focusTitle}>{m.sidebar_skip()}</Button></div>
+			<aside class="side" aria-label={m.sidebar()}>{@render sidebar()}</aside>
+		{/if}
+		<main bind:this={main}>
+			<div class="column">
+				{#if damage}<Damage {damage} />{:else}<KeptTexts onopen={(id) => trail.go({ screen: "entry", id, date: clock.today })} />{/if}
+				{#key trail.current.number}
+					{#if place.screen === "day"}
+						<DayView
+							day={place.day ?? clock.today}
+							isToday={(place.day ?? clock.today) === clock.today}
+							{trail}
+							tags={known}
+							onopen={openDay}
+							onnew={startEntry}
+							bind:this={trail.screen}
+						/>
+					{:else if place.screen === "list"}
+						<ListView {place} today={clock.today} {trail} tags={known} bind:this={trail.screen} />
+					{:else}
+						<EntryView id={place.id} date={place.date} back={titleOf(trail.previous, known)} tags={known} onleave={() => trail.back()} />
+					{/if}
+				{/key}
+			</div>
+		</main>
+	</div>
+{/if}
+
+<style>
+	.browse {
+		display: grid;
+		grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+		align-items: start;
+	}
+
+	.side {
+		position: sticky;
+		top: 0;
+		display: flex;
+		flex-direction: column;
+		gap: calc(var(--unit) * 4);
+		height: 100dvh;
+		padding: calc(var(--unit) * 4);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		scroll-padding-bottom: 7em; /* the footer covers this */
+	}
+
+	main {
+		padding: var(--page-margin);
+	}
+
+	/* The width is in characters of the text. */
+	.column {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: calc(var(--unit) * 5);
+		max-width: var(--writing-width);
+		margin-inline: auto;
+		font: var(--writing-size) var(--writing-font);
+	}
+
+	:where(.column) > :global(*) {
+		font: var(--text-size) / 1.45 var(--font);
+	}
+
+	/* Only the keyboard gets here. */
+	.skip:not(:focus-within) {
+		position: absolute;
+		clip-path: inset(50%);
+	}
+
+	.skip:focus-within {
+		position: fixed;
+		inset-block-start: calc(var(--unit) * 2);
+		inset-inline-start: calc(var(--unit) * 2);
+		z-index: 3;
+	}
+
+	header {
+		display: flex;
+		align-items: center;
+		gap: calc(var(--unit) * 2);
+		padding: calc(var(--unit) * 2) var(--page-margin);
+	}
+
+	.brand {
+		flex: 1 1 0;
+		font-weight: 700;
+	}
+
+	dialog {
+		width: min(var(--sidebar-width), 86vw);
+		max-width: none;
+		height: 100dvh;
+		max-height: none;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		background: var(--page);
+		box-shadow: var(--shadow-raised);
+		outline: none;
+		color: var(--ink);
+	}
+
+	dialog::backdrop {
+		background: var(--scrim);
+	}
+
+	@media (width < 760px) {
+		.browse {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		main {
+			padding-top: calc(var(--unit) * 4);
+		}
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		dialog[open] {
+			animation: slide 0.18s ease-out;
+		}
+
+		@keyframes slide {
+			from {
+				translate: -100%;
+			}
+		}
+	}
+</style>

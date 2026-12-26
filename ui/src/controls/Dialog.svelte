@@ -4,22 +4,28 @@
 	type Props = {
 		title: string;
 		onclose: () => void; // must stop showing the dialog
+		/** Something is running, and the dialog has to show how it ends. */
+		isBusy?: boolean;
 		children: Snippet<[close: () => void]>;
 		actions: Snippet<[close: () => void]>;
 	};
 
-	const { title, onclose, children, actions }: Props = $props();
+	const { title, onclose, isBusy, children, actions }: Props = $props();
 
 	const id = $props.id();
 	let dialog: HTMLDialogElement;
+	let isShown = true;
 
 	$effect(() => {
 		dialog.showModal();
-		return () => dialog.close();
+		return () => {
+			isShown = false; // its close event comes later, when another dialog can be in its place
+			dialog.close();
+		};
 	});
 </script>
 
-<dialog bind:this={dialog} aria-labelledby={id} {onclose}>
+<dialog bind:this={dialog} aria-labelledby={id} oncancel={(event) => isBusy && event.preventDefault()} onclose={() => isShown && onclose()}>
 	<h2 {id}>{title}</h2>
 	{@render children(() => dialog.close())}
 	<footer>{@render actions(() => dialog.close())}</footer>

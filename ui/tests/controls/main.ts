@@ -9,7 +9,7 @@ overwriteGetLocale(() => document.documentElement.lang as Locale);
 mount(Controls, { target: document.body });
 
 async function whenShown(target: HTMLElement) {
-	while (!target.querySelector(".text")?.firstChild) await new Promise((resolve) => setTimeout(resolve));
+	while (!target.querySelector(".text:not(.raw)")?.firstChild) await new Promise((resolve) => setTimeout(resolve));
 	return target.querySelector<HTMLElement>(".text")!;
 }
 

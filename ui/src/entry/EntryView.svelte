@@ -3,7 +3,8 @@
 	import Button from "../controls/Button.svelte";
 	import Message from "../controls/Message.svelte";
 	import { errorText } from "../errors.ts";
-	import { type Entry, server } from "../server.svelte.ts";
+	import { m } from "../paraglide/messages.js";
+	import { type Entry, server, type Tag } from "../server.svelte.ts";
 	import Session from "./Session.svelte";
 
 	type Props = {
@@ -11,13 +12,14 @@
 		id?: string;
 		/** The entry date of a new entry. */
 		date: string;
-		/** Where the writer goes back to. */
-		back: string;
-		/** Called when everything is saved, or when the writer has given up what cannot be saved. */
+		/** The name of the place that the writer goes back to, if it has one. */
+		back?: string;
+		tags: Map<string, Tag>;
+		/** Called when the writer wants to go back. Ask server.writing before the view goes away. */
 		onleave: () => void;
 	};
 
-	const { id, date, back, onleave }: Props = $props();
+	const { id, date, back, tags, onleave }: Props = $props();
 
 	let opened = $state.raw<{ entry: Pick<Entry, "date"> & Partial<Entry>; inText: boolean }>();
 	let failure = $state("");
@@ -42,11 +44,11 @@
 {#if failure}
 	<div class="failure">
 		<Message kind="warning">{failure}</Message>
-		<Button icon="back" onclick={onleave}>{back}</Button>
+		<Button icon="back" onclick={onleave}>{back ?? m.back()}</Button>
 	</div>
 {:else if opened}
 	{#key opened}
-		<Session {...opened} {back} {onleave} onopen={open} onnewer={show} />
+		<Session {...opened} {back} {tags} {onleave} onopen={open} onnewer={show} />
 	{/key}
 {/if}
 

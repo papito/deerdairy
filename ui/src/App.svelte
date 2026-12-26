@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { on } from "svelte/events";
 	import { m } from "./paraglide/messages.js";
 	import Gone from "./screens/Gone.svelte";
 	import Locked from "./screens/Locked.svelte";
@@ -20,6 +21,11 @@
 		gone: Gone,
 	};
 	const Current = $derived(screens[server.view]);
+
+	// During a swipe back, Safari shows a picture of the page before, which can be from the open journal.
+	$effect(() => {
+		if (!server.isOpen) return on(window, "wheel", (event) => Math.abs(event.deltaX) > Math.abs(event.deltaY) && event.preventDefault(), { passive: false });
+	});
 </script>
 
 <p class="screen-reader-only" role="status">{server.view === "locked" ? m.locked_title() : ""}</p>

@@ -62,6 +62,17 @@ func TestListsOfEntries(t *testing.T) {
 	}
 	d.expect("days", days, "2026-12-24: 2 #Work #Home", "2026-12-25: 1", "2027-01-01: 1 #Work")
 	d.expect("days without entries", nil, make([]string, len(must(d.Days("2026-11-01", "2026-11-30"))(t).Reveal()))...)
+	for day, want := range map[journal.Date][2]journal.Date{
+		"2024-12-31": {"", "2025-01-01"},
+		"2025-01-01": {"", "2026-12-24"},
+		"2026-12-24": {"2025-01-01", "2026-12-25"},
+		"2026-12-26": {"2026-12-25", "2027-01-01"},
+		"2027-01-01": {"2026-12-25", ""},
+	} {
+		if found := must(d.Day(day, nil))(t).Reveal(); found.PreviousDay != want[0] || found.NextDay != want[1] {
+			t.Errorf("%s is between %q and %q", string(day), string(found.PreviousDay), string(found.NextDay))
+		}
+	}
 }
 
 // Between two pages, entries are added, changed, deleted and restored. All others must appear exactly once.

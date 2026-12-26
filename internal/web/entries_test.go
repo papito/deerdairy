@@ -93,6 +93,7 @@ func TestEntriesTagsAndDays(t *testing.T) {
 	w.expectAnswer("/api/entries/read", one, first)
 	w.expectAnswer("/api/day", `{"date":"2026-12-24"}`,
 		`{"entries":[`+first+`,{"id":"abcde","revision":7,"text":"","date":"2026-12-24","tags":[ID],"created":TIME,"edited":TIME,"writtenOnAnotherDay":true}],"total":2}`)
+	w.expectAnswer("/api/day", `{"date":"2026-12-25"}`, `{"entries":[],"total":0,"previousDay":"2026-12-24"}`)
 	w.expectAnswer("/api/entries/list", `{}`,
 		`{"entries":[{"id":"01234","firstLine":"Two","date":"2026-12-24","tags":[ID]},{"id":"abcde","firstLine":"","date":"2026-12-24","tags":[ID]}],"total":2,"days":1}`)
 	w.expectAnswer("/api/entries/list", `{"from":"2026-12-25","to":"2026-12-31","tag":`+w.id("/api/tags", "", "")+`}`, `{"entries":[],"total":0}`)

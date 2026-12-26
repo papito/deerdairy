@@ -237,10 +237,13 @@ let lastId = 0;
 /** Another identifier each time. */
 export const newId = () => (++lastId).toString(16).padStart(32, "0");
 
+/** The day that the browser and the server have during a test. */
+export const today = () => new Date().toISOString().slice(0, 10);
+
 /** Puts an entry into the journal without the page. Returns its identifier. */
 export async function addEntry(page: Page, text: string, more: object = {}): Promise<string> {
 	const entry = newId();
-	await ask(page, "/api/entries/save", { entry, session: newId(), number: 1, date: "2026-12-24", text, ...more });
+	await ask(page, "/api/entries/save", { entry, session: newId(), number: 1, date: today(), text, ...more });
 	return entry;
 }
 
@@ -251,12 +254,26 @@ export const tagField = (page: Page) => page.getByRole("combobox", { name: m.tag
 export const alert = (page: Page) => page.getByRole("alert").filter({ hasText: /\S/ });
 export const expectSaved = (page: Page) => expect(page.getByText(m.entry_saved(), { exact: true })).toBeVisible();
 
+/** The entries that the right side shows. */
+export const entries = (page: Page) => page.getByRole("main").locator("[data-entry]");
+
+export const sidebar = (page: Page) => page.getByRole("complementary", { name: m.sidebar() });
+
+/** Shows the list of all entries. */
+export async function showAll(page: Page) {
+	await click(page, m.range());
+	await click(page, m.range_all());
+}
+
+/** Goes back from an entry to the list. */
+export const goBack = (page: Page) => page.getByRole("button", { name: m.back_to({ place: "" }).slice(0, -1) }).click();
+
 export async function startEntry(page: Page) {
-	await click(page, m.entry_new());
+	await page.getByRole("button", { name: m.entry_new() }).first().click();
 	await expect(editor(page)).toBeFocused();
 }
 
-/** Opens the entry with this first line from the list. */
+/** Opens the entry with this first line from a day or a list. */
 export async function openEntry(page: Page, firstLine: string) {
 	await page.getByRole("button", { name: firstLine }).click();
 	await expect(editor(page)).toBeVisible();
@@ -269,7 +286,11 @@ export async function storedTexts(page: Page): Promise<string[]> {
 	return texts.sort();
 }
 
-export const expectOpen = (page: Page) => expectScreen(page, m.open_title());
+/** The journal is open, and no entry is. */
+export async function expectOpen(page: Page) {
+	await expect(sidebar(page)).toBeVisible();
+	await expect(editor(page)).toHaveCount(0);
+}
 export const expectLocked = (page: Page) => expectScreen(page, m.locked_title());
 export const expectGone = (page: Page) => expectScreen(page, m.gone_title());
 
@@ -287,7 +308,10 @@ export async function setVisibility(page: Page, state: DocumentVisibilityState) 
 }
 
 export const isCovered = (page: Page) =>
-	page.getByRole("main").evaluate((main) => getComputedStyle(main.parentElement!).opacity === "0");
+	page.getByRole("main").evaluate((main) => {
+		for (let element: Element | null = main; element; element = element.parentElement) if (getComputedStyle(element).opacity === "0") return true;
+		return false;
+	});
 
 /** Collects the bodies of all requests to a path. */
 export function recordRequests(page: Page, path: string) {
@@ -358,11 +382,12 @@ function findProblems(): string[] {
 		for (const element of body.querySelectorAll("[translate=no]")) element.remove();
 		const texts = [body.textContent];
 		for (const name of ["alt", "aria-label", "placeholder", "title"]) {
-			for (const element of document.querySelectorAll(`body [${name}]`)) texts.push(element.getAttribute(name)!);
+			for (const element of document.querySelectorAll(`body [${name}]:not([translate=no], [translate=no] *)`)) texts.push(element.getAttribute(name)!);
 		}
 		for (const text of texts) {
-			const rest = text.replace(/\[[^[\]]*\]/g, "").trim();
-			if (rest) problems.push(`not in the message file: ${rest}`);
+			let rest = text;
+			while (/\[[^[\]]*\]/.test(rest)) rest = rest.replace(/\[[^[\]]*\]/g, ""); // a text can have another one in it
+			if (rest.trim()) problems.push(`not in the message file: ${rest.trim()}`);
 		}
 	}
 	return problems;
