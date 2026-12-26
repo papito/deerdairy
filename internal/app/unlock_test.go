@@ -810,7 +810,9 @@ func TestLockingWaitsForAPageThatLosesItsConnectionMeanwhile(t *testing.T) {
 				synctest.Wait()
 				start := time.Now()
 				a.Lock(app.ReasonLock)
-				if took := time.Since(start); saved != nil || took != test.want {
+				took := time.Since(start)
+				synctest.Wait() // for saved, because locking may finish just before it is set
+				if saved != nil || took != test.want {
 					t.Errorf("saving: %v, locking took %v, want %v", saved, took, test.want)
 				}
 			})

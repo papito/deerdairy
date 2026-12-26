@@ -114,9 +114,10 @@ export const test = base.extend<Fixtures>({
 		const complaints: string[] = [];
 		context.on("weberror", (error) => complaints.push(String(error.error())));
 		context.on("console", (message) => {
-			// Browsers also log every error response and every lost connection.
-			const expected = /^http:[/][/][^/]+[/]api[/]/.test(message.location().url);
-			if (message.type() === "error" && !expected) complaints.push(message.text());
+			const [text, { url }] = [message.text(), message.location()];
+			// Browsers also log every error response and every lost connection. When the page itself is lost, openAddress opens it again.
+			const expected = /^http:[/][/][^/]+[/]api[/]/.test(url) || (text.startsWith("Failed to load resource") && /^http:[/][/][^/]+[/](#|$)/.test(url));
+			if (message.type() === "error" && !expected) complaints.push(`${text} ${url}`);
 		});
 		await context.exposeFunction("reportViolation", (violation: string) => complaints.push(violation));
 		await context.addInitScript(() => {
