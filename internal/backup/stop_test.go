@@ -72,6 +72,9 @@ func TestBackupStoppedAtAnyStepIsCompleteOrNotListed(t *testing.T) {
 		}
 
 		j = open(t, paths)
+		if left, err := filepath.Glob(filepath.Join(filepath.Dir(paths.Database), "*.tmp*")); err != nil || left != nil {
+			t.Errorf("step %d: next to the journal: %q, %v", step, left, err)
+		}
 		listed := checkBackups(t, root, j, recoveryKey)
 		if len(listed) == 0 || len(listed) > 2 || finished && len(listed) != 1 {
 			t.Errorf("step %d: listed %q", step, listed)

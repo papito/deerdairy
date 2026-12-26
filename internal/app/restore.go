@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -34,7 +35,11 @@ func (a *App) BackupsIn(folder string) ([]backup.Backup, error) {
 	if root := a.backupRoot(folder); isFolder(root) {
 		folder = root
 	}
-	return backup.List(folder)
+	found, err := backup.List(folder)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBackupFolderNotReadable, err)
+	}
+	return found, nil
 }
 
 func isFolder(path string) bool {

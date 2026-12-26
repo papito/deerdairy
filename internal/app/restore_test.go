@@ -294,3 +294,23 @@ func TestOnlyOneOfSeveralRestoresAtOnceSucceeds(t *testing.T) {
 	}
 	a.checkAside(a.now().Format(time.DateOnly))
 }
+
+func TestFolderInsideTheChosenOneHoldsTheSameBackups(t *testing.T) {
+	a, outer := appWithJournal(t), t.TempDir()
+	inner := filepath.Join(outer, "Deer Dairy backups")
+	for _, chosen := range []string{outer, inner} {
+		if err := a.SetBackupFolder(chosen); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.unlock().BackUp(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		a.Lock(app.ReasonLock)
+		a.change(24 * time.Hour)
+	}
+	for _, named := range []string{outer, inner} {
+		if found, err := a.BackupsIn(named); err != nil || len(found) != 2 || filepath.Dir(filepath.Dir(found[0].Paths().Database)) != inner {
+			t.Errorf("in %s: %v, %v", named, found, err)
+		}
+	}
+}

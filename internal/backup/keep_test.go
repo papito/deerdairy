@@ -182,7 +182,7 @@ func TestBackupIsMadeEvenIfAnOlderOneCannotBeDeleted(t *testing.T) {
 	older := "2026-12-26T08-00-00Z.db"
 	place(t, folder, older)
 	doAtSteps(t, func(step int) {
-		if step == 6 { // the new backup has its name
+		if step == 9 { // the new backup has its name
 			disktest.SetRights(t, folder, disktest.ReadingOnly)
 		}
 	})

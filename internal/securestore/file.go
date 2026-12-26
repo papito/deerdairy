@@ -306,7 +306,7 @@ func removeTemporaryFiles(folder string) {
 		slog.Debug("could not look for temporary files", "error", ExplainFileError(err))
 	}
 	for _, name := range names {
-		removeFile(storedFile{File: name}.path(folder) + temporarySuffix)
+		removeNewFile(storedFile{File: name}.path(folder))
 	}
 }
 

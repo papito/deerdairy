@@ -616,6 +616,7 @@
 	"settings_unreadable": "Some settings, such as the theme, could not be read. Deer Dairy is using the defaults for these and cannot save changes to them.",
 
 	"error_backup_folder_missing": "The backup folder was not found. Is its drive connected?",
+	"error_backup_folder_not_readable": "Deer Dairy cannot read the backup folder. Make sure that you have permission to open it, or try another folder.",
 	"error_backup_folder_not_writable": "Deer Dairy cannot write to the backup folder. Make sure that it is not read-only, or choose another folder.",
 	"error_backup_missing": "This backup is no longer there. If it is on an external drive, make sure that the drive is connected.",
 	"error_backup_not_readable": "The new backup could not be read back, so it was not kept. Please try again. If this keeps happening, choose another folder.",

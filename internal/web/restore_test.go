@@ -13,6 +13,7 @@ import (
 
 	"github.com/papito/deerdairy/internal/app"
 	"github.com/papito/deerdairy/internal/backup"
+	"github.com/papito/deerdairy/internal/disk/disktest"
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
@@ -112,6 +113,11 @@ func TestLockedSessionSeesNoFileNamesExceptThoseOfBackups(t *testing.T) {
 	for _, missing := range []string{filepath.Join(folder, private+".txt"), filepath.Join(folder, "missing")} {
 		s.expect("POST", "/api/backups/list", first, folderBody(missing), 409, `{"error":"backup_folder_missing"}`)
 	}
+	disktest.SetRights(t, root, disktest.NoRights)
+	for _, unreadable := range []string{folder, root} {
+		s.expect("POST", "/api/backups/list", first, folderBody(unreadable), 409, `{"error":"backup_folder_not_readable"}`)
+	}
+	disktest.SetRights(t, root, disktest.AllRights)
 
 	bodies := []string{"", fmt.Sprintf(`{"name":%q}`, "../"+private)}
 	for _, asked := range []string{folder, root, filepath.Join(folder, private), filepath.Join(folder, private+".txt"), private} {
@@ -168,20 +174,42 @@ func TestWrongSecretsForABackupCountForItsJournal(t *testing.T) {
 	s.expectOpen(tab)
 }
 
-func TestQuittingWaitsUntilAStoppedRestoreHasRemovedItsFiles(t *testing.T) {
-	s := newServer(t, nil)
-	first := s.startSession()
-	id := s.createAndLock()
-	folder := s.app.BackupFolder()
-	made := s.listBackups(first, folder).Backups[0].Made
-	backupStep = func() {
-		backupStep = func() {}
-		s.app.Quit(app.ReasonQuit)
-		time.Sleep(2600 * time.Millisecond) // longer than the rest of quitting takes
-	}
-	s.sendAndLeave("/api/restore", first, restoreBody(folder, id, made, rightPassphrase))
-	<-s.ended
-	if _, err := os.Stat(filepath.Join(s.folder, "restoring")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the temporary folder: %v", err)
+func TestQuittingWaitsUntilAStoppedBackupOrRestoreHasRemovedItsFiles(t *testing.T) {
+	for name, test := range map[string]struct {
+		step      int
+		start     func(s *server, first secret, folder, id string)
+		temporary string // in the data folder
+	}{
+		"backup": {2, func(s *server, first secret, _, _ string) {
+			s.sendAndLeave("/api/backups/make", s.getSecret("/api/unlock", first, rightPassphrase), "")
+		}, "backups/*/*.tmp"},
+		"restore": {1, func(s *server, first secret, folder, id string) {
+			made := s.listBackups(first, folder).Backups[0].Made
+			s.sendAndLeave("/api/restore", first, restoreBody(folder, id, made, rightPassphrase))
+		}, "restoring"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, nil)
+			first := s.startSession()
+			id := s.createAndLock()
+			temporary := filepath.Join(s.folder, filepath.FromSlash(test.temporary))
+			step := 0
+			backupStep = func() {
+				if step++; step != test.step {
+					return
+				}
+				if found, err := filepath.Glob(temporary); err != nil || len(found) != 1 {
+					t.Errorf("before quitting: %q, %v", found, err)
+				}
+				s.app.Quit(app.ReasonQuit)
+				time.Sleep(2600 * time.Millisecond) // longer than the rest of quitting takes
+			}
+			t.Cleanup(func() { backupStep = func() {} })
+			test.start(s, first, s.app.BackupFolder(), id)
+			<-s.ended
+			if left, err := filepath.Glob(temporary); err != nil || left != nil {
+				t.Errorf("after quitting: %q, %v", left, err)
+			}
+		})
 	}
 }

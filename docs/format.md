@@ -43,7 +43,7 @@ A journal is an SQLite database, `journal.db`, and a folder, `attachments`, with
 
 If there is a file `journal.db-journal` next to `journal.db`, a save is running or was interrupted. After an interruption, SQLite needs that file to undo the save, and does so when it opens the database. Close the app first, always copy these two files together, and let SQLite write to the copy. The database never uses a write-ahead log, so there is no `journal.db-wal`.
 
-Files whose names start with `journal.db.tmp` are left over from an unfinished repair. They are not part of the journal.
+Files whose names start with `journal.db.tmp` are left over from an unfinished repair. Files whose names are 32 hexadecimal digits followed by `.tmp` or `.tmp-journal` are left over from an unfinished backup. None of them is part of the journal.
 
 ## Keys
 

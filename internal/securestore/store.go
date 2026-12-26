@@ -6,9 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"io/fs"
 	"iter"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -152,6 +154,7 @@ func Open(ctx context.Context, paths Paths, secret Secret) (*Store, error) {
 	s, err := load(ctx, paths, false, secret.unlocker())
 	if err == nil {
 		removeTemporaryFiles(paths.Attachments)
+		removeTemporaryFiles(filepath.Dir(paths.Database))
 		removeNewFile(paths.Database)
 	}
 	return s, err
@@ -413,14 +416,24 @@ func (s *Store) ContentVersion() ContentVersion { return s.current().body.Conten
 func (s *Store) LastChange() time.Time { return s.current().summary.LastChange }
 
 // CopyTo writes a copy of the database to a new file. It never replaces a file, and leaves none if it fails. It returns
-// ErrDamaged while the journal is damaged.
+// ErrDamaged while the journal is damaged. The disk of the journal needs space for a second database meanwhile. The journal can be
+// used and closed while the new file is written, however slow its disk is.
 func (s *Store) CopyTo(ctx context.Context, path string) error {
+	database := filepath.Join(filepath.Dir(s.path), NewID().String())
+	defer removeNewFile(database)
+	if err := s.copyDatabase(ctx, database+temporarySuffix); err != nil {
+		return err
+	}
+	return ExplainFileError(copyFile(ctx, database+temporarySuffix, path))
+}
+
+func (s *Store) copyDatabase(ctx context.Context, path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.checkIntact(); err != nil {
 		return err
 	}
-	return explain(path, false, s.vacuumInto(ctx, path))
+	return s.explain(s.vacuumInto(ctx, path))
 }
 
 func (s *Store) vacuumInto(ctx context.Context, path string) error {
@@ -429,11 +442,45 @@ func (s *Store) vacuumInto(ctx context.Context, path string) error {
 	}
 	atStep()
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
-		removeFile(path)
 		return err
 	}
 	atStep()
 	return nil
+}
+
+func copyFile(ctx context.Context, from, to string) error {
+	source, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	target, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	atStep()
+	_, err = io.Copy(target, contextReader{ctx, source})
+	if err == nil {
+		err = target.Sync()
+	}
+	if err = errors.Join(err, target.Close()); err != nil {
+		removeFile(to)
+		return err
+	}
+	atStep()
+	return nil
+}
+
+type contextReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r contextReader) Read(into []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(into)
 }
 
 // Close closes the journal and forgets its keys. It waits for running calls, except those that read, write or

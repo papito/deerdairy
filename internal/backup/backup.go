@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/papito/deerdairy/internal/disk"
@@ -27,7 +26,7 @@ const (
 	temporarySuffix = ".tmp"
 )
 
-var making sync.Mutex
+var making = make(chan struct{}, 1)
 
 // atStep is called after each step of a change on disk. Tests replace it to act at that moment.
 var atStep = func() {}
@@ -49,7 +48,7 @@ func (b Backup) Paths() securestore.Paths {
 }
 
 // List returns the backups of every journal in a root, the newest first. There are none if the root is missing. Anything
-// that is not named exactly like a backup is left out.
+// that is not named exactly like a backup is left out, and so are the backups of a journal whose folder cannot be read.
 func List(root string) ([]Backup, error) {
 	folders, err := os.ReadDir(root)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -63,7 +62,8 @@ func List(root string) ([]Backup, error) {
 		}
 		backups, err := listJournal(root, id)
 		if err != nil {
-			return nil, err
+			slog.Info("could not list the backups of a journal", "error", err)
+			continue
 		}
 		found = append(found, backups...)
 	}
@@ -95,8 +95,13 @@ func sortNewestFirst(backups []Backup) {
 // new backup stays. If deleting fails, it only logs that.
 func Make(ctx context.Context, j *journal.Journal, root string, now time.Time) (Backup, error) {
 	start := time.Now()
-	making.Lock()
-	defer making.Unlock()
+	select {
+	case making <- struct{}{}:
+		defer func() { <-making }()
+	case <-ctx.Done():
+		slog.Info("did not make a backup", "error", ctx.Err())
+		return Backup{}, ctx.Err()
+	}
 	b := Backup{j.ID(), now.UTC().Truncate(time.Second), root}
 	if err := b.write(ctx, j); err != nil {
 		slog.Info("did not make a backup", "error", err)

@@ -61,6 +61,7 @@ var known = []struct {
 	{app.ErrQuitting, &problem{status: http.StatusServiceUnavailable, Code: "quitting"}},
 	{app.ErrJournalOpen, &problem{status: http.StatusConflict, Code: "journal_open"}},
 	{app.ErrBackupFolderMissing, &problem{status: http.StatusConflict, Code: "backup_folder_missing"}},
+	{app.ErrBackupFolderNotReadable, &problem{status: http.StatusConflict, Code: "backup_folder_not_readable"}},
 	{app.ErrBackupFolderNotWritable, &problem{status: http.StatusConflict, Code: "backup_folder_not_writable"}},
 	{backup.ErrDamaged, &problem{status: http.StatusConflict, Code: "backup_not_readable"}},
 	{backup.ErrMissing, &problem{status: http.StatusNotFound, Code: "backup_missing"}},

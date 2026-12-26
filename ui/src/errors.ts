@@ -27,6 +27,7 @@ export const isUnsure = (error: unknown) => !(error instanceof ServerError) || u
 
 const fields: Record<string, string> = {
 	backup_folder_missing: "folder",
+	backup_folder_not_readable: "folder",
 	backup_folder_not_writable: "folder",
 	export_folder_missing: "folder",
 	export_folder_not_writable: "folder",
@@ -45,6 +46,7 @@ const fields: Record<string, string> = {
 
 const texts: Record<string, (details: Details) => string> = {
 	backup_folder_missing: m.error_backup_folder_missing,
+	backup_folder_not_readable: m.error_backup_folder_not_readable,
 	backup_folder_not_writable: m.error_backup_folder_not_writable,
 	backup_missing: m.error_backup_missing,
 	backup_not_readable: m.error_backup_not_readable,

@@ -471,6 +471,48 @@ func TestCopyMadeDuringSavesHoldsTheJournalAsItWasAtOneMoment(t *testing.T) {
 	}
 }
 
+func TestCopyToASlowDriveDelaysNothingElse(t *testing.T) {
+	paths := newJournal(t)
+	store := openJournal(t, paths, sampleKey)
+	saveNumber(t, store, 1)
+	copyIn := func(folder string) Paths {
+		return Paths{Database: filepath.Join(folder, "copy.db"), Attachments: paths.Attachments}
+	}
+	slow, other := copyIn(t.TempDir()), copyIn(t.TempDir())
+	reached, connected, copied := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	doAtSteps(t, func(step int) {
+		if step != 3 { // the file on the drive is made, but empty
+			return
+		}
+		close(reached)
+		select {
+		case <-connected:
+		case <-time.After(5 * time.Second):
+			t.Error("something had to wait for the drive")
+		}
+	})
+	go func() { copied <- store.CopyTo(t.Context(), slow.Database) }()
+	<-reached
+	saveNumber(t, store, 2)
+	if number := lastNumber(t, store); number != 2 {
+		t.Errorf("read save %d", number)
+	}
+	if err := store.CopyTo(t.Context(), other.Database); err != nil {
+		t.Error(err)
+	}
+	closeStore(t, store)
+	close(connected)
+	if err := <-copied; err != nil {
+		t.Fatal(err)
+	}
+	for want, made := range map[int]Paths{1: slow, 2: other} {
+		if number := lastNumber(t, openCopyOf(t, made, sampleKey)); number != want {
+			t.Errorf("copied save %d, want %d", number, want)
+		}
+	}
+	checkFolder(t, paths)
+}
+
 func TestCopyThatIsRefusedLeavesEverythingAsItWas(t *testing.T) {
 	for name, test := range map[string]struct {
 		change string // of the database beforehand
@@ -486,11 +528,16 @@ func TestCopyThatIsRefusedLeavesEverythingAsItWas(t *testing.T) {
 			changeDatabase(t, paths, test.change)
 			folder := filepath.Dir(paths.Database)
 			store := openJournal(t, paths, sampleKey)
-			before := contentOfFolder(t, folder)
+			content := func() map[string]string {
+				found := contentOfFolder(t, folder)
+				delete(found, folder) // the temporary file changes the time of the folder
+				return found
+			}
+			before := content()
 			if err := store.CopyTo(t.Context(), filepath.Join(folder, test.target)); !errors.Is(err, test.want) {
 				t.Errorf("got %v, want %v", err, test.want)
 			}
-			if !maps.Equal(contentOfFolder(t, folder), before) {
+			if !maps.Equal(content(), before) {
 				t.Error("something was changed")
 			}
 		})

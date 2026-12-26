@@ -14,6 +14,7 @@ import (
 	"time"
 	_ "unsafe" // for go:linkname
 
+	"github.com/papito/deerdairy/internal/disk/disktest"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
@@ -239,7 +240,7 @@ func TestJournalRemembersWhenItsLastBackupWasMade(t *testing.T) {
 		}
 	}
 	doAtSteps(t, func(step int) {
-		if step == 6 { // the new backup has its name
+		if step == 9 { // the new backup has its name
 			_ = j.Close()
 		}
 	})
@@ -277,7 +278,7 @@ func TestBackupThatFailsLeavesNoFile(t *testing.T) {
 			root := filepath.Join(folder, test.parent, "backups")
 			unchecked := filepath.Join(root, j.ID().String(), names[0]+".tmp")
 			doAtSteps(t, func(step int) {
-				if step == 4 && test.spoil != nil { // the copy is written
+				if step == 7 && test.spoil != nil { // the copy is written
 					test.spoil(t, unchecked)
 				}
 			})
@@ -296,13 +297,23 @@ func TestBackupThatFailsLeavesNoFile(t *testing.T) {
 }
 
 func TestBackupWhoseContextEndsIsCompleteOrLeavesNoFile(t *testing.T) {
-	j := open(t, newJournal(t, t.TempDir()))
+	folder := t.TempDir()
+	j := open(t, newJournal(t, folder))
+	before := everythingIn(t, folder)
 	for step, finished := 1, false; !finished; step++ {
 		root := filepath.Join(t.TempDir(), "backups")
 		ctx, end := context.WithCancel(t.Context())
 		doAtSteps(t, func(reached int) {
 			if reached == step {
+				waited := make(chan error, 1)
+				go func() {
+					_, err := Make(ctx, j, root, now)
+					waited <- err
+				}()
 				end()
+				if err := <-waited; !errors.Is(err, context.Canceled) {
+					t.Errorf("step %d: a backup that waited for this one: %v", step, err)
+				}
 			}
 		})
 		made, err := Make(ctx, j, root, now)
@@ -319,6 +330,9 @@ func TestBackupWhoseContextEndsIsCompleteOrLeavesNoFile(t *testing.T) {
 		}
 		if got := everythingIn(t, root); !slices.Equal(got, want) {
 			t.Errorf("step %d: the root holds %q, want %q", step, got, want)
+		}
+		if got := everythingIn(t, folder); !slices.Equal(got, before) {
+			t.Errorf("step %d: next to the journal: %q, want %q", step, got, before)
 		}
 		if got := checkBackups(t, root, j, recoveryKey); len(got) != len(want)-1 {
 			t.Errorf("step %d: listed %q", step, got)
@@ -352,9 +366,13 @@ func TestListFindsOnlyBackups(t *testing.T) {
 		first[:30]+"/2026-12-29T00-00-00Z.db",
 		"AB"+first[2:]+"/2026-12-29T00-00-00Z.db",
 	)
+	unreadable := securestore.ID{4}.String()
+	place(t, root, unreadable+"/2026-12-31T00-00-00Z.db")
 	before := everythingIn(t, root)
 
+	disktest.SetRights(t, filepath.Join(root, unreadable), disktest.NoRights)
 	found, err := List(root)
+	disktest.SetRights(t, filepath.Join(root, unreadable), disktest.AllRights)
 	if err != nil {
 		t.Fatal(err)
 	}

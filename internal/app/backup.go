@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/papito/deerdairy/internal/backup"
@@ -19,6 +20,7 @@ import (
 
 var (
 	ErrBackupFolderMissing     = errors.New("the backup folder is missing")
+	ErrBackupFolderNotReadable = errors.New("the backup folder cannot be read")
 	ErrBackupFolderNotWritable = errors.New("the backup folder cannot be written to")
 )
 
@@ -31,7 +33,11 @@ func (a *App) backupRoot(chosen string) string {
 	if chosen == "" {
 		return filepath.Join(a.folder, "backups")
 	}
-	return filepath.Join(chosen, "Deer Dairy backups")
+	const name = "Deer Dairy backups"
+	if strings.EqualFold(filepath.Base(chosen), name) {
+		return chosen
+	}
+	return filepath.Join(chosen, name)
 }
 
 func (a *App) chosenBackupFolder() string { return a.settings.Settings().BackupFolder }
@@ -73,7 +79,12 @@ func (a *App) checkBackupFolder(chosen string) error {
 func (h *Handle) BackUp(ctx context.Context) error { return h.Job(ctx, h.makeBackup) }
 
 func (h *Handle) makeBackup(ctx context.Context, j *journal.Journal) error {
+	defer h.app.countStoppable()()
 	chosen := h.app.chosenBackupFolder()
+	if _, err := os.Stat(chosen); chosen != "" && errors.Is(err, fs.ErrNotExist) {
+		slog.Info("did not make a backup", "error", ErrBackupFolderMissing)
+		return ErrBackupFolderMissing
+	}
 	_, err := backup.Make(ctx, j, h.app.backupRoot(chosen), h.app.now())
 	if err != nil && ctx.Err() == nil {
 		if problem := h.app.checkBackupFolder(chosen); problem != nil {
@@ -84,8 +95,11 @@ func (h *Handle) makeBackup(ctx context.Context, j *journal.Journal) error {
 }
 
 func (a *App) changedSinceBackup(j *journal.Journal, limit time.Duration) bool {
-	last := j.LastBackup()
-	return j.LastChange().After(last) && a.now().Sub(last) > limit
+	last, now := j.LastBackup(), a.now()
+	if last.After(now) { // the clock was wrong then
+		last = time.Time{}
+	}
+	return j.LastChange().After(last) && now.Sub(last) > limit
 }
 
 func (h *Handle) backUpIfDue() {

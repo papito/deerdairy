@@ -39,7 +39,7 @@ type App struct {
 	lastTab  moment // start of the time without a tab. It counts only while the journal is locked and there are no streams
 	lastTick moment
 
-	stoppable counter // the jobs that are stopped as soon as locking begins
+	stoppable counter // what quitting waits for, because it removes its files when it is stopped
 }
 
 // Now returns the time on the wall clock.

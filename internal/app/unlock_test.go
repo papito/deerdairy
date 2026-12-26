@@ -87,6 +87,7 @@ func inBubble(t *testing.T, test func(t *testing.T, a *testApp)) {
 	must(sampleJournal()) // outside of the bubble, because several tests share it
 	synctest.Test(t, func(t *testing.T) {
 		a := appWithJournal(t)
+		a.at("2026-12-24") // the day of the last backup, because the clock of a bubble starts in 2000
 		go a.WatchTheTime()
 		defer func() {
 			a.Quit(app.ReasonSystem)

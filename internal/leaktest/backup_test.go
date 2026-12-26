@@ -19,6 +19,11 @@ import (
 //go:linkname backupStep github.com/papito/deerdairy/internal/backup.atStep
 var backupStep func()
 
+// This is a variable of securestore that its own tests replace too.
+//
+//go:linkname storeStep github.com/papito/deerdairy/internal/securestore.atStep
+var storeStep func()
+
 func useBackups(t *testing.T, folder string) {
 	must := func(errs ...error) {
 		t.Helper()
@@ -38,10 +43,11 @@ func useBackups(t *testing.T, folder string) {
 	_, err = j.Save(ctx, journal.Save{Entry: securestore.NewID(), Session: securestore.NewID(), Number: 1, Text: securestore.Hide(&text), Date: "2026-12-25", NewTags: securestore.Hide([]string{recognizable})}, now)
 	must(err)
 
-	// The search also has to see the backup before it is finished.
+	// The search also has to see the backup, and the copy that it is made from, before it is finished.
 	backupStep = func() { awaitSearch(t, folder) }
+	storeStep = backupStep
 	_, err = backup.Make(ctx, j, filepath.Join(folder, "backups"), now)
-	backupStep = func() {}
+	backupStep, storeStep = func() {}, func() {}
 	must(err)
 	// This also deletes the first backup, which is from the same day.
 	_, err = backup.Make(ctx, j, filepath.Join(folder, "backups"), now)

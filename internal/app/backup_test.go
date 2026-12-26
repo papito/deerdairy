@@ -35,6 +35,29 @@ func atBackupStep(t *testing.T, step int, do func()) {
 	t.Cleanup(func() { backupStep = func() {} })
 }
 
+// This is a variable of securestore that its own tests replace too.
+//
+//go:linkname storeStep github.com/papito/deerdairy/internal/securestore.atStep
+var storeStep func()
+
+// stallNextBackup stops the next backup when its file is made on the drive, but still empty, until connected is closed.
+func stallNextBackup(t *testing.T) (reached, connected chan struct{}) {
+	t.Helper()
+	reached, connected = make(chan struct{}), make(chan struct{})
+	atBackupStep(t, 1, func() {
+		step := 0
+		storeStep = func() {
+			if step++; step == 3 {
+				storeStep = func() {}
+				close(reached)
+				<-connected
+			}
+		}
+	})
+	t.Cleanup(func() { storeStep = func() {} })
+	return reached, connected
+}
+
 func (a *testApp) backupRoot() string { return filepath.Join(filepath.Dir(a.folder), "backups") }
 
 func TestBackupGoesToTheChosenFolderOrTheDataFolder(t *testing.T) {
@@ -42,9 +65,10 @@ func TestBackupGoesToTheChosenFolderOrTheDataFolder(t *testing.T) {
 		chosen string // by the writer, in a temporary folder
 		want   error
 	}{
-		"to the data folder":                 {},
-		"to a chosen folder":                 {chosen: private + " 100% & more #1 日記"},
-		"to a chosen folder that is missing": {chosen: private, want: app.ErrBackupFolderMissing},
+		"to the data folder":                           {},
+		"to a chosen folder":                           {chosen: private + " 100% & more #1 日記"},
+		"to a chosen folder that is missing":           {chosen: private, want: app.ErrBackupFolderMissing},
+		"to a missing folder named Deer Dairy backups": {chosen: "Deer Dairy backups", want: app.ErrBackupFolderMissing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			log := captureLog(t)
@@ -73,7 +97,7 @@ func TestBackupGoesToTheChosenFolderOrTheDataFolder(t *testing.T) {
 			a.Lock(app.ReasonLock)
 			event := `msg="made a backup" took=`
 			if test.want != nil {
-				event = `msg="did not make a backup" error="not found`
+				event = `msg="did not make a backup" error="the backup folder is missing"`
 			}
 			if text := log(); !strings.Contains(text, event) || strings.Contains(text, private) {
 				t.Errorf("want %q and no path:\n%s", event, text)
@@ -146,6 +170,33 @@ func TestDaysWithoutWritingAddNoBackup(t *testing.T) {
 	})
 }
 
+func TestBackupsGoOnAfterTheClockWasWrong(t *testing.T) {
+	inBubble(t, func(t *testing.T, a *testApp) {
+		drive := filepath.Join(t.TempDir(), "drive")
+		if err := errors.Join(os.Mkdir(drive, 0o700), a.SetBackupFolder(drive)); err != nil {
+			t.Fatal(err)
+		}
+		a.at("2028-12-26")
+		if err := a.unlock().BackUp(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		a.Lock(app.ReasonLock)
+
+		a.at("2026-12-26")
+		if err := os.RemoveAll(drive); err != nil {
+			t.Fatal(err)
+		}
+		h, root := a.unlock(), filepath.Join(drive, "Deer Dairy backups")
+		a.writeEntry(h)
+		a.expectBackups(h, root, 0, true)
+		a.Lock(app.ReasonLock)
+		if err := os.Mkdir(drive, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		a.expectBackups(a.unlock(), root, 1, false)
+	})
+}
+
 func TestUnpluggedDriveBlocksNothingAndLeadsToAWarning(t *testing.T) {
 	inBubble(t, func(t *testing.T, a *testApp) {
 		drive := filepath.Join(t.TempDir(), "drive")
@@ -159,14 +210,7 @@ func TestUnpluggedDriveBlocksNothingAndLeadsToAWarning(t *testing.T) {
 		a.expectBackups(h, root, 0, false)
 		a.Lock(app.ReasonLock)
 
-		reached, saved := make(chan struct{}), make(chan struct{})
-		atBackupStep(t, 1, func() {
-			if err := os.RemoveAll(drive); err != nil {
-				t.Error(err)
-			}
-			close(reached)
-			<-saved
-		})
+		reached, connected := stallNextBackup(t)
 		a.at("2026-12-26")
 		h, start := a.unlock(), time.Now()
 		<-reached
@@ -174,7 +218,16 @@ func TestUnpluggedDriveBlocksNothingAndLeadsToAWarning(t *testing.T) {
 		if took := time.Since(start); took != 0 {
 			t.Errorf("writing had to wait for %v", took)
 		}
-		close(saved)
+		a.Lock(app.ReasonLock)
+		if took := time.Since(start); took > time.Second { // what locking gives to anything that is running
+			t.Errorf("locking had to wait for %v", took)
+		}
+		close(connected)
+		synctest.Wait()
+		if err := os.RemoveAll(drive); err != nil {
+			t.Fatal(err)
+		}
+		h = a.unlock()
 		a.expectBackups(h, root, 0, false)
 		for i, day := range []string{"2026-12-31", "2027-01-01"} { // the first is exactly a week after the last backup
 			a.Lock(app.ReasonLock)
