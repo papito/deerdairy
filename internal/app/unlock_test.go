@@ -34,11 +34,13 @@ var (
 		}
 		defer func() { _ = os.RemoveAll(folder) }()
 		paths := securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
-		j, err := journal.Create(context.Background(), paths, chosen, &recoveryKey, time.Now())
+		created := time.Date(2026, 12, 24, 12, 0, 0, 0, time.Local)
+		j, err := journal.Create(context.Background(), paths, chosen, &recoveryKey, created)
 		if err != nil {
 			return nil, err
 		}
-		if err := j.Close(); err != nil {
+		// Unlocking does not make a backup until the writer has changed something.
+		if err := errors.Join(j.NoteBackup(context.Background(), created), j.Close()); err != nil {
 			return nil, err
 		}
 		return os.ReadFile(paths.Database)

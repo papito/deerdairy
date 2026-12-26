@@ -300,7 +300,7 @@ encrypted record = 303132333435363738393a3b07902763bd50b724dbd90f2b7eeeadc33fba6
 
 ### Content of the records
 
-This section describes content version 1. The content is an object, and its field `kind` says what it is. The app ignores a record that has no known `kind`, or whose fields make no sense, and never changes it. A `settings` record is the exception: only the values that make no sense are ignored, and they are replaced when a setting is changed. The [sample journal](format/sample-journal) has some of these too.
+This section describes content version 1. The content is an object, and its field `kind` says what it is. The app ignores a record that has no known `kind`, or whose fields make no sense, and never changes it. A `settings` record is the exception: only the values that make no sense are ignored, and they are replaced when a setting is changed. A `last backup` record that makes no sense is ignored too, but the next backup replaces it. The [sample journal](format/sample-journal) has some of these too.
 
 | `kind` | `description` | What it is |
 |---|---|---|
@@ -308,6 +308,7 @@ This section describes content version 1. The content is an object, and its fiel
 | `past version` | `past version` | What an entry contained before an editing session, or before an older text was restored. It can also be a text from a browser tab that was out of date |
 | `tag` | `tag` | The name and look of one tag |
 | `settings` | `settings` | The settings that are kept in the journal. There is at most one such record, with a random identifier like any other. It does not exist until a setting is changed |
+| `last backup` | `last backup` | When the last good backup was made. There is at most one such record, with a random identifier like any other. It does not exist until the first backup |
 
 Dates are written as `2026-12-24`. Times are RFC 3339 times with their offset from UTC.
 
@@ -398,6 +399,18 @@ If a value is missing or not valid, the app uses the default for that setting al
 content of a settings record = {"kind":"settings","lockAfterMinutes":60,"interfaceFont":"humanist"
   ,"writingFont":"old-style","interfaceTextSize":"large","writingTextSize":"very large","firstDayO
   fWeek":"monday","spellChecker":true,"shortcuts":false}
+```
+
+#### Last backup
+
+A `last backup` record has this field:
+
+| Field | Meaning |
+|---|---|
+| `made` | When the app started to make the last good backup, which is one that it has read back without finding damage. The time is in UTC. Saving this record does not change `lastChange` in [`top`](#top) |
+
+```text
+content of a last backup record = {"kind":"last backup","made":"2026-12-25T02:30:00Z"}
 ```
 
 ## Attachments

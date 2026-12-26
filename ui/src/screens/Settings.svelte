@@ -10,6 +10,7 @@
 	import { errorText } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
 	import { type JournalSettings, server, type Theme } from "../server.svelte.ts";
+	import Backups from "./Backups.svelte";
 	import ChangePassphrase from "./ChangePassphrase.svelte";
 	import Form from "./Form.svelte";
 	import NewRecoveryKey from "./NewRecoveryKey.svelte";
@@ -146,6 +147,8 @@
 
 			<h2>{m.settings_lock_title()}</h2>
 			{@render select("lockAfterMinutes", m.settings_lock(), settings.lockChoices.map((minutes) => ({ value: minutes, text: m.settings_lock_choice({ minutes }) })))}
+
+			<Backups />
 
 			{#if !isDamaged}
 				<h2>{m.passphrase()}</h2>

@@ -79,7 +79,8 @@ for (const look of looks) {
 			}
 			await page.getByLabel(m.settings_theme()).selectOption(look.theme === "light" ? "dark" : "light");
 			await expect(page.getByText(m.settings_saved(), { exact: true })).toBeVisible();
-			for (const name of [m.passphrase_change(), m.settings_key_replace(), m.settings_key_remove()]) {
+			await expect(page.getByText(m.backups_damage())).toBeVisible();
+			for (const name of [m.backups_now(), m.passphrase_change(), m.settings_key_replace(), m.settings_key_remove()]) {
 				await expect(page.getByRole("button", { name })).toHaveCount(0);
 			}
 			await checkScreen(page);

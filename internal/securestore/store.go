@@ -412,6 +412,30 @@ func (s *Store) ContentVersion() ContentVersion { return s.current().body.Conten
 // LastChange is when the writer last changed something. It is zero if that is unknown because of damage.
 func (s *Store) LastChange() time.Time { return s.current().summary.LastChange }
 
+// CopyTo writes a copy of the database to a new file. It never replaces a file, and leaves none if it fails. It returns
+// ErrDamaged while the journal is damaged.
+func (s *Store) CopyTo(ctx context.Context, path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkIntact(); err != nil {
+		return err
+	}
+	return explain(path, false, s.vacuumInto(ctx, path))
+}
+
+func (s *Store) vacuumInto(ctx context.Context, path string) error {
+	if err := createEmpty(path); err != nil {
+		return err
+	}
+	atStep()
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+		removeFile(path)
+		return err
+	}
+	atStep()
+	return nil
+}
+
 // Close closes the journal and forgets its keys. It waits for running calls, except those that read, write or
 // check the content of files. These fail with ErrClosed at the next piece. Each FileReader still has to be closed.
 func (s *Store) Close() error {

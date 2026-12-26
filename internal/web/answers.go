@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/backup"
 	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
@@ -59,6 +60,9 @@ var known = []struct {
 	{app.ErrLocked, errLocked},
 	{app.ErrQuitting, &problem{status: http.StatusServiceUnavailable, Code: "quitting"}},
 	{app.ErrJournalOpen, &problem{status: http.StatusConflict, Code: "journal_open"}},
+	{app.ErrBackupFolderMissing, &problem{status: http.StatusConflict, Code: "backup_folder_missing"}},
+	{app.ErrBackupFolderNotWritable, &problem{status: http.StatusConflict, Code: "backup_folder_not_writable"}},
+	{backup.ErrDamaged, &problem{status: http.StatusConflict, Code: "backup_not_readable"}},
 	{disk.ErrInUse, &problem{status: http.StatusConflict, Code: "in_use"}},
 	{journal.ErrPassphraseTooShort, &problem{status: http.StatusBadRequest, Code: "passphrase_too_short"}},
 	{journal.ErrPassphraseCommon, &problem{status: http.StatusBadRequest, Code: "passphrase_common"}},

@@ -26,6 +26,9 @@ const unsureCodes = ["internal", "interrupted", "key_unsure", "passphrase_unsure
 export const isUnsure = (error: unknown) => !(error instanceof ServerError) || unsureCodes.includes(error.code);
 
 const fields: Record<string, string> = {
+	backup_folder_missing: "folder",
+	backup_folder_not_writable: "folder",
+	folder_not_absolute: "folder",
 	passphrase_common: "new",
 	passphrase_mismatch: "repeated",
 	passphrase_repeats: "new",
@@ -38,8 +41,12 @@ const fields: Record<string, string> = {
 };
 
 const texts: Record<string, (details: Details) => string> = {
+	backup_folder_missing: m.error_backup_folder_missing,
+	backup_folder_not_writable: m.error_backup_folder_not_writable,
+	backup_not_readable: m.error_backup_not_readable,
 	damaged: m.error_damaged,
 	disk_full: m.error_disk_full,
+	folder_not_absolute: m.error_folder_not_absolute,
 	gone: m.error_gone,
 	image_not_allowed: ({ address = "" }) => m.error_image_not_allowed({ address: shorten(address) }),
 	in_use: m.error_in_use,

@@ -8,6 +8,7 @@
 	import KeptTexts from "../entry/KeptTexts.svelte";
 	import { type PageShortcut, pressedShortcut } from "../keys.ts";
 	import { m } from "../paraglide/messages.js";
+	import BackupWarning from "../screens/BackupWarning.svelte";
 	import Damage from "../screens/Damage.svelte";
 	import Settings from "../screens/Settings.svelte";
 	import { type DeletedTag, server, type Tag } from "../server.svelte.ts";
@@ -47,11 +48,14 @@
 		return () => (isOld = true);
 	});
 
-	/** Another tab may have changed the settings. */
-	const loadSettings = () => void server.loadSettings().catch(() => {});
+	/** Another tab may have changed the settings or made a backup, and the drive for backups may be connected now. */
+	function catchUp() {
+		server.loadSettings().catch(() => {});
+		server.loadBackups().catch(() => {});
+	}
 
 	$effect(() => {
-		if (!server.covered) loadSettings();
+		if (!server.covered) catchUp();
 	});
 
 	$effect(() => {
@@ -119,7 +123,7 @@
 	}
 </script>
 
-<svelte:window onpopstate={({ state }) => trail.follow(state)} onfocus={loadSettings} onkeydown={press} />
+<svelte:window onpopstate={({ state }) => trail.follow(state)} onfocus={catchUp} onkeydown={press} />
 
 {#snippet sidebar(onchoose?: () => void)}
 	<Sidebar {trail} today={clock.today} bind:month {tags} {lastChange} onopen={openDay} ontoday={showToday} onnew={startEntry} {onchoose} />
@@ -146,7 +150,12 @@
 		{/if}
 		<main bind:this={main}>
 			<div class="column">
-				{#if damage}<Damage {damage} />{:else}<KeptTexts onopen={(id) => trail.go({ screen: "entry", id, date: clock.today })} />{/if}
+				{#if damage}
+					<Damage {damage} />
+				{:else}
+					<KeptTexts onopen={(id) => trail.go({ screen: "entry", id, date: clock.today })} />
+					<BackupWarning onsettings={() => trail.go({ screen: "settings" })} />
+				{/if}
 				{#key trail.current.number}
 					{#if place.screen === "day"}
 						<DayView

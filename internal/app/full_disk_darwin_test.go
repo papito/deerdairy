@@ -33,3 +33,22 @@ func TestJournalsAreNotMovedOnAFullDisk(t *testing.T) {
 		t.Errorf("switched to a journal that locks after %d minutes", got)
 	}
 }
+
+func TestFullBackupDiskIsNotMistakenForAnotherProblem(t *testing.T) {
+	a, drive := appWithJournal(t), disktest.SmallDisk(t, "1m")
+	if err := a.SetBackupFolder(drive); err != nil {
+		t.Fatal(err)
+	}
+	disktest.Fill(t, drive)
+	h := a.unlock()
+	found, err := h.Backups(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for action, err := range map[string]error{"looking": found.Problem, "choosing": a.SetBackupFolder(drive), "backing up": h.BackUp(t.Context())} {
+		if !errors.Is(err, securestore.ErrDiskFull) {
+			t.Errorf("%s: %v", action, err)
+		}
+	}
+	a.Lock(app.ReasonLock)
+}

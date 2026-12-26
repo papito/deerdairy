@@ -3,6 +3,7 @@ package leaktest
 import (
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -112,6 +113,17 @@ func useServer(t *testing.T, folder string) {
 	post("/api/settings", second, `{"writingFont":"`+recognizable+`"}`, http.StatusBadRequest)
 	post("/api/theme", second, `{"theme":"dark"}`, http.StatusNoContent)
 	post("/api/theme", second, `{"theme":"`+recognizable+`"}`, http.StatusBadRequest)
+	drive := filepath.Join(folder, "drive")
+	must(os.Mkdir(drive, 0o700))
+	for path, want := range map[string]int{recognizable: http.StatusBadRequest, filepath.Join(drive, recognizable): http.StatusConflict, drive: http.StatusNoContent} {
+		post("/api/backups/folder", second, fmt.Sprintf(`{"folder":%q}`, path), want)
+	}
+	post("/api/backups/make", second, "", http.StatusNoContent)
+	must(os.Rename(drive, drive+"-unplugged"))
+	post("/api/backups/make", second, "", http.StatusConflict)
+	if status, answer := send("GET", "/api/backups", second, "same-origin", jsonType, ""); status != http.StatusOK {
+		t.Errorf("status %d, %s", status, answer)
+	}
 	post("/api/recovery-key/check", second, firstKey, http.StatusNoContent)
 	post("/api/recovery-key/check", second, secondKey, http.StatusForbidden)
 	post("/api/recovery-key", second, `{"passphrase":"the quiet `+recognizable+`","recoveryKey":"`+secondRecoveryKey+`"}`, http.StatusNoContent)

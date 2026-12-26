@@ -1,6 +1,7 @@
 package securestore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -432,5 +433,66 @@ func TestSeveralCopiesShareAnAttachmentsFolder(t *testing.T) {
 	}
 	if !maps.Equal(contentOfFolder(t, folder), before) {
 		t.Error("something was changed")
+	}
+}
+
+func TestCopyMadeDuringSavesHoldsTheJournalAsItWasAtOneMoment(t *testing.T) {
+	paths := newJournal(t)
+	store := openJournal(t, paths, sampleKey)
+	folder, stopped := t.TempDir(), make(chan struct{})
+	writing, stop := context.WithCancel(t.Context())
+	defer stop()
+	var copies []Paths
+	var copyErr error
+	go func() {
+		defer close(stopped)
+		for copyErr == nil && writing.Err() == nil {
+			copied := Paths{Database: filepath.Join(folder, fmt.Sprint(len(copies), ".db")), Attachments: paths.Attachments}
+			copyErr = store.CopyTo(t.Context(), copied.Database)
+			copies = append(copies, copied)
+		}
+	}()
+	for number := 1; number <= 8; number++ {
+		saveNumber(t, store, number)
+	}
+	stop()
+	<-stopped
+	if copyErr != nil {
+		t.Fatal(copyErr)
+	}
+	for _, copied := range copies {
+		for _, secret := range []CopySecret{sampleKey, store} {
+			found := openCopyOf(t, copied, secret)
+			lastNumber(t, found)
+			if damage := slices.Concat(found.Damage(), found.ReplaceableDamage()); damage != nil {
+				t.Errorf("damage %q", describe(damage))
+			}
+		}
+	}
+}
+
+func TestCopyThatIsRefusedLeavesEverythingAsItWas(t *testing.T) {
+	for name, test := range map[string]struct {
+		change string // of the database beforehand
+		target string // in the folder of the journal
+		want   error
+	}{
+		"of a damaged journal":        {`DELETE FROM top`, "copy.db", ErrDamaged},
+		"to a name that is taken":     {``, "journal.db", fs.ErrExist},
+		"to a folder that is missing": {``, filepath.Join("missing", "copy.db"), ErrNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			paths := journalWithFiles(t)
+			changeDatabase(t, paths, test.change)
+			folder := filepath.Dir(paths.Database)
+			store := openJournal(t, paths, sampleKey)
+			before := contentOfFolder(t, folder)
+			if err := store.CopyTo(t.Context(), filepath.Join(folder, test.target)); !errors.Is(err, test.want) {
+				t.Errorf("got %v, want %v", err, test.want)
+			}
+			if !maps.Equal(contentOfFolder(t, folder), before) {
+				t.Error("something was changed")
+			}
+		})
 	}
 }

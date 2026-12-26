@@ -44,6 +44,11 @@ for (const look of looks) {
 			await typeGroup(page, key, (group) => ` ${group.toLowerCase()} `);
 			await page.keyboard.press("Enter");
 
+			await expectScreen(page, m.backups_setup_title());
+			await expect(title(page)).toBeFocused();
+			await checkScreen(page);
+			await press(page, m.backups_later());
+
 			await expectScreen(page, m.setup_ready_title());
 			await expect(title(page)).toBeFocused();
 			await checkScreen(page);
@@ -79,6 +84,7 @@ for (const look of looks) {
 			await expectScreen(page, m.key_title());
 			await press(page, m.key_skip());
 			await press(page, m.key_skip_confirm());
+			await press(page, m.backups_later());
 			await expectScreen(page, m.setup_ready_title());
 			await press(page, m.continue());
 			await click(page, m.lock());
@@ -218,7 +224,7 @@ test("a wrong group is explained, and the key can be shown again", async ({ open
 	await click(page, m.continue());
 	await typeGroup(page, key);
 	await click(page, m.setup_create());
-	await expectScreen(page, m.setup_ready_title());
+	await expectScreen(page, m.backups_setup_title());
 });
 
 test("an abandoned setup leaves nothing behind", async ({ app, openTab }) => {

@@ -38,6 +38,8 @@ export type JournalSettings = {
 /** Without a theme, the page follows the system. */
 export type Theme = "" | "light" | "dark";
 export type Settings = JournalSettings & { theme?: Theme; lockChoices: number[]; hasRecoveryKey: boolean };
+/** Without a folder, backups stay on this computer. The problem is an error code. */
+export type Backups = { folder?: string; last?: string; overdue?: boolean; problem?: string };
 
 export type Entry = {
 	id: string;
@@ -144,6 +146,7 @@ class Server {
 
 	/** Known while the journal is open. */
 	settings = $state.raw<Settings>();
+	backups = $state.raw<Backups>();
 
 	/** What the writer is changing. It is saved before the journal is closed in this page. */
 	writing?: Writing;
@@ -305,6 +308,26 @@ class Server {
 
 	async changeTheme(theme: Theme) {
 		await this.#changeSettings("/api/theme", { theme });
+	}
+
+	async loadBackups() {
+		const secret = this.#second;
+		const backups = await (await this.#send("/api/backups", { method: "GET" })).json();
+		if (secret === this.#second) this.backups = backups;
+	}
+
+	/** An empty path keeps backups on this computer. */
+	async useBackupFolder(folder: string) {
+		await this.#send("/api/backups/folder", { body: { folder } });
+		await this.backUp();
+	}
+
+	async backUp() {
+		try {
+			await this.#send("/api/backups/make");
+		} finally {
+			await this.loadBackups().catch(() => {});
+		}
 	}
 
 	/** The page changes at once, and changes back if the server refuses. */
@@ -698,7 +721,7 @@ class Server {
 	#show(view: View) {
 		if (this.#left) return;
 		if (view !== "open" && this.writing?.stop() === false) this.notice = "text_unsaved";
-		if (view !== "open") this.settings = undefined;
+		if (view !== "open") this.settings = this.backups = undefined;
 		if (this.#newKey && view !== this.view && view !== "open") this.notice = this.isNewKeyUseless ? "key_useless" : "key_unsure";
 		this.view = view;
 		flushSync(); // what was visible must be gone before the page does anything else

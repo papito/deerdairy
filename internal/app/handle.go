@@ -22,6 +22,8 @@ type Handle struct {
 	ended   chan struct{} // nothing new can use the journal
 	locked  chan struct{} // the journal is closed
 
+	triedBackup chan struct{} // is closed when the backup after unlocking has succeeded or failed, or was not due
+
 	stopped context.Context // ends when everything that uses the journal has to stop
 	stop    context.CancelCauseFunc
 
@@ -36,7 +38,7 @@ func newHandle(app *App, j *journal.Journal) *Handle {
 	now := app.moment()
 	h := &Handle{
 		app: app, journal: j, id: j.ID(),
-		locking: make(chan struct{}), ended: make(chan struct{}), locked: make(chan struct{}),
+		locking: make(chan struct{}), ended: make(chan struct{}), locked: make(chan struct{}), triedBackup: make(chan struct{}),
 		active: now,
 		// This stands for the page that unlocks the journal, until it makes contact.
 		pages: map[securestore.ID]*page{{}: {last: now}},

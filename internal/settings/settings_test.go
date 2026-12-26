@@ -23,7 +23,7 @@ func TestSettingsAreKept(t *testing.T) {
 	}
 	file := settings.Open(folder)
 	check(t, file, settings.Settings{}, "")
-	for _, want := range []settings.Settings{chosen, {Port: 1}, {}} {
+	for _, want := range []settings.Settings{chosen, {Port: 1}, {BackupFolder: `D:\Backups of "mine"`}, {}} {
 		change(t, file, want)
 		check(t, file, want, "")
 		check(t, settings.Open(folder), want, "")

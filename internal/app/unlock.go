@@ -171,6 +171,7 @@ func (a *App) build(ctx, attempts context.Context, open func(context.Context) (*
 	a.handle = newHandle(a, j)
 	a.settle()
 	slog.Info("unlocked the journal")
+	go a.handle.backUpIfDue()
 	return a.handle, nil
 }
 

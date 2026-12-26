@@ -26,6 +26,7 @@ const (
 // Making a key from a passphrase is slow, so tests that are not about passphrases unlock with this recovery key.
 var recoveryKey = securestore.NewRecoveryKey()
 
+// createJournal also waits for the first backup, so that it does not disturb what the tests do.
 func (s *server) createJournal() *app.Handle {
 	s.t.Helper()
 	passphrase, err := journal.ChoosePassphrase("a quiet passphrase")
@@ -34,6 +35,9 @@ func (s *server) createJournal() *app.Handle {
 	}
 	handle, err := s.app.CreateJournal(s.t.Context(), passphrase, &recoveryKey)
 	if err != nil {
+		s.t.Fatal(err)
+	}
+	if _, err := handle.Backups(s.t.Context()); err != nil {
 		s.t.Fatal(err)
 	}
 	return handle

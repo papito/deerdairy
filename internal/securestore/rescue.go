@@ -286,14 +286,9 @@ func varint(data []byte) (number int64, rest []byte) {
 func (s *Store) copyToNewFile(ctx context.Context) (*sql.DB, error) {
 	removeNewFile(s.path)
 	path := s.path + temporarySuffix
-	if err := createEmpty(path); err != nil {
+	if err := s.vacuumInto(ctx, path); err != nil {
 		return nil, err
 	}
-	atStep()
-	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
-		return nil, err
-	}
-	atStep()
 	return openDatabase(path)
 }
 

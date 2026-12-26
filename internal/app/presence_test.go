@@ -166,6 +166,13 @@ func TestJournalLocksWhenNobodyIsThere(t *testing.T) {
 				a.t.Error(err)
 			}
 		}, 3*time.Hour + 10*time.Minute, idle},
+		"a backup": {func(a *testApp, h *app.Handle) {
+			a.openTab(h)
+			atBackupStep(a.t, 1, func() { time.Sleep(3 * time.Hour) })
+			if err := h.BackUp(a.t.Context()); err != nil {
+				a.t.Error(err)
+			}
+		}, 3*time.Hour + 10*time.Minute, idle},
 		"a job without a tab": {func(a *testApp, h *app.Handle) { a.openTab(h).goodbye(); go a.endlessJob(h) }, time.Minute, noTab},
 		"a night asleep during a job": {func(a *testApp, h *app.Handle) {
 			a.openTab(h)

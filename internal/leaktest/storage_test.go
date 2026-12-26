@@ -34,6 +34,7 @@ func TestNothingReadableReachesTheDisk(t *testing.T) {
 		useLogAndSettings(t, folder)
 		useServer(t, folder)
 		useJournal(t, folder)
+		useBackups(t, folder)
 		// What the storage logs must be safe even without the app's own handler.
 		options := &slog.HandlerOptions{Level: slog.LevelDebug}
 		slog.SetDefault(slog.New(slog.NewMultiHandler(slog.Default().Handler(), slog.NewTextHandler(os.Stderr, options), slog.NewJSONHandler(os.Stderr, options))))
@@ -46,7 +47,7 @@ func TestNothingReadableReachesTheDisk(t *testing.T) {
 			t.Errorf("readable: %s", place)
 		}
 		files := strings.Join(slices.Sorted(maps.Keys(searched)), "\n")
-		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", "journal/journal.db.tmp", "attachments/[0-9a-f]+.tmp", "copy/journal.db", "logs/", "settings.json", "settings.damaged.json", "app/running", "app/journal/journal.db", "entries/journal.db-journal"} {
+		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", "journal/journal.db.tmp", "attachments/[0-9a-f]+.tmp", "copy/journal.db", "logs/", "settings.json", "settings.damaged.json", "app/running", "app/journal/journal.db", `(?m)^app/backups/[0-9a-f]+/[0-9T-]+Z\.db$`, "drive-unplugged/Deer Dairy backups/", "entries/journal.db-journal", `(?m)^backups/[0-9a-f]+/[0-9T-]+Z\.db$`, `(?m)^backups/[0-9a-f]+/[0-9T-]+Z\.db\.tmp`} {
 			if !regexp.MustCompile(name).MatchString(files) {
 				t.Errorf("%s was not searched. These files were:\n%s", name, files)
 			}
