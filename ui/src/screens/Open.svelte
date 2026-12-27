@@ -12,18 +12,19 @@
 
 	const { lastChange, damage, newPassphraseNeeded } = $derived(server.state);
 
+	const isNew = $derived(server.isNew && !damage);
 	let hasDecidedOnBackups = $state(false);
 	const decideOnBackups = () => (hasDecidedOnBackups = true);
 	const backupFolder = $derived(server.backups ? server.backups.folder : server.state.chosenBackupFolder);
 </script>
 
-{#if server.isNew && !hasDecidedOnBackups}
+{#if isNew && !hasDecidedOnBackups}
 	<Screen title={m.backups_setup_title()} focusTitle>
 		<BackupPlace folder={backupFolder} />
 		<BackupFolder onfinish={decideOnBackups} />
 		<Button look="quiet" onclick={decideOnBackups}>{backupFolder ? m.continue() : m.backups_later()}</Button>
 	</Screen>
-{:else if server.isNew}
+{:else if isNew}
 	<Screen title={m.setup_ready_title()}>
 		<Message>{m.settings_privacy_text()}</Message>
 		<Button look="primary" onclick={() => (server.isNew = false)}>{m.continue()}</Button>

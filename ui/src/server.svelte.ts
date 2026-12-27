@@ -149,7 +149,7 @@ class Server {
 	 * journal must be invisible.
 	 */
 	covered = $state(true);
-	/** The journal was created in this tab a moment ago. */
+	/** Setup created or restored the journal in this tab, and its last steps are still to come. */
 	isNew = $state(false);
 	/** The damage that was repaired in this tab, until the writer has read about it. */
 	repaired = $state.raw<State["damage"]>();
@@ -248,7 +248,7 @@ class Server {
 
 	/** Unlocks the restored journal in this tab. */
 	async restoreBackup(folder: string, backup: Backup, secret: Secret) {
-		await this.#open("/api/restore", { folder, ...backup, ...secret });
+		await this.#open("/api/restore", { folder, ...backup, ...secret }, this.view === "none");
 	}
 
 	async suggestPassphrase(): Promise<string> {

@@ -186,6 +186,27 @@ for (const look of looks) {
 		});
 
 		test.describe(() => {
+			test.use({ files: { "backups/0123456789abcdef0123456789abcdef/2026-12-25T10-00-00Z.db": changed("UPDATE top SET data = x'00'") } });
+
+			test("asks for a backup folder after a journal that was restored during setup is repaired", async ({ openTab }) => {
+				const page = await openTab();
+				await click(page, m.restore_backup());
+				await click(page, m.restore_show());
+				await page.getByRole("button", { name: m.restore_from({ date: "" }).replace(/\]$/, "") }).click();
+				await field(page, m.restore_passphrase()).fill(secrets.passphrase);
+				await click(page, m.restore());
+				await expectOpen(page);
+				await click(page, m.damage_drop());
+				await page.getByRole("dialog").getByRole("button", { name: m.damage_drop() }).click();
+				await expectScreen(page, m.backups_setup_title());
+				await click(page, m.backups_later());
+				await click(page, m.continue());
+				await expectOpen(page);
+				await expect(page.getByText(m.damage_repaired_title())).toBeVisible();
+			});
+		});
+
+		test.describe(() => {
 			test.use({ files: { "journal/journal.db": changed("UPDATE keys_a SET body = x''; UPDATE keys_b SET body = x''") } });
 
 			test("offers to restore a backup if both key slots are damaged", async ({ openTab }) => {

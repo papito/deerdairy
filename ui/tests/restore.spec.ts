@@ -111,6 +111,10 @@ for (const look of looks) {
 			await choosePassphrase(page);
 			await click(page, m.passphrase_change());
 			await click(page, m.new_passphrase_keep_key());
+			await expectScreen(page, m.backups_setup_title());
+			await checkScreen(page);
+			await click(page, m.backups_later());
+			await click(page, m.continue());
 			await expectOpen(page);
 			expect(await storedTexts(page)).toEqual(committedTexts);
 
@@ -121,6 +125,11 @@ for (const look of looks) {
 			await expectScreen(page, m.setup_title());
 			await open();
 			await restoreWith(page, m.restore_passphrase(), contents.passphrase);
+			await expectScreen(page, m.backups_setup_title());
+			await field(page, m.backups_folder()).fill(drive);
+			await click(page, m.backups_folder_use());
+			await expectScreen(page, m.setup_ready_title());
+			await click(page, m.continue());
 			await expectOpen(page);
 			expect(await storedTexts(page)).toEqual(committedTexts);
 		});
