@@ -122,7 +122,11 @@ func closed(store *Store, err error) error {
 // cancelAtEachMoment cancels an operation earlier and later, until it finishes first.
 func cancelAtEachMoment(t *testing.T, do func(context.Context) error) {
 	t.Helper()
-	for moment := int64(1); ; moment += 1 + moment/4 {
+	slowness := int64(4)
+	if testing.Short() {
+		slowness = 1
+	}
+	for moment := int64(1); ; moment += 1 + moment/slowness {
 		parent, end := context.WithCancel(t.Context())
 		ctx := &contextEndingAt{Context: parent, end: end}
 		ctx.left.Store(moment)

@@ -59,6 +59,9 @@ func checkWorkingKey(t *testing.T, paths Paths, want string, content map[ID]stri
 }
 
 func TestOnlyTheCurrentSecretsOpenTheJournal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("makes many keys from passphrases")
+	}
 	first, second, third := newPassphrase(t, "the first passphrase"), newPassphrase(t, "the second passphrase"), newPassphrase(t, "the third passphrase")
 	firstKey, secondKey := NewRecoveryKey(), NewRecoveryKey()
 	paths := pathsIn(t.TempDir())
@@ -842,6 +845,9 @@ func TestRecoveryKeyPrefersTheCurrentStateToAnOlderOne(t *testing.T) {
 }
 
 func TestChangesOfSecretsAreLogged(t *testing.T) {
+	if testing.Short() {
+		t.Skip("makes many keys from passphrases")
+	}
 	paths := pathsIn(t.TempDir())
 	passphrase := newPassphrase(t, "a quiet passphrase")
 	store, err := Create(t.Context(), paths, passphrase, nil, testVersion, testTime)
@@ -864,6 +870,9 @@ func TestChangesOfSecretsAreLogged(t *testing.T) {
 }
 
 func TestSecretIsCheckedAgainstTheKeySlotsOnTheDisk(t *testing.T) {
+	if testing.Short() {
+		t.Skip("makes many keys from passphrases")
+	}
 	passphrase := newPassphrase(t, "a quiet passphrase")
 	start := newJournal(t)
 	settings := newArgon2Settings()

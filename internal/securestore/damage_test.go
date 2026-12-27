@@ -96,6 +96,9 @@ func checkReadable(t *testing.T, store *Store, states ...map[ID]string) {
 // checkRepairs duplicates the journal, repairs it without a decision about any record, and then drops the damaged ones.
 func checkRepairs(t *testing.T, paths Paths) {
 	t.Helper()
+	if testing.Short() {
+		return
+	}
 	store := openJournal(t, paths, sampleKey)
 	readable, rows := everything(t, store), recordRowsIn(t, store.db)
 	duplicate, content := duplicateOf(t, store), readFile(t, paths.Database)
