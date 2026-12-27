@@ -36,7 +36,7 @@ func replaceRecoveryKey(ctx context.Context, store *Store, recoveryKey RecoveryK
 func workingKeys(t *testing.T, paths Paths, keys map[string]RecoveryKey, want map[ID]string) (names []string) {
 	t.Helper()
 	for name, recoveryKey := range keys {
-		store, err := Open(t.Context(), paths, recoveryKey)
+		store, err := Open(t.Context(), paths, recoveryKey, newestVersion)
 		if errors.Is(err, ErrWrongSecret) {
 			continue
 		} else if err != nil {
@@ -59,6 +59,9 @@ func checkWorkingKey(t *testing.T, paths Paths, want string, content map[ID]stri
 }
 
 func TestOnlyTheCurrentSecretsOpenTheJournal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("makes many keys from passphrases")
+	}
 	first, second, third := newPassphrase(t, "the first passphrase"), newPassphrase(t, "the second passphrase"), newPassphrase(t, "the third passphrase")
 	firstKey, secondKey := NewRecoveryKey(), NewRecoveryKey()
 	paths := pathsIn(t.TempDir())
@@ -92,7 +95,7 @@ func TestOnlyTheCurrentSecretsOpenTheJournal(t *testing.T) {
 		t.Run(step.name, func(t *testing.T) {
 			if step.openWith != nil {
 				closeStore(t, store)
-				store = must(Open(t.Context(), paths, step.openWith))
+				store = must(Open(t.Context(), paths, step.openWith, newestVersion))
 			}
 			if err := step.change(store); err != nil {
 				t.Fatal(err)
@@ -125,7 +128,7 @@ func TestOnlyTheCurrentSecretsOpenTheJournal(t *testing.T) {
 				check(opened)
 				closeStore(t, opened)
 			}
-			if _, err := Open(t.Context(), paths, step.wrong); !errors.Is(err, ErrWrongSecret) {
+			if _, err := Open(t.Context(), paths, step.wrong, newestVersion); !errors.Is(err, ErrWrongSecret) {
 				t.Errorf("the old secret: %v", err)
 			}
 			save(t, store, ID{1}, step.name)
@@ -367,7 +370,7 @@ func TestChangesOfSecretsStoppedAtRandomTimes(t *testing.T) {
 		},
 		func(t *testing.T, paths Paths, report func(int)) {
 			for number := range count {
-				store, err := Open(t.Context(), paths, keyNumber(number))
+				store, err := Open(t.Context(), paths, keyNumber(number), newestVersion)
 				if errors.Is(err, ErrWrongSecret) {
 					continue
 				} else if err != nil {
@@ -453,7 +456,7 @@ func TestJournalCanBeReadAndClosedWhileAKeyIsMade(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			store, err := Open(t.Context(), newJournal(t), sampleKey)
+			store, err := Open(t.Context(), newJournal(t), sampleKey, newestVersion)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -781,10 +784,10 @@ func TestOldKeySlotsGiveNoAccessToTheCurrentJournal(t *testing.T) {
 			}
 			changeDatabase(t, paths, statements, before.Database)
 
-			if _, err := Open(t.Context(), paths, sampleKey); !errors.Is(err, test.wantOld) {
+			if _, err := Open(t.Context(), paths, sampleKey, newestVersion); !errors.Is(err, test.wantOld) {
 				t.Errorf("the old key: got %v, want %v", err, test.wantOld)
 			}
-			store, err := Open(t.Context(), paths, otherKey)
+			store, err := Open(t.Context(), paths, otherKey, newestVersion)
 			if !errors.Is(err, test.wantNew) {
 				t.Fatalf("the new key: got %v, want %v", err, test.wantNew)
 			}
@@ -842,6 +845,9 @@ func TestRecoveryKeyPrefersTheCurrentStateToAnOlderOne(t *testing.T) {
 }
 
 func TestChangesOfSecretsAreLogged(t *testing.T) {
+	if testing.Short() {
+		t.Skip("makes many keys from passphrases")
+	}
 	paths := pathsIn(t.TempDir())
 	passphrase := newPassphrase(t, "a quiet passphrase")
 	store, err := Create(t.Context(), paths, passphrase, nil, testVersion, testTime)
@@ -864,6 +870,9 @@ func TestChangesOfSecretsAreLogged(t *testing.T) {
 }
 
 func TestSecretIsCheckedAgainstTheKeySlotsOnTheDisk(t *testing.T) {
+	if testing.Short() {
+		t.Skip("makes many keys from passphrases")
+	}
 	passphrase := newPassphrase(t, "a quiet passphrase")
 	start := newJournal(t)
 	settings := newArgon2Settings()
@@ -971,7 +980,7 @@ func TestPanicWhileOpeningLeavesNothingOpen(t *testing.T) {
 						t.Error("no panic")
 					}
 				}()
-				_, _ = Open(t.Context(), paths, RecoveryKey{})
+				_, _ = Open(t.Context(), paths, RecoveryKey{}, newestVersion)
 			}()
 			disktest.CheckNothingOpen(t, filepath.Dir(paths.Database))
 		})

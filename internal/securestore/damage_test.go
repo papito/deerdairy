@@ -93,11 +93,18 @@ func checkReadable(t *testing.T, store *Store, states ...map[ID]string) {
 	}
 }
 
-// checkRepairs first repairs the journal without a decision about any record, and then drops the damaged ones.
+// checkRepairs duplicates the journal, repairs it without a decision about any record, and then drops the damaged ones.
 func checkRepairs(t *testing.T, paths Paths) {
 	t.Helper()
+	if testing.Short() {
+		return
+	}
 	store := openJournal(t, paths, sampleKey)
 	readable, rows := everything(t, store), recordRowsIn(t, store.db)
+	duplicate, content := duplicateOf(t, store), readFile(t, paths.Database)
+	if !bytes.Equal(readFile(t, duplicate.Database), content) {
+		t.Error("the duplicate has another content")
+	}
 	check := func(step string, damage []string) {
 		t.Helper()
 		for _, reopen := range []bool{true, false} {
@@ -467,7 +474,7 @@ func TestOpeningCanBeCancelledWhileAKeySlotIsRestored(t *testing.T) {
 			cancel()
 		}
 	})
-	if _, err := Open(ctx, paths, sampleKey); !errors.Is(err, context.Canceled) {
+	if _, err := Open(ctx, paths, sampleKey, newestVersion); !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v", err)
 	}
 	if store := openJournal(t, paths, sampleKey); !store.KeySlotRestored() {
@@ -481,7 +488,7 @@ func TestKeySlotThatCannotBeRestoredIsReported(t *testing.T) {
 	changeDatabase(t, paths, `DELETE FROM keys_a`)
 	folder := filepath.Dir(paths.Database)
 	disktest.SetRights(t, folder, disktest.ReadingOnly)
-	store, err := Open(t.Context(), paths, sampleKey)
+	store, err := Open(t.Context(), paths, sampleKey, newestVersion)
 	disktest.SetRights(t, folder, disktest.AllRights)
 	if err != nil {
 		t.Fatal(err)
@@ -497,7 +504,6 @@ func TestKeySlotThatCannotBeRestoredIsReported(t *testing.T) {
 func TestKeySlotOfAnotherTime(t *testing.T) {
 	other := func(key) key { return newKey() }
 	same := func(current key) key { return current }
-	newer := ContentVersion{testVersion.Number + 1, "1.3.0"}
 	for name, test := range map[string]struct {
 		tables       []string
 		master       func(current key) key
@@ -508,20 +514,20 @@ func TestKeySlotOfAnotherTime(t *testing.T) {
 		wantRestored bool
 		wantVersion  ContentVersion
 	}{
-		"the first with another master key":       {[]string{"keys_a"}, other, newer, ``, nil, nil, true, testVersion},
-		"the second with another master key":      {[]string{"keys_b"}, other, newer, ``, nil, nil, true, testVersion},
-		"both with another master key":            {[]string{"keys_a", "keys_b"}, other, newer, ``, ErrKeySlotsDamaged, nil, false, ContentVersion{}},
-		"the first with another content version":  {[]string{"keys_a"}, same, newer, ``, nil, nil, true, testVersion},
-		"the second with another content version": {[]string{"keys_b"}, same, newer, ``, nil, nil, true, testVersion},
-		"both with another content version":       {[]string{"keys_a", "keys_b"}, same, newer, ``, nil, []string{`key slot older`}, false, newer},
-		"one with another content version, and a record is damaged": {[]string{"keys_a"}, same, newer, `INSERT INTO records VALUES (x'07000000000000000000000000000000', x'')`,
+		"the first with another master key":       {[]string{"keys_a"}, other, newestVersion, ``, nil, nil, true, testVersion},
+		"the second with another master key":      {[]string{"keys_b"}, other, newestVersion, ``, nil, nil, true, testVersion},
+		"both with another master key":            {[]string{"keys_a", "keys_b"}, other, newestVersion, ``, ErrKeySlotsDamaged, nil, false, ContentVersion{}},
+		"the first with another content version":  {[]string{"keys_a"}, same, newestVersion, ``, nil, nil, true, testVersion},
+		"the second with another content version": {[]string{"keys_b"}, same, newestVersion, ``, nil, nil, true, testVersion},
+		"both with another content version":       {[]string{"keys_a", "keys_b"}, same, newestVersion, ``, nil, []string{`key slot older`}, false, newestVersion},
+		"one with another content version, and a record is damaged": {[]string{"keys_a"}, same, newestVersion, `INSERT INTO records VALUES (x'07000000000000000000000000000000', x'')`,
 			nil, []string{`key slot older`, `record unexpected 0700 ""`}, false, testVersion},
-		"one with another master key, and a record is damaged": {[]string{"keys_a"}, other, newer, `INSERT INTO records VALUES (x'07000000000000000000000000000000', x'')`,
+		"one with another master key, and a record is damaged": {[]string{"keys_a"}, other, newestVersion, `INSERT INTO records VALUES (x'07000000000000000000000000000000', x'')`,
 			nil, []string{`key slot changed`, `record unexpected 0700 ""`}, false, testVersion},
-		"the first with a newer content version, without a top": {[]string{"keys_a"}, same, newer, `DELETE FROM top`,
-			nil, []string{`protected summary missing`, `key slot older`}, false, newer},
-		"the second with a newer content version, without a top": {[]string{"keys_b"}, same, newer, `DELETE FROM top`,
-			nil, []string{`protected summary missing`, `key slot older`}, false, newer},
+		"the first with a newer content version, without a top": {[]string{"keys_a"}, same, newestVersion, `DELETE FROM top`,
+			nil, []string{`protected summary missing`, `key slot older`}, false, newestVersion},
+		"the second with a newer content version, without a top": {[]string{"keys_b"}, same, newestVersion, `DELETE FROM top`,
+			nil, []string{`protected summary missing`, `key slot older`}, false, newestVersion},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -530,7 +536,7 @@ func TestKeySlotOfAnotherTime(t *testing.T) {
 			if test.otherDamage != "" {
 				changeDatabase(t, paths, test.otherDamage)
 			}
-			store, err := Open(t.Context(), paths, sampleKey)
+			store, err := Open(t.Context(), paths, sampleKey, newestVersion)
 			if !errors.Is(err, test.wantErr) {
 				t.Fatalf("got %v, want %v", err, test.wantErr)
 			}
@@ -585,7 +591,7 @@ func TestKeySlotWithAnOldPassphrase(t *testing.T) {
 	}
 	changeDatabase(t, paths, `DELETE FROM top`)
 
-	if _, err := Open(t.Context(), paths, old); !errors.Is(err, ErrWrongSecret) {
+	if _, err := Open(t.Context(), paths, old, newestVersion); !errors.Is(err, ErrWrongSecret) {
 		t.Errorf("the old passphrase: %v", err)
 	}
 	store := openJournal(t, paths, current)
@@ -631,7 +637,7 @@ func TestRecoveryKeyMustMatchTheStoredPublicKey(t *testing.T) {
 		changeDatabase(t, paths, `UPDATE `+table+` SET header = ?, by_passphrase = ?, by_recovery_key = ?, body = ?, checksum = ?`,
 			string(slot.header), slot.byPassphrase, slot.byRecoveryKey, slot.body, slot.checksum())
 	}
-	if _, err := Open(t.Context(), paths, sampleKey); !errors.Is(err, ErrKeySlotsDamaged) {
+	if _, err := Open(t.Context(), paths, sampleKey, newestVersion); !errors.Is(err, ErrKeySlotsDamaged) {
 		t.Errorf("got %v", err)
 	}
 }
@@ -647,7 +653,7 @@ func TestDatabaseThatCannotBeTrusted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			paths := newJournal(t)
 			changeDatabase(t, paths, change)
-			if _, err := Open(t.Context(), paths, sampleKey); !errors.Is(err, ErrUnreadable) {
+			if _, err := Open(t.Context(), paths, sampleKey, newestVersion); !errors.Is(err, ErrUnreadable) {
 				t.Errorf("got %v", err)
 			}
 		})

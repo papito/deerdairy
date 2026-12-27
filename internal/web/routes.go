@@ -58,6 +58,8 @@ func (s *Server) routes() []route {
 		{"POST /api/unlock", inSession(s.unlock)},
 		{"POST /api/set-aside", inSession(s.setAside)},
 		{"POST /api/switch", inSession(s.switchJournal)},
+		{"POST /api/backups/list", inSession(s.listBackups)},
+		{"POST /api/restore", inSession(s.restoreBackup)},
 		{"POST /api/lock", withLimitedJournal(s.lock)},
 		{"POST /api/quit", inSession(s.quit)},
 
@@ -77,6 +79,11 @@ func (s *Server) routes() []route {
 		{"GET /api/settings", withOpenJournal(s.settings)},
 		{"POST /api/settings", withOpenJournal(s.changeSettings)},
 		{"POST /api/theme", withOpenJournal(s.changeTheme)},
+		{"GET /api/backups", withOpenJournal(s.backups)},
+		{"POST /api/backups/folder", withOpenJournal(s.setBackupFolder)},
+		{"POST /api/backups/make", withOpenJournal(s.makeBackup)},
+		{"GET /api/backups/older", withOpenJournal(s.olderCopies)},
+		{"POST /api/backups/delete-older", withOpenJournal(s.deleteOlderCopies)},
 
 		{"POST /api/entries/save", withOpenJournal(s.saveEntry)},
 		{"POST /api/entries/read", askAboutOne((*journal.Journal).Entry)},
@@ -99,6 +106,9 @@ func (s *Server) routes() []route {
 		{"POST /api/tags/delete", changeOne(s, (*journal.Journal).DeleteTag)},
 		{"POST /api/tags/restore", changeOne(s, (*journal.Journal).RestoreTag)},
 		{"POST /api/tags/delete-for-good", changeOne(s, (*journal.Journal).DeleteTagForGood)},
+
+		{"POST /api/export", withOpenJournal(s.exportJournal)},
+		{"POST /api/repair", withLimitedJournal(s.repair)},
 	}
 }
 
@@ -143,6 +153,7 @@ type damage struct {
 	Items       int  `json:"items,omitzero"`
 	Attachments int  `json:"attachments,omitzero"`
 	Structure   bool `json:"structure,omitzero"`
+	Summary     bool `json:"summary,omitzero"`
 }
 
 func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
@@ -150,30 +161,33 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 		Journal journalState `json:"journal"`
 
 		// These are for an unlocked session.
-		NewPassphraseNeeded bool      `json:"newPassphraseNeeded,omitzero"`
-		LastChange          time.Time `json:"lastChange,omitzero"` // missing if it is unknown
-		Damage              damage    `json:"damage,omitzero"`
+		NewPassphraseNeeded bool                 `json:"newPassphraseNeeded,omitzero"`
+		LastChange          time.Time            `json:"lastChange,omitzero"` // missing if it is unknown
+		Damage              damage               `json:"damage,omitzero"`
+		DamagedItems        journal.DamagedItems `json:"damagedItems,omitzero"`
+		ChosenBackupFolder  string               `json:"chosenBackupFolder,omitzero"`
 
 		// These are for a locked one.
-		Problem string `json:"problem,omitzero"`
-		// NeedsApp is the oldest app version that can open the journal, if this one is too old.
-		NeedsApp string           `json:"needsApp,omitzero"`
-		Settings settings.Problem `json:"settings,omitzero"`
-		SetAside setAside         `json:"setAside,omitzero"`
+		Problem      string           `json:"problem,omitzero"`
+		NeedsApp     string           `json:"needsApp,omitzero"` // see problem
+		Settings     settings.Problem `json:"settings,omitzero"`
+		SetAside     setAside         `json:"setAside,omitzero"`
+		BackupFolder string           `json:"backupFolder,omitzero"`
 	}
 	if handle != nil && handle.Open() {
 		err := handle.Use(r.Context(), func(_ context.Context, j *journal.Journal) error {
-			state.LastChange, state.Damage = j.LastChange(), damage(j.Damage())
+			state.LastChange, state.Damage, state.DamagedItems = j.LastChange(), damage(j.Damage()), j.DamagedItems()
 			return nil
 		})
 		if err == nil {
 			state.Journal, state.NewPassphraseNeeded = openedJournal, s.sessions.usedKey(r) != nil
+			state.ChosenBackupFolder = s.app.Settings().Settings().BackupFolder
 			return send(w, http.StatusOK, state)
 		} else if !errors.Is(err, app.ErrLocked) {
 			return err
 		}
 	}
-	state.Settings = s.app.Settings().Problem()
+	state.Settings, state.BackupFolder = s.app.Settings().Problem(), s.app.BackupFolder()
 	_, err := s.app.InspectJournal(r.Context())
 	switch {
 	case r.Context().Err() != nil:
@@ -184,11 +198,8 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 		state.Journal = noJournal
 	default:
 		slog.Info("the journal cannot be unlocked", "error", err)
-		state.Journal, state.Problem = journalProblem, answerTo(err).Code
-		var newer *securestore.NewerVersionError
-		if errors.As(err, &newer) {
-			state.NeedsApp = newer.OldestApp
-		}
+		answer := answerTo(err)
+		state.Journal, state.Problem, state.NeedsApp = journalProblem, answer.Code, answer.NeedsApp
 	}
 	if names, err := s.app.JournalsAside(); err != nil {
 		slog.Error("cannot look for journals that were set aside", "error", err)

@@ -1,11 +1,15 @@
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { m } from "../src/paraglide/messages.js";
-import { checkScreen, click, editor, entries, expect, expectOpen, expectScreen, goBack, looks, showAll, tagField, test, unlock, unlockWithKey } from "./app.ts";
+import {
+	addEntry, checkScreen, choosePassphrase, click, editor, entries, expect, expectLocked, expectOpen, expectScreen, field, goBack, lock, looks, showAll,
+	storedTexts, tagField, test, unlock, unlockWithKey,
+} from "./app.ts";
 
-const sample = "../docs/format/sample-journal";
+const sample = "../docs/format/sample-journals/1";
 const secrets = JSON.parse(readFileSync(`${sample}/secrets.json`, "utf8"));
 
 /** Returns the sample journal after a change with SQL. Its attachments are missing, which is damage too. */
@@ -21,6 +25,17 @@ function changed(statement: string): Buffer {
 	return content;
 }
 
+function inNewerFormat(): Buffer {
+	const header = Buffer.from('{"formatVersion":2,"oldestAppVersion":"4.1.0"}');
+	const length = Buffer.alloc(8);
+	length.writeBigUInt64BE(BigInt(header.length));
+	const checksum = createHash("sha256").update(length).update(header).digest("hex");
+	return changed(`DROP TABLE keys_a; DROP TABLE keys_b; CREATE TABLE keys_a AS SELECT '${header}' AS header, x'${checksum}' AS checksum;
+		CREATE TABLE keys_b AS SELECT * FROM keys_a`);
+}
+
+const attachments = Object.fromEntries(globSync("*", { cwd: `${sample}/journal/attachments` }).map((name) => [`journal/attachments/${name}`, readFileSync(`${sample}/journal/attachments/${name}`)]));
+
 for (const look of looks) {
 	test.describe(`${look.language}, ${look.theme}`, () => {
 		test.use({
@@ -33,7 +48,8 @@ for (const look of looks) {
 			await unlock(page, secrets.passphrase);
 			await expectOpen(page);
 			for (const text of [
-				m.damage_title(), m.damage_items({ number: 1 }), m.damage_attachments({ number: 3 }), m.damage_structure(), m.damage_read_only(),
+				m.damage_title(), m.damage_entries({ number: 1, month: "December 2026" }), m.damage_attachments({ number: 3 }), m.damage_structure(), m.damage_summary(),
+				m.damage_read_only(),
 				m.open_last_change_unknown(),
 			]) {
 				await expect(page.getByText(text)).toBeVisible();
@@ -62,7 +78,7 @@ for (const look of looks) {
 			await expect(page.locator("dialog")).toHaveCount(0);
 			await click(page, m.deleted_title());
 			await expect(entries(page)).toHaveCount(2);
-			const changes = page.getByRole("button", { name: new RegExp([m.restore(), m.delete_for_good()].map((name) => name.replace(/[[\]]/g, "\\$&")).join("|")) });
+			const changes = page.getByRole("button", { name: new RegExp([m.restore(), m.delete_for_good()].map((name) => name.replace(/[[\]]/g, "\\$&")).join("|")) }).filter({ hasNotText: m.restore_backup() });
 			await expect(changes).toHaveCount(0);
 			await checkScreen(page);
 			await entries(page).getByRole("button", { name: "In Recently deleted" }).click();
@@ -79,7 +95,8 @@ for (const look of looks) {
 			}
 			await page.getByLabel(m.settings_theme()).selectOption(look.theme === "light" ? "dark" : "light");
 			await expect(page.getByText(m.settings_saved(), { exact: true })).toBeVisible();
-			for (const name of [m.passphrase_change(), m.settings_key_replace(), m.settings_key_remove()]) {
+			await expect(page.getByText(m.backups_damage())).toBeVisible();
+			for (const name of [m.backups_now(), m.passphrase_change(), m.settings_key_replace(), m.settings_key_remove()]) {
 				await expect(page.getByRole("button", { name })).toHaveCount(0);
 			}
 			await checkScreen(page);
@@ -97,8 +114,128 @@ for (const look of looks) {
 			await expect(page.getByText(m.damage_passphrase())).toBeVisible();
 			await expect(page.getByRole("button", { name: m.settings() })).toHaveCount(0);
 			await checkScreen(page);
-			await click(page, m.lock());
-			await expectScreen(page, m.locked_title());
+			await click(page, m.damage_drop());
+			await page.getByRole("dialog").getByRole("button", { name: m.damage_drop() }).click();
+			await expectScreen(page, m.new_passphrase_title());
+			await choosePassphrase(page);
+			await click(page, m.passphrase_change());
+			await click(page, m.new_passphrase_keep_key());
+			await expectOpen(page);
+			await expect(page.getByText(m.damage_repaired_title())).toBeVisible();
+			await addEntry(page, "After the repair");
+			await lock(page);
+			await unlock(page);
+			await expectOpen(page);
+			await expect(page.getByText(m.damage_title())).toHaveCount(0);
+		});
+
+		test("continues without the damaged items, and can go back to the copy", async ({ openTab }) => {
+			const page = await openTab();
+			await unlock(page, secrets.passphrase);
+			await expectOpen(page);
+			const texts = await storedTexts(page);
+			await click(page, m.damage_drop());
+			const dialog = page.getByRole("dialog");
+			await expect(dialog).toContainText(m.damage_copy());
+			await checkScreen(page);
+			await dialog.getByRole("button", { name: m.cancel() }).click();
+			await expect(page.getByText(m.damage_title())).toBeVisible();
+			await click(page, m.damage_drop());
+			await dialog.getByRole("button", { name: m.damage_drop() }).click();
+
+			const result = page.getByRole("status").filter({ hasText: m.damage_repaired_title() });
+			await expect(result).toContainText(m.damage_summary());
+			await expect(page.getByText(m.damage_title())).toHaveCount(0);
+			await checkScreen(page);
+			await click(page, m.close());
+			await expect(result).toHaveCount(0);
+			expect(await storedTexts(page)).toEqual(texts);
+			await page.getByRole("button", { name: m.entry_new() }).first().click();
+			await editor(page).fill("After the repair");
+			await expect(page.getByText(m.entry_saved(), { exact: true })).toBeVisible();
+			await lock(page);
+
+			await click(page, m.locked_forgot());
+			await click(page, m.setup_aside());
+			await page.getByRole("button").filter({ hasNotText: m.back() }).click();
+			await expectLocked(page);
+			await unlock(page, secrets.passphrase);
+			await expect(page.getByText(m.damage_title())).toBeVisible();
+			expect(await storedTexts(page)).toEqual(texts);
+		});
+
+		test.describe(() => {
+			test.use({ files: { ...attachments, "journal/journal.db": changed("UPDATE top SET data = x'00'"), "backups/a file": "" } });
+
+			test("leads to the backups if the writer wants to restore one", async ({ openTab }) => {
+				const page = await openTab();
+				await unlock(page, secrets.passphrase);
+				await expectOpen(page);
+				await expect(page.getByRole("button", { name: m.damage_repair() })).toBeVisible();
+				await click(page, m.restore_backup());
+				await expectScreen(page, m.restore_backup());
+				await expect(field(page, m.backups_folder())).toHaveValue(/backups$/);
+				await expect(field(page, m.backups_folder())).toBeFocused();
+				await click(page, m.back());
+				await expectLocked(page);
+				await unlock(page, secrets.passphrase);
+				await expectOpen(page);
+				await lock(page);
+				await expectLocked(page);
+			});
+		});
+
+		test.describe(() => {
+			test.use({ files: { "backups/0123456789abcdef0123456789abcdef/2026-12-25T10-00-00Z.db": changed("UPDATE top SET data = x'00'") } });
+
+			test("asks for a backup folder after a journal that was restored during setup is repaired", async ({ openTab }) => {
+				const page = await openTab();
+				await click(page, m.restore_backup());
+				await click(page, m.restore_show());
+				await page.getByRole("button", { name: m.restore_from({ date: "" }).replace(/\]$/, "") }).click();
+				await field(page, m.restore_passphrase()).fill(secrets.passphrase);
+				await click(page, m.restore());
+				await expectOpen(page);
+				await click(page, m.damage_drop());
+				await page.getByRole("dialog").getByRole("button", { name: m.damage_drop() }).click();
+				await expectScreen(page, m.backups_setup_title());
+				await click(page, m.backups_later());
+				await click(page, m.continue());
+				await expectOpen(page);
+				await expect(page.getByText(m.damage_repaired_title())).toBeVisible();
+			});
+		});
+
+		test.describe(() => {
+			test.use({ files: { "journal/journal.db": changed("UPDATE keys_a SET body = x''; UPDATE keys_b SET body = x''") } });
+
+			test("offers to restore a backup if both key slots are damaged", async ({ openTab }) => {
+				const page = await openTab();
+				await expectScreen(page, m.problem_title());
+				await expect(page.getByText(m.error_key_slots_damaged())).toBeVisible();
+				await click(page, m.restore_backup());
+				await expectScreen(page, m.restore_backup());
+			});
+		});
+
+		test.describe(() => {
+			test.use({ files: { "journal/journal.db": inNewerFormat() } });
+
+			test("says which version of the app the journal needs", async ({ app, openTab }) => {
+				const page = await openTab();
+				await expectScreen(page, m.problem_title());
+				await expect(page.getByText(m.error_newer({ version: "4.1.0" }))).toBeVisible();
+				await checkScreen(page);
+
+				// The content version is known only after unlocking.
+				await app.write("journal/journal.db", readFileSync(`${sample}/journal/journal.db`));
+				await click(page, m.try_again());
+				await page.route("**/api/unlock", (route) => route.fulfill({ status: 409, json: { error: "newer", needsApp: "4.1.0" } }));
+				await unlock(page, secrets.passphrase);
+				await expectScreen(page, m.locked_title());
+				await expect(page.getByRole("alert")).toHaveText(m.error_newer({ version: "4.1.0" }));
+				await checkScreen(page);
+			});
 		});
 
 		test.describe(() => {

@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"time"
 
+	entries "github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
@@ -69,7 +70,7 @@ var (
 	postcard = newFile(securestore.ID{0x00, 15: 0x02}, "a postcard", "Grüße vom See 🏞.txt", "text/plain; charset=utf-8", false, []byte("Wish you were here.\n"))
 
 	olderCopy = contents{
-		ContentVersion: 1,
+		ContentVersion: entries.ContentVersion.Number,
 		LastChange:     time.Date(2026, 12, 24, 21, 15, 0, 0, time.FixedZone("", -5*60*60)),
 		Records: []record{
 			firstDay,
@@ -83,7 +84,7 @@ var (
 	}
 
 	journal = contents{
-		ContentVersion: 1,
+		ContentVersion: entries.ContentVersion.Number,
 		LastChange:     time.Date(2026, 12, 25, 8, 30, 0, 500_000_000, time.FixedZone("", 60*60)),
 		Records: []record{
 			firstDay,
@@ -95,7 +96,9 @@ var (
 			{securestore.ID{0x7f, 1}, "2026-12-24", jsontext.Value(`{"kind":"entry","date":"2026-12-24","created":"2026-12-24T21:10:00-05:00","text":"Continued, and finished.","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":["a0010000000000000000000000000000","a0020000000000000000000000000000"],"attachments":[],"edited":"2026-12-25T08:20:00+01:00"}`)},
 			{securestore.ID{0x7f, 2}, "2026-12-25", jsontext.Value(`{"kind":"entry","date":"2026-12-25","created":"2026-12-25T08:28:00+01:00","text":"In Recently deleted","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-25T08:29:00+01:00","deleted":"2026-12-25T07:30:00Z"}`)},
 			{securestore.ID{0x7f, 3}, "2026-12-24", jsontext.Value(`{"kind":"entry","date":"2026-12-24","created":"2026-12-25T08:26:00+01:00","text":"","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":["a0020000000000000000000000000000"],"attachments":[],"edited":"2026-12-25T08:26:00+01:00","deleted":"2026-12-25T07:29:30Z","deletedWithTag":true}`)},
+			{securestore.ID{0x7f, 4}, "2026-12-25", jsontext.Value(`{"kind":"entry","date":"2026-12-25","created":"2026-12-25T08:27:00+01:00","text":"Kept from another tab","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":[],"attachments":[],"edited":"2026-12-25T08:27:00+01:00","writerNotTold":true}`)},
 			{securestore.ID{0x90, 3}, "settings", jsontext.Value(`{"kind":"settings","lockAfterMinutes":30,"interfaceFont":"automatic","writingFont":"serif","interfaceTextSize":"normal","writingTextSize":"large","firstDayOfWeek":"sunday","spellChecker":false,"shortcuts":true}`)},
+			{securestore.ID{0x90, 4}, "last backup", jsontext.Value(`{"kind":"last backup","made":"2026-12-25T07:28:00Z"}`)},
 			{securestore.ID{0xa0, 1}, "tag", jsontext.Value(`{"kind":"tag","name":"Größe & 日記","color":"teal","emoji":"👩‍👩‍👧"}`)},
 			{securestore.ID{0xa0, 2}, "tag", jsontext.Value(`{"kind":"tag","name":"Commute","deleted":"2026-12-25T07:29:30Z"}`)},
 			{securestore.ID(bytes.Repeat([]byte{0xff}, 16)), "2026-12-25", jsontext.Value(`"Only a text"`)},

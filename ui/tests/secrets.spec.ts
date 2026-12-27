@@ -3,7 +3,7 @@ import type { Page, Route } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
 	type App, ask, checkScreen, choosePassphrase, click, createJournal, createJournalWithKey, expect, expectError, expectGone, expectLocked, expectOpen,
-	expectScreen, field, looks, openAddress, passphrase, setVisibility, shownKey, test, typeGroup, unlock, unlockWithKey,
+	expectScreen, field, looks, openAddress, passphrase, recordRequests, setVisibility, shownKey, test, typeGroup, unlock, unlockWithKey,
 } from "./app.ts";
 
 const newPassphrase = "nine loud herons leave the lake";
@@ -14,6 +14,16 @@ async function openSettings(page: Page) {
 	await click(page, m.settings());
 	await expectScreen(page, m.settings());
 	await expect(lockTime(page)).toBeVisible();
+}
+
+async function deleteOlder(page: Page) {
+	const dialog = page.getByRole("dialog");
+	await click(page, m.older_delete());
+	await expect(dialog).toContainText(m.older_text());
+	await dialog.getByRole("button", { name: m.older_delete() }).click();
+	await expect(dialog).toContainText(m.older_done_text());
+	await dialog.getByRole("button", { name: m.close() }).click();
+	await expect(dialog).toHaveCount(0);
 }
 
 const lockTime = (page: Page) => page.getByLabel(m.settings_lock());
@@ -57,6 +67,7 @@ for (const look of looks) {
 			await expectScreen(page, m.passphrase_changed_title());
 			await expect(page.getByText(m.passphrase_changed_text())).toBeVisible();
 			await checkScreen(page);
+			await deleteOlder(page);
 			await click(page, m.settings_key_replace());
 			const newKey = await shownKey(page);
 			await click(page, m.continue());
@@ -66,6 +77,7 @@ for (const look of looks) {
 			await click(page, m.settings_key_replace());
 			await expectScreen(page, m.key_made_title());
 			await checkScreen(page);
+			await deleteOlder(page);
 			await click(page, m.done());
 			await expectOpen(page);
 
@@ -103,6 +115,7 @@ for (const look of looks) {
 			await click(page, m.settings_key_make());
 			await expectScreen(page, m.key_made_title());
 			await expect(page.getByText(m.key_made_text())).toBeVisible();
+			await expect(page.getByRole("button", { name: m.older_delete() })).toHaveCount(0); // the new key opens none of them
 			await click(page, m.done());
 			await expect(page.getByText(m.settings_key_exists())).toBeVisible();
 			await checkScreen(page);
@@ -129,6 +142,7 @@ for (const look of looks) {
 			await click(page, m.passphrase_change());
 			await expectScreen(page, m.passphrase_changed_title());
 			await expect(page.getByText(m.passphrase_changed_text())).toBeVisible();
+			await deleteOlder(page);
 			await click(page, m.done());
 
 			await click(page, m.settings_key_remove());
@@ -138,6 +152,7 @@ for (const look of looks) {
 			await click(page, m.settings_key_remove());
 			await expectScreen(page, m.key_removed_title());
 			await expect(page.getByText(m.key_removed_text())).toBeVisible();
+			await deleteOlder(page);
 			await click(page, m.done());
 			await expect(page.getByText(m.settings_key_missing())).toBeVisible();
 
@@ -221,6 +236,7 @@ for (const look of looks) {
 			await click(page, m.continue());
 			await click(page, m.key_skip());
 			await click(page, m.key_skip_confirm());
+			await click(page, m.backups_later());
 			await click(page, m.continue());
 			await expectOpen(page);
 			await click(page, m.lock());
@@ -342,7 +358,9 @@ for (const [name, path, button, notice, fill] of [
 			await lockElsewhere(page);
 			await route.abort();
 		});
+		const lost = page.waitForEvent("requestfailed", (request) => request.url().endsWith(path));
 		await click(page, button());
+		await lost; // during a slow backup, the page can find out about locking before this
 		await expect(status(page, notice())).toBeVisible();
 		await expectLocked(page);
 	});
@@ -401,6 +419,20 @@ test("a writer who has taken a new recovery key is told that it will never work 
 	await expect(useless(page)).toBeVisible();
 });
 
+test("locking the journal closes the question about older backups", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	await openSettings(page);
+	await click(page, m.older_delete());
+	await expect(page.getByRole("dialog")).toContainText(m.older_text());
+	await lockElsewhere(page);
+	await expectLocked(page);
+	await expect(page.locator("dialog")).toHaveCount(0);
+	await unlock(page);
+	await expectOpen(page);
+	await expect(page.locator("dialog")).toHaveCount(0);
+});
+
 test("a new recovery key that was added just before the journal was locked is not called useless", async ({ openTab }) => {
 	const page = await openTab();
 	await createJournalWithKey(page);
@@ -433,6 +465,39 @@ test("a writer who has taken a recovery key during setup is told that it will ne
 	await click(page, m.continue());
 	await app.crash();
 	await expectGone(page);
+	await expect(useless(page)).toBeVisible();
+});
+
+async function fillSetup(page: Page) {
+	await choosePassphrase(page);
+	await click(page, m.continue());
+	const key = await shownKey(page);
+	await click(page, m.continue());
+	await typeGroup(page, key);
+}
+
+test("a recovery key is not called useless if the app ends while it creates the journal", async ({ openTab, app }) => {
+	const page = await openTab();
+	await fillSetup(page);
+	await page.route("**/api/journal", async (route) => {
+		await letAppAnswer(route);
+		await app.crash();
+		await route.abort();
+	});
+	await click(page, m.setup_create());
+	await expectGone(page);
+	await expect(status(page, m.notice_key_unsure())).toBeVisible();
+});
+
+test("a writer is told that the recovery key will never work if another tab has created the journal", async ({ openTab }) => {
+	const page = await openTab();
+	const other = await openTab();
+	await expectScreen(other, m.setup_title());
+	await fillSetup(page);
+	await createJournal(other);
+	await page.bringToFront();
+	await click(page, m.setup_create());
+	await expectLocked(page);
 	await expect(useless(page)).toBeVisible();
 });
 
@@ -527,6 +592,71 @@ test("a page that is not certain about a change stays so when a second try is re
 	await expect(status(page, m.notice_key_unsure())).toBeVisible();
 	await expectLocked(page);
 });
+
+test("a page that is not certain about a change is certain again after a change that succeeds", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournalWithKey(page);
+	await fillKeyChange(page);
+	await page.route("**/api/recovery-key", (route) => route.abort(), { times: 1 });
+	await click(page, m.settings_key_replace());
+	await expect(page.getByText(m.notice_key_unsure())).toBeVisible();
+	await click(page, m.settings_key_replace());
+	await expectScreen(page, m.key_made_title());
+	await click(page, m.done());
+	await click(page, m.back());
+
+	await fillKeyChange(page);
+	await page.route("**/api/recovery-key", async (route) => {
+		await lockElsewhere(page);
+		await expectLocked(page);
+		await route.fulfill({ status: 401, json: { error: "locked" } });
+	});
+	await click(page, m.settings_key_replace());
+	await expect(useless(page)).toBeVisible();
+	await expectLocked(page);
+});
+
+for (const [name, path, lastCheck, button, notice, fill] of [
+	["passphrase", "/api/passphrase", "/api/passphrase/check", m.passphrase_change, m.notice_passphrase_kept, fillPassphraseChange],
+	["recovery key", "/api/recovery-key", "/api/recovery-key/read", m.settings_key_replace, m.notice_key_useless, fillKeyChange],
+] as const) {
+	test(`a page that loses the app before it sends a new ${name} says that nothing was changed`, async ({ openTab }) => {
+		const page = await openTab();
+		await createJournalWithKey(page);
+		await fill(page);
+		const changes = recordRequests(page, path);
+		await page.route(`**${lastCheck}`, async (route) => {
+			const response = await letAppAnswer(route);
+			const contact = page.waitForResponse("**/api/contact");
+			await setVisibility(page, "hidden"); // so that the page asks for the proof again before it sends anything
+			await (await contact).finished();
+			await page.route("**/api/contact", (route) => route.fulfill({ json: { proof: "unknown" } }));
+			await route.fulfill({ response });
+		});
+		await click(page, button());
+		await expectGone(page);
+		await expect(status(page, notice())).toBeVisible();
+		expect(changes).toEqual([]);
+	});
+
+	test(`a page that finds the journal locked before it sends a new ${name} says that nothing was changed`, async ({ openTab }) => {
+		const page = await openTab();
+		await createJournalWithKey(page);
+		await fill(page);
+		await page.route(`**${lastCheck}`, async (route) => {
+			const response = await letAppAnswer(route);
+			await lockElsewhere(page);
+			await expectLocked(page);
+			await route.fulfill({ response });
+		});
+		const refused = page.waitForResponse(`**${path}`);
+		await click(page, button());
+		expect((await refused).status()).toBe(401);
+		await page.waitForTimeout(300); // a wrong notice would replace the right one
+		await expect(status(page, notice())).toBeVisible();
+		await expectLocked(page);
+	});
+}
 
 test("a change that the browser sends twice is not reported as refused", async ({ app, context }) => {
 	const address = new URL(await app.nextAddress());

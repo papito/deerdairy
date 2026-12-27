@@ -3,11 +3,16 @@ package web
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
 	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -26,6 +31,7 @@ const (
 // Making a key from a passphrase is slow, so tests that are not about passphrases unlock with this recovery key.
 var recoveryKey = securestore.NewRecoveryKey()
 
+// createJournal also waits for the first backup, so that it does not disturb what the tests do.
 func (s *server) createJournal() *app.Handle {
 	s.t.Helper()
 	passphrase, err := journal.ChoosePassphrase("a quiet passphrase")
@@ -34,6 +40,9 @@ func (s *server) createJournal() *app.Handle {
 	}
 	handle, err := s.app.CreateJournal(s.t.Context(), passphrase, &recoveryKey)
 	if err != nil {
+		s.t.Fatal(err)
+	}
+	if _, err := handle.Backups(s.t.Context()); err != nil {
 		s.t.Fatal(err)
 	}
 	return handle
@@ -55,10 +64,12 @@ func (s *server) expect(method, path string, secret secret, body string, wantSta
 	}
 }
 
-const (
-	unauthorized = `{"error":"unauthorized"}`
-	stateLocked  = `{"journal":"locked"}`
-)
+const unauthorized = `{"error":"unauthorized"}`
+
+// stateLocked is what a locked session is told about a journal that has a backup in the data folder.
+func (s *server) stateLocked() string {
+	return fmt.Sprintf(`{"journal":"locked","backupFolder":%q}`, filepath.Join(s.folder, "backups"))
+}
 
 // expectOpen makes sure that this secret belongs to an open journal that has no damage.
 func (s *server) expectOpen(secret secret) {
@@ -67,6 +78,49 @@ func (s *server) expectOpen(secret secret) {
 	if !regexp.MustCompile(`^{"journal":"open","lastChange":"[^"]+"}$`).MatchString(got) || status != http.StatusOK {
 		s.t.Errorf("status %d, %s", status, got)
 	}
+}
+
+func TestJournalFromANewerVersionIsExplained(t *testing.T) {
+	s := newServer(t, nil)
+	folder := filepath.Join(s.folder, "journal")
+	database := filepath.Join(folder, "journal.db")
+	content := func() string {
+		t.Helper()
+		found, err := os.ReadFile(database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(found)
+	}
+	passphrase, err := securestore.NewPassphrase("a quiet passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := securestore.ContentVersion{Number: journal.ContentVersion.Number + 1, OldestApp: "4.1.0"}
+	store, err := securestore.Create(t.Context(), securestore.Paths{Database: database, Attachments: filepath.Join(folder, "attachments")}, passphrase, nil, newer, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := content()
+	first := s.startSession()
+	s.expect("POST", "/api/unlock", first, wrongPassphrase, 403, `{"error":"wrong_passphrase"}`)
+	s.expect("POST", "/api/unlock", first, rightPassphrase, 409, `{"error":"newer","needsApp":"4.1.0"}`)
+	s.expect("GET", "/api/state", first, "", 200, `{"journal":"locked"}`)
+	if content() != before {
+		t.Error("the journal was changed")
+	}
+
+	header := `{"formatVersion":2,"oldestAppVersion":"4.1.0"}`
+	checksum := sha256.Sum256(append(binary.BigEndian.AppendUint64(nil, uint64(len(header))), header...))
+	changeDatabase(t, s.folder, func(db *sql.DB) error {
+		_, err := db.Exec(`DROP TABLE keys_a; DROP TABLE keys_b; CREATE TABLE keys_a AS SELECT ? AS header, ? AS checksum;
+			CREATE TABLE keys_b AS SELECT * FROM keys_a`, header, checksum[:])
+		return err
+	})
+	s.expect("GET", "/api/state", first, "", 200, `{"journal":"problem","problem":"newer","needsApp":"4.1.0"}`)
 }
 
 // stream is an answer with events. The page stays visible until it is closed.
@@ -140,11 +194,12 @@ func TestLifeOfAJournal(t *testing.T) {
 	s.expect("GET", "/api/state", first, "", 200, `{"journal":"none"}`)
 	s.expect("POST", "/api/unlock", first, rightPassphrase, 404, `{"error":"not_found"}`)
 	second := s.getSecret("/api/journal", first, rightPassphrase)
+	s.backups(second) // waits for the first backup
 	s.expect("POST", "/api/journal", first, wrongPassphrase, 409, `{"error":"journal_exists"}`)
 
 	for range 2 {
 		s.expectOpen(second)
-		s.expect("GET", "/api/state", first, "", 200, stateLocked)
+		s.expect("GET", "/api/state", first, "", 200, s.stateLocked())
 		s.expect("POST", "/api/activity", second, "", 204, "")
 		s.expect("POST", "/api/activity", first, "", 401, `{"error":"locked"}`)
 		s.expect("POST", "/api/lock", first, "", 401, `{"error":"locked"}`)
@@ -162,7 +217,7 @@ func TestLifeOfAJournal(t *testing.T) {
 			s.expect("POST", "/api/contact", secret, newPage(), 401, unauthorized)
 			s.expect("POST", "/api/events", secret, newPage(), 401, unauthorized)
 		}
-		s.expect("GET", "/api/state", first, "", 200, stateLocked)
+		s.expect("GET", "/api/state", first, "", 200, s.stateLocked())
 		s.expect("POST", "/api/journal", first, wrongPassphrase, 409, `{"error":"journal_exists"}`)
 		second = s.getSecret("/api/unlock", first, rightPassphrase)
 	}
@@ -239,8 +294,8 @@ func TestLockingInOneTabReachesTheOthersRightAway(t *testing.T) {
 		if got := page.next(t); got != `{"event":"lock"}` {
 			t.Errorf("got %q", got)
 		}
-		s.expect("GET", "/api/state", first, "", 200, stateLocked)
-		s.expect("GET", "/api/state", tab, "", 200, stateLocked)
+		s.expect("GET", "/api/state", first, "", 200, s.stateLocked())
+		s.expect("GET", "/api/state", tab, "", 200, s.stateLocked())
 		page.close()
 	}
 	if took := <-answered; took > 1500*time.Millisecond {
@@ -272,7 +327,7 @@ func TestFirstRequestAfterASleepFindsTheJournalLocked(t *testing.T) {
 	s.mu.Lock()
 	s.slept = 8 * time.Hour
 	s.mu.Unlock()
-	s.expect("GET", "/api/state", tab, "", 200, stateLocked)
+	s.expect("GET", "/api/state", tab, "", 200, s.stateLocked())
 	if got := page.next(t); got != `{"event":"lock"}` {
 		t.Errorf("got %q", got)
 	}

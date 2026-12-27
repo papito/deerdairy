@@ -44,11 +44,6 @@
 	});
 
 	$effect(() => {
-		writing.confirmTag = confirm;
-		return () => (writing.confirmTag = undefined);
-	});
-
-	$effect(() => {
 		if (started) input?.focus();
 	});
 
@@ -56,7 +51,7 @@
 	export const current = () => (isLeft() || isDismissed ? "" : typed);
 
 	/** Adds the highlighted choice or what is typed, unless it is unfinished or was just refused. */
-	function confirm() {
+	export function confirm() {
 		if (!editable || isComposing || isDismissed || !typed.trim() || typed.trim() === failure?.name) return;
 		add(active < 0 ? same : found[active]);
 	}

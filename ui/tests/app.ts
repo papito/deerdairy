@@ -163,6 +163,7 @@ export async function createJournal(page: Page) {
 	await click(page, m.continue());
 	await click(page, m.key_skip());
 	await click(page, m.key_skip_confirm());
+	await click(page, m.backups_later());
 	await click(page, m.continue());
 	await expectOpen(page);
 }
@@ -175,6 +176,7 @@ export async function createJournalWithKey(page: Page): Promise<string> {
 	await click(page, m.continue());
 	await typeGroup(page, key);
 	await click(page, m.setup_create());
+	await click(page, m.backups_later());
 	await click(page, m.continue());
 	await expectOpen(page);
 	return key;
@@ -435,6 +437,17 @@ function findProblems(): string[] {
 		}
 	}
 	return problems;
+}
+
+/** The next save reaches the server only when the test lets it. */
+export async function holdNextSave(page: Page) {
+	const [started, released] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+	await page.route("**/api/entries/save", async (route) => {
+		started.resolve();
+		await released.promise;
+		await route.continue();
+	}, { times: 1 });
+	return { started: started.promise, release: released.resolve };
 }
 
 export { expect };

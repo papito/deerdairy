@@ -43,11 +43,11 @@ func (s *Store) CheckSecret(ctx context.Context, secret Secret) error {
 		return s.explain(err)
 	}
 	unlocked, failure := slots.unlock(secret.unlocker())
+	master := s.current().master
 	if err := s.stopped(ctx); err != nil {
 		return err
 	}
-	keyID := s.current().keyID
-	if slices.ContainsFunc(unlocked, func(found opened) bool { return found.keyID == keyID }) {
+	if slices.ContainsFunc(unlocked, func(found opened) bool { return found.master.value() == master.value() }) {
 		return nil
 	}
 	return failure
@@ -108,10 +108,6 @@ func (s *Store) slotOfIntactJournal() (keySlot, error) {
 // changeMasterKey encrypts everything with a new master key. Records keep their versions, because their content stays
 // the same.
 func (tx *Tx) changeMasterKey(settings argon2Settings, passphraseKey key, public publicKey) error {
-	record, older, err := tx.reader().olderKeys(tx.ctx)
-	if err != nil {
-		return tx.fail(err)
-	}
 	// These are only records of replaceable files, because other damage stops every save. They cannot be decrypted, but
 	// their files can be made again.
 	for id := range tx.summary.damaged {
@@ -147,11 +143,10 @@ func (tx *Tx) changeMasterKey(settings argon2Settings, passphraseKey key, public
 		return tx.fail(err)
 	}
 	atStep()
-	older = append(older, tx.master)
 	next.summary = tx.summary
 	next.summary.KeySlots = slot.checksum()
-	tx.opened = next
-	return tx.putOlderKeys(record, older)
+	tx.opened, tx.changed = next, true
+	return nil
 }
 
 // encryptGroup moves the records of a group to the new table and encrypts them with another key.

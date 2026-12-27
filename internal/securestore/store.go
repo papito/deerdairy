@@ -6,9 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"io/fs"
 	"iter"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -65,7 +67,6 @@ type opened struct {
 	slot       keySlot
 	body       keySlotBody
 	master     key
-	keyID      ID // of the master key
 	recordKey  key
 	summaryKey key
 	summary    *summary
@@ -91,7 +92,7 @@ func Create(ctx context.Context, paths Paths, passphrase Passphrase, recoveryKey
 		return nil, err
 	}
 	slog.Info("created a journal")
-	return load(ctx, paths, false, func(keySlot) (key, error) { return master, nil })
+	return load(ctx, paths, false, version, func(keySlot) (key, error) { return master, nil })
 }
 
 func create(ctx context.Context, paths Paths, slot keySlot, summaryKey key, now time.Time) (err error) {
@@ -148,10 +149,14 @@ func create(ctx context.Context, paths Paths, slot keySlot, summaryKey key, now 
 //
 // It returns ErrUnreadable only if SQLite cannot even read which tables the database has. If any other part of the
 // database is broken, it opens with what can still be read, and Damage lists PartDatabase.
-func Open(ctx context.Context, paths Paths, secret Secret) (*Store, error) {
-	s, err := load(ctx, paths, false, secret.unlocker())
+//
+// The content version is the newest that the caller understands. If the journal has a newer one, Open changes nothing and returns
+// a NewerVersionError.
+func Open(ctx context.Context, paths Paths, secret Secret, version ContentVersion) (*Store, error) {
+	s, err := load(ctx, paths, false, version, secret.unlocker())
 	if err == nil {
 		removeTemporaryFiles(paths.Attachments)
+		removeTemporaryFiles(filepath.Dir(paths.Database))
 		removeNewFile(paths.Database)
 	}
 	return s, err
@@ -159,8 +164,8 @@ func Open(ctx context.Context, paths Paths, secret Secret) (*Store, error) {
 
 // OpenCopy opens a copy of a journal, such as a backup, only for reading. It checks the copy like Open does, but changes
 // nothing on the disk. Everything that would change the copy returns ErrReadOnly, even Repair.
-func OpenCopy(ctx context.Context, paths Paths, secret CopySecret) (*Store, error) {
-	return load(ctx, paths, true, secret.unlocker())
+func OpenCopy(ctx context.Context, paths Paths, secret CopySecret, version ContentVersion) (*Store, error) {
+	return load(ctx, paths, true, version, secret.unlocker())
 }
 
 // Header is what a journal says about itself without its passphrase or recovery key.
@@ -183,7 +188,7 @@ func Inspect(paths Paths) (_ Header, err error) {
 	return Header{slots.first().parsed.Journal}, nil
 }
 
-func load(ctx context.Context, paths Paths, readOnly bool, unlock func(keySlot) (key, error)) (opened *Store, err error) {
+func load(ctx context.Context, paths Paths, readOnly bool, version ContentVersion, unlock func(keySlot) (key, error)) (opened *Store, err error) {
 	start, event := time.Now(), "opened the journal"
 	defer func() { err = explain(paths.Database, readOnly, err) }()
 	open := openDatabase
@@ -200,7 +205,7 @@ func load(ctx context.Context, paths Paths, readOnly bool, unlock func(keySlot) 
 			_ = s.db.Close()
 		}
 	}()
-	onlyKeySlot, err := s.read(ctx, unlock)
+	onlyKeySlot, err := s.read(ctx, version, unlock)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +226,7 @@ func load(ctx context.Context, paths Paths, readOnly bool, unlock func(keySlot) 
 }
 
 // read reports whether the only damage is one key slot, and the other one is known to be current.
-func (s *Store) read(ctx context.Context, unlock func(keySlot) (key, error)) (onlyKeySlot bool, err error) {
+func (s *Store) read(ctx context.Context, version ContentVersion, unlock func(keySlot) (key, error)) (onlyKeySlot bool, err error) {
 	// One transaction shows the journal as it is at one moment, even if another program is saving.
 	tx, err := begin(ctx, s.db, true)
 	if err != nil {
@@ -258,6 +263,9 @@ func (s *Store) read(ctx context.Context, unlock func(keySlot) (key, error)) (on
 	}
 	if s.summary == nil {
 		return false, failure
+	}
+	if s.body.Number > version.Number {
+		return false, &NewerVersionError{s.body.OldestApp}
 	}
 	if s.broken != nil {
 		s.summary.report(PartDatabase, s.broken.problem())
@@ -412,12 +420,87 @@ func (s *Store) ContentVersion() ContentVersion { return s.current().body.Conten
 // LastChange is when the writer last changed something. It is zero if that is unknown because of damage.
 func (s *Store) LastChange() time.Time { return s.current().summary.LastChange }
 
+// CopyTo writes a copy of the database to a new file. It never replaces a file, and leaves none if it fails. It returns
+// ErrDamaged while the journal is damaged. The disk of the journal needs space for a second database meanwhile. The journal can be
+// used and closed while the new file is written, however slow its disk is.
+//
+// The returned secret opens this copy, even if the passphrase or recovery key has been changed meanwhile.
+func (s *Store) CopyTo(ctx context.Context, path string) (CopySecret, error) {
+	database := filepath.Join(filepath.Dir(s.path), NewID().String())
+	defer removeNewFile(database)
+	master, err := s.copyDatabase(ctx, database+temporarySuffix)
+	if err != nil {
+		return nil, err
+	}
+	return master, ExplainFileError(copyFile(ctx, database+temporarySuffix, path))
+}
+
+func (s *Store) copyDatabase(ctx context.Context, path string) (master key, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkIntact(); err != nil {
+		return key{}, err
+	}
+	return s.master, s.explain(s.vacuumInto(ctx, path))
+}
+
+func (s *Store) vacuumInto(ctx context.Context, path string) error {
+	if err := createEmpty(path); err != nil {
+		return err
+	}
+	atStep()
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+		return err
+	}
+	atStep()
+	return nil
+}
+
+func copyFile(ctx context.Context, from, to string) error {
+	source, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	return writeNew(ctx, to, source)
+}
+
+func writeNew(ctx context.Context, path string, content io.Reader) error {
+	target, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	atStep()
+	_, err = io.Copy(target, contextReader{ctx, content})
+	if err == nil {
+		err = target.Sync()
+	}
+	if err = errors.Join(err, target.Close()); err != nil {
+		removeFile(path)
+		return err
+	}
+	atStep()
+	return nil
+}
+
+type contextReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r contextReader) Read(into []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(into)
+}
+
 // Close closes the journal and forgets its keys. It waits for running calls, except those that read, write or
 // check the content of files. These fail with ErrClosed at the next piece. Each FileReader still has to be closed.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed.Store(true)
-	s.opened, s.unsure = opened{slot: s.slot, body: s.body, keyID: s.keyID, summary: &summary{}}, nil
+	s.opened, s.unsure = opened{slot: s.slot, body: s.body, summary: &summary{}}, nil
 	return s.explain(s.db.Close())
 }

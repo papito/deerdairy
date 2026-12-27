@@ -509,13 +509,18 @@ func TestOnlyUnusedFilesOfTheStoreAreRemoved(t *testing.T) {
 		}
 	}
 	check("before", used, unused, temporary, foreign)
+	unfinishedCopy := filepath.Join(filepath.Dir(paths.Database), NewID().String()+temporarySuffix)
+	if err := errors.Join(os.WriteFile(unfinishedCopy, nil, 0o600), os.WriteFile(unfinishedCopy+"-journal", nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
 
-	if _, err := Open(t.Context(), paths, NewRecoveryKey()); !errors.Is(err, ErrWrongSecret) {
+	if _, err := Open(t.Context(), paths, NewRecoveryKey(), newestVersion); !errors.Is(err, ErrWrongSecret) {
 		t.Fatal(err)
 	}
 	check("after a wrong secret", used, unused, temporary, foreign)
 	store = openJournal(t, paths, sampleKey)
 	check("after opening", used, unused, foreign)
+	checkFolder(t, paths)
 	waiting := writeNewFile(t, store, NewID(), nil)
 	names := []string{waiting.value().stored.File.String()}
 	if err := store.RemoveUnusedFiles(t.Context()); err != nil {

@@ -3,6 +3,7 @@ package leaktest
 import (
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/web"
 )
 
@@ -112,12 +114,24 @@ func useServer(t *testing.T, folder string) {
 	post("/api/settings", second, `{"writingFont":"`+recognizable+`"}`, http.StatusBadRequest)
 	post("/api/theme", second, `{"theme":"dark"}`, http.StatusNoContent)
 	post("/api/theme", second, `{"theme":"`+recognizable+`"}`, http.StatusBadRequest)
+	drive := filepath.Join(folder, "chosen drive")
+	must(os.Mkdir(drive, 0o700))
+	for path, want := range map[string]int{recognizable: http.StatusBadRequest, filepath.Join(drive, recognizable): http.StatusConflict, drive: http.StatusNoContent} {
+		post("/api/backups/folder", second, fmt.Sprintf(`{"folder":%q}`, path), want)
+	}
+	post("/api/backups/make", second, "", http.StatusNoContent)
+	must(disk.MoveFolder(drive, drive+"-unplugged"))
+	post("/api/backups/make", second, "", http.StatusConflict)
+	if status, answer := send("GET", "/api/backups", second, "same-origin", jsonType, ""); status != http.StatusOK {
+		t.Errorf("status %d, %s", status, answer)
+	}
 	post("/api/recovery-key/check", second, firstKey, http.StatusNoContent)
 	post("/api/recovery-key/check", second, secondKey, http.StatusForbidden)
 	post("/api/recovery-key", second, `{"passphrase":"the quiet `+recognizable+`","recoveryKey":"`+secondRecoveryKey+`"}`, http.StatusNoContent)
 	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"`+recognizable+`"}`, http.StatusBadRequest)
 	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"another `+recognizable+`"}`, http.StatusNoContent)
-	useEntries(t, func(method, path, body string, want int) string {
+	must(os.Mkdir(filepath.Join(folder, exportsFolder), 0o700))
+	useEntries(t, filepath.Join(folder, exportsFolder), func(method, path, body string, want int) string {
 		t.Helper()
 		status, answer := send(method, path, second, "same-origin", jsonType, body)
 		if status != want {
@@ -135,13 +149,50 @@ func useServer(t *testing.T, folder string) {
 	post("/api/passphrase", newest(), `{"newPassphrase":"the quiet `+recognizable+`"}`, http.StatusNoContent)
 	post("/api/recovery-key/remove", newest(), passphrase, http.StatusNoContent)
 	post("/api/lock", newest(), "", http.StatusNoContent)
+	defer func(before func(from, to string) error) { moveFolder = before }(moveFolder)
+	move := moveFolder
+	moveFolder = func(from, to string) error {
+		defer awaitSearch(t, folder)
+		return move(from, to)
+	}
 	post("/api/set-aside", first, "", http.StatusNoContent)
 	aside, err := a.JournalsAside()
 	must(err)
 	post("/api/journal", first, `{"passphrase":"a new `+recognizable+`"}`, http.StatusOK)
 	post("/api/lock", newest(), "", http.StatusNoContent)
 	post("/api/switch", first, `{"name":"`+aside[0]+`"}`, http.StatusNoContent)
+
+	for path, want := range map[string]int{recognizable: http.StatusBadRequest, filepath.Join(drive, recognizable): http.StatusConflict} {
+		post("/api/backups/list", first, fmt.Sprintf(`{"folder":%q}`, path), want)
+	}
+	inFolder := fmt.Sprintf(`{"folder":%q`, filepath.Join(data, "backups"))
+	_, listed := send("POST", "/api/backups/list", first, "same-origin", jsonType, inFolder+"}")
+	backups := regexp.MustCompile(`"journal":"[0-9a-f]+","made":"[^"]+"`).FindAllString(listed, -1)
+	if backups == nil {
+		t.Fatalf("listed %s", listed)
+	}
+	chosen := inFolder + "," + backups[len(backups)-1] + ","
+	post("/api/restore", first, inFolder+`,"journal":"`+recognizable+`","made":"`+recognizable+`",`+passphrase[1:], http.StatusBadRequest)
+	post("/api/restore", first, chosen+wrong[1:], http.StatusForbidden)
+	backupStep = func() { awaitSearch(t, folder) }
+	post("/api/restore", first, chosen+passphrase[1:], http.StatusOK)
+	backupStep = func() {}
+	post("/api/lock", newest(), "", http.StatusNoContent)
+	overwrite(t, filepath.Join(data, "journal", "journal.db"), make([]byte, 4096), func(int64) int64 { return 4 * 32768 }) // the first page of the groups
 	post("/api/unlock", first, passphrase, http.StatusOK)
+	storeStep = func() { awaitSearch(t, folder) }
+	post("/api/repair", newest(), "", http.StatusNoContent)
+	storeStep = func() {}
+
+	post("/api/backups/delete-older", newest(), "", http.StatusConflict) // the drive is not connected
+	post("/api/backups/folder", newest(), `{"folder":""}`, http.StatusNoContent)
+	status, older := send("GET", "/api/backups/older", newest(), "same-origin", jsonType, "")
+	if !regexp.MustCompile(`"backups":[1-9]\d*,"setAside":[1-9]`).MatchString(older) {
+		t.Errorf("older copies: status %d, %s", status, older)
+	}
+	backupStep = func() { awaitSearch(t, folder) }
+	post("/api/backups/delete-older", newest(), "", http.StatusNoContent)
+	backupStep = func() {}
 
 	for _, secret := range []string{first, newest(), launchToken, recognizable} {
 		for _, site := range []string{"same-origin", "cross-site", recognizable} {
@@ -156,15 +207,16 @@ func useServer(t *testing.T, folder string) {
 	}
 	awaitSearch(t, folder)
 
-	// Tokens, secrets and suggestions are random, so the search for recognizable text does not find them.
-	random := regexp.MustCompile(strings.Join(secrets, "|")) // none has special characters
+	// The search for recognizable text does not find these: tokens, secrets and suggestions are random, and settings.json may have the
+	// path of the backup folder.
+	unwanted := regexp.MustCompile(strings.Join(append(secrets, filepath.Base(drive)), "|")) // none has special characters
 	must(filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
 		content, err := os.ReadFile(path)
-		if found := random.Find(content); found != nil && path != filepath.Join(data, "running") {
-			t.Errorf("a token or secret is in %s", path)
+		if found := unwanted.Find(content); found != nil && path != filepath.Join(data, "running") {
+			t.Errorf("a token, a secret or the path of the backup folder is in %s", path)
 		}
 		return err
 	}))
@@ -172,8 +224,11 @@ func useServer(t *testing.T, folder string) {
 	must(errors.Join(<-ended, claim.Close()))
 }
 
-// useEntries uses every route for entries and tags.
-func useEntries(t *testing.T, send func(method, path, body string, want int) string) {
+// exportsFolder is the only place where the text may be readable, because the writer chose it for an export.
+const exportsFolder = "exports of " + recognizable
+
+// useEntries uses every route for entries and tags, and exports them.
+func useEntries(t *testing.T, exports string, send func(method, path, body string, want int) string) {
 	const (
 		day     = `"date":"2026-12-24"`
 		session = `"entry":"0123456789abcdef0123456789abcdef","session":"fedcba9876543210fedcba9876543210",` + day
@@ -209,6 +264,13 @@ func useEntries(t *testing.T, send func(method, path, body string, want int) str
 	send("POST", "/api/tags/change", change+`,"name":"The `+recognizable+`"}`, noContent)
 	send("POST", "/api/tags/change", change+`,"emoji":"`+recognizable+`"}`, http.StatusBadRequest)
 	send("POST", "/api/tags/merge", change+`,"into":"0123456789abcdef0123456789abcdef"}`, http.StatusNotFound)
+	for chosen, want := range map[string]int{exports: ok, filepath.Join(exports, "missing"): http.StatusBadRequest} {
+		body, err := json.Marshal(map[string]string{"folder": chosen})
+		if err != nil {
+			t.Fatal(err)
+		}
+		send("POST", "/api/export", string(body), want)
+	}
 	for _, path := range []string{"/api/tags/delete", "/api/tags/restore", "/api/tags/delete", "/api/tags/delete-for-good"} {
 		send("POST", path, tag, noContent)
 	}

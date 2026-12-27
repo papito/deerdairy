@@ -127,7 +127,7 @@ func TestFilesWithoutPermission(t *testing.T) {
 func TestOpeningWithoutPermission(t *testing.T) {
 	paths := newJournal(t)
 	disktest.SetRights(t, paths.Database, disktest.NoRights)
-	_, err := Open(t.Context(), paths, sampleKey)
+	_, err := Open(t.Context(), paths, sampleKey, newestVersion)
 	disktest.SetRights(t, paths.Database, disktest.AllRights)
 	if !errors.Is(err, ErrNoPermission) {
 		t.Errorf("got %v", err)

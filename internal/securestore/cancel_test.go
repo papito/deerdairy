@@ -3,6 +3,7 @@ package securestore
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -32,12 +33,12 @@ func (c *contextEndingAt) Done() <-chan struct{} {
 func TestEveryOperationCanBeCancelledAtAnyMoment(t *testing.T) {
 	broken := losing("records", 1)
 	open := func(ctx context.Context, paths Paths) error {
-		store, err := Open(ctx, paths, sampleKey)
+		store, err := Open(ctx, paths, sampleKey, newestVersion)
 		return closed(store, err)
 	}
 	with := func(do func(ctx context.Context, store *Store) error) func(context.Context, Paths) error {
 		return func(ctx context.Context, paths Paths) error {
-			store, err := Open(context.Background(), paths, sampleKey)
+			store, err := Open(context.Background(), paths, sampleKey, newestVersion)
 			if err != nil {
 				return err
 			}
@@ -51,7 +52,7 @@ func TestEveryOperationCanBeCancelledAtAnyMoment(t *testing.T) {
 		"opening":                   {"", open},
 		"opening a broken database": {broken, open},
 		"opening a copy": {"", func(ctx context.Context, paths Paths) error {
-			store, err := OpenCopy(ctx, paths, sampleKey)
+			store, err := OpenCopy(ctx, paths, sampleKey, newestVersion)
 			return closed(store, err)
 		}},
 		"checking a secret": {"", with(func(ctx context.Context, store *Store) error { return store.CheckSecret(ctx, sampleKey) })},
@@ -63,6 +64,14 @@ func TestEveryOperationCanBeCancelledAtAnyMoment(t *testing.T) {
 		})},
 		"changing secrets": {"", with(func(ctx context.Context, store *Store) error {
 			return store.save(ctx, time.Time{}, false, func(tx *Tx) error { return tx.changeMasterKey(newArgon2Settings(), newKey(), sampleKey.publicKey()) })
+		})},
+		"copying": {"", with(func(ctx context.Context, store *Store) error {
+			path := store.path + ".copy"
+			_, err := store.CopyTo(ctx, path)
+			if _, statErr := os.Stat(path); (statErr == nil) != (err == nil) {
+				t.Errorf("copying: %v, the copy: %v", err, statErr)
+			}
+			return err
 		})},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -113,7 +122,11 @@ func closed(store *Store, err error) error {
 // cancelAtEachMoment cancels an operation earlier and later, until it finishes first.
 func cancelAtEachMoment(t *testing.T, do func(context.Context) error) {
 	t.Helper()
-	for moment := int64(1); ; moment += 1 + moment/4 {
+	slowness := int64(4)
+	if testing.Short() {
+		slowness = 1
+	}
+	for moment := int64(1); ; moment += 1 + moment/slowness {
 		parent, end := context.WithCancel(t.Context())
 		ctx := &contextEndingAt{Context: parent, end: end}
 		ctx.left.Store(moment)

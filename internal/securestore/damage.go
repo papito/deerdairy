@@ -25,9 +25,6 @@ const (
 	PartFile Part = "file"
 	// PartReplaceableFile is a file that was saved with PutReplaceableFile. Store.Damage never lists it.
 	PartReplaceableFile Part = "replaceable file"
-	// PartOlderKeys is the record with the keys of older copies. A repair can only delete it. The copies then open only
-	// with their own passphrase or recovery key.
-	PartOlderKeys Part = "older keys"
 	// PartSummary means that records can be missing or older without being listed as damage. A repair does not
 	// change that, although the protected summary is then intact again.
 	PartSummary Part = "protected summary"
@@ -58,8 +55,7 @@ func logDamage(damage []Damage) {
 	}
 	slog.Info("found damage", "records", counts[PartRecord], "files", counts[PartFile],
 		"replaceable files", counts[PartReplaceableFile], "summary", counts[PartSummary],
-		"key slots", counts[PartKeySlot], "stray rows", counts[PartStray], "older keys", counts[PartOlderKeys],
-		"database", counts[PartDatabase])
+		"key slots", counts[PartKeySlot], "stray rows", counts[PartStray], "database", counts[PartDatabase])
 }
 
 func (s *summary) report(part Part, problem Problem) {

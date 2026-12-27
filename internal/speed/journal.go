@@ -29,7 +29,7 @@ func measureJournal(ctx context.Context, folder string, shape shape) (found inDa
 		return found, err
 	}
 	recoveryKey := securestore.NewRecoveryKey()
-	store, err := securestore.Create(ctx, pathsIn(folder), passphrase, &recoveryKey, version, time.Now())
+	store, err := securestore.Create(ctx, pathsIn(folder), passphrase, &recoveryKey, journal.ContentVersion, time.Now())
 	if err != nil {
 		return found, err
 	}

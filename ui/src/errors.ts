@@ -1,6 +1,6 @@
 import { m } from "./paraglide/messages.js";
 
-type Details = { seconds?: number; unusable?: string; group?: number; characters?: number; tag?: string; address?: string };
+type Details = { seconds?: number; unusable?: string; group?: number; characters?: number; tag?: string; address?: string; needsApp?: string };
 
 /** A failed request, with the server's error code, or a mistake that the page found itself. */
 export class ServerError extends Error {
@@ -8,19 +8,31 @@ export class ServerError extends Error {
 	readonly details: Details;
 	/** The name of the field that the error is about, or "" if it is not about one. */
 	readonly field: string;
-	/** The path of the request that the server answered with this error, or that was never sent because of it. It is missing if there was no answer. */
-	readonly path?: string;
 
-	constructor(code: string, details: Details = {}, field = fields[code] ?? "", path?: string) {
+	constructor(code: string, details: Details = {}, field = fields[code] ?? "") {
 		super(code);
 		this.code = code;
 		this.details = details;
 		this.field = field;
-		this.path = path;
 	}
 }
 
+const unsureCodes = ["internal", "interrupted", "key_unsure", "passphrase_unsure", "repeated"];
+
+/**
+ * Tells whether a failed request may still have changed something. If it cannot have, the server refused it, or it was never
+ * sent. An error that is not a ServerError comes from an answer that the page could not read.
+ */
+export const isUnsure = (error: unknown) => !(error instanceof ServerError) || unsureCodes.includes(error.code);
+
 const fields: Record<string, string> = {
+	backup_folder_missing: "folder",
+	backup_folder_not_readable: "folder",
+	backup_folder_not_writable: "folder",
+	export_folder_missing: "folder",
+	export_folder_not_writable: "folder",
+	folder_not_absolute: "folder",
+	no_backups: "folder",
 	passphrase_common: "new",
 	passphrase_mismatch: "repeated",
 	passphrase_repeats: "new",
@@ -33,8 +45,18 @@ const fields: Record<string, string> = {
 };
 
 const texts: Record<string, (details: Details) => string> = {
+	backup_folder_missing: m.error_backup_folder_missing,
+	backup_folder_not_readable: m.error_backup_folder_not_readable,
+	backup_folder_not_writable: m.error_backup_folder_not_writable,
+	backup_missing: m.error_backup_missing,
+	backup_not_readable: m.error_backup_not_readable,
+	backup_unusable: m.error_backup_unusable,
+	changed_elsewhere: m.error_changed_elsewhere,
 	damaged: m.error_damaged,
 	disk_full: m.error_disk_full,
+	export_folder_missing: m.error_export_folder_missing,
+	export_folder_not_writable: m.error_export_folder_not_writable,
+	folder_not_absolute: m.error_folder_not_absolute,
 	gone: m.error_gone,
 	image_not_allowed: ({ address = "" }) => m.error_image_not_allowed({ address: shorten(address) }),
 	in_use: m.error_in_use,
@@ -44,10 +66,12 @@ const texts: Record<string, (details: Details) => string> = {
 	key_unsure: m.notice_key_unsure,
 	link_not_allowed: ({ address = "" }) => m.error_link_not_allowed({ address: shorten(address) }),
 	locked: m.error_locked,
-	newer: m.error_newer,
+	newer: ({ needsApp = "" }) => m.error_newer({ version: needsApp }),
+	no_backups: m.error_no_backups,
 	no_permission: m.error_no_permission,
 	not_an_emoji: m.error_not_an_emoji,
 	not_found: m.error_not_found,
+	older_copies_left: m.error_older_copies_left,
 	passphrase_common: m.error_passphrase_common,
 	passphrase_mismatch: m.error_passphrase_mismatch,
 	passphrase_repeats: m.error_passphrase_repeats,

@@ -1,0 +1,17 @@
+{
+  "storage": {
+    "header": ["journal", "formatVersion", "oldestAppVersion", "salt", "memory", "passes", "threads"],
+    "key slot body": ["contentVersion", "oldestAppVersion", "recoveryPublicKey"],
+    "record": ["version", "type", "description", "content"],
+    "file": ["name", "type", "size", "sha256", "file", "key"],
+    "group": ["version", "items", "items.id", "items.version", "items.type", "items.description"],
+    "top": ["version", "groups", "lastChange", "keySlots"]
+  },
+  "content": {
+    "entry": ["kind", "date", "created", "text", "dialect", "tags", "attachments", "edited", "writerNotTold", "deleted", "deletedWithTag"],
+    "past version": ["kind", "entry", "kept", "text", "dialect", "tags", "attachments", "edited", "writerNotTold"],
+    "tag": ["kind", "name", "color", "emoji", "deleted"],
+    "settings": ["kind", "lockAfterMinutes", "interfaceFont", "writingFont", "interfaceTextSize", "writingTextSize", "firstDayOfWeek", "spellChecker", "shortcuts"],
+    "last backup": ["kind", "made"]
+  }
+}

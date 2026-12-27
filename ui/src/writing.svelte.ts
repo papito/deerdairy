@@ -1,11 +1,13 @@
 import { newId } from "./ids.ts";
-import { ServerError } from "./errors.ts";
+import { isUnsure, ServerError } from "./errors.ts";
 import { type Entry, type Kept, type Save, server } from "./server.svelte.ts";
 
 const pause = 1000;
 const steady = 5000;
 /** Browsers finish the requests of a closed page only if they total less than 64 KiB. The remaining 4 KiB are for the other fields. */
 const longestLastSave = 60 * 1024;
+/** The server waits two seconds for the last save before it locks the journal. */
+const lastSaveLimit = 2000;
 /** Until this many tries in a row have ended without a clear answer, the page only says that it is saving. */
 const quietTries = 3;
 
@@ -15,9 +17,28 @@ const refusedTexts = ["link_not_allowed", "image_not_allowed", "too_large", "dam
 
 type TagChange = { add: string } | { remove: string } | { create: string };
 
+/** What the session needs from the screen that shows it. */
+type EntryScreen = {
+	readText: () => string;
+	countCharacters: () => number;
+	/** Adds a tag whose name is typed but not confirmed. */
+	confirmTag: () => void;
+	/** The entry was changed elsewhere while this page was hidden, and nothing is unsaved here. */
+	onnewer: (entry: Entry) => void;
+	/** The entry is gone. This is not called if the writer has already gone somewhere else. */
+	onleave: () => void;
+};
+
+type Problem =
+	/** The entry was changed in another tab. If this session had text to keep, kept says where it is now. */
+	| { kind: "out_of_date"; kept?: Kept }
+	/** The entry was deleted in another tab. */
+	| { kind: "gone" }
+	| { kind: "not_saved" | "not_deleted"; error: ServerError };
+
 /**
- * Writing is one editing session of one entry. It alone decides what has to be saved, and when. The editor only reports
- * that something has changed.
+ * Writing is one editing session of one entry. It alone decides what has to be saved, and when, and how the session ends. The
+ * screen only reports what the writer does.
  */
 export class Writing {
 	readonly id: string;
@@ -26,25 +47,26 @@ export class Writing {
 	tags = $derived.by(() => this.#changedTags());
 	/** Names of tags that the server does not know yet. */
 	newTags = $derived.by(() => this.#tagChanges.flatMap((change) => ("create" in change ? change.create : [])));
-	/** Why the last save failed. */
-	failure = $state.raw<ServerError>();
 	/** The name of a tag that could not be made, and why. */
 	tagFailure = $state.raw<{ name: string; error: ServerError }>();
-	/** Set if the entry was changed in another tab. If this session had text to keep, kept says where it is now. */
-	outOfDate = $state.raw<{ kept?: Kept }>();
-	/** "empty" means that there is nothing to keep. */
+	/** Only the most important one. */
+	problem = $derived.by((): Problem | undefined => {
+		if (this.#outOfDate) return { kind: "out_of_date", ...this.#outOfDate };
+		if (this.#gone === "elsewhere") return { kind: "gone" };
+		if (this.#failure) return { kind: "not_saved", error: this.#failure };
+		if (this.#deleteFailure) return { kind: "not_deleted", error: this.#deleteFailure };
+	});
+	/** For display only. "empty" means that there is nothing to keep. */
 	status = $state<"empty" | "saving" | "saved">("empty");
 	/** The writer wants to leave, but the text cannot be saved. */
 	question = $state.raw<(leave: boolean) => void>();
-	/** Adds a tag whose name is typed but not confirmed. The field for tags sets this. */
-	confirmTag?: () => void;
 
-	#readText: () => string;
-	#countCharacters: () => number;
+	#screen: EntryScreen;
 	#session = newId();
 	#number = 0;
 	#answered = 0; // the highest number with an answer
 	#base: number;
+	#wasDeleted: boolean; // before the session
 	#savedText: string;
 	#savedDate: string;
 	#savedTags = $state.raw<string[]>([]);
@@ -54,6 +76,11 @@ export class Writing {
 	/** An earlier save may have changed the entry, so the next one must include everything. */
 	#isUnsure = false;
 	#tries = 0;
+	#failure = $state.raw<ServerError>(); // of the last save
+	#outOfDate = $state.raw<{ kept?: Kept }>();
+	#gone = $state<"here" | "elsewhere">(); // where the entry was deleted during the session
+	#isDeleting = false; // the writer asked for it, but it may have failed
+	#deleteFailure = $state.raw<ServerError>();
 	#saving?: Promise<boolean>;
 	#lastSave = -1; // the edits in a save that survives the page, while it is running
 	#pauseTimer?: number;
@@ -61,28 +88,29 @@ export class Writing {
 	#isOver = false;
 
 	/** For a new entry, only the date is given. */
-	constructor(entry: Pick<Entry, "date"> & Partial<Entry>, readText: () => string, countCharacters: () => number) {
+	constructor(entry: Pick<Entry, "date"> & Partial<Entry>, screen: EntryScreen) {
 		this.id = entry.id ?? newId();
 		this.date = this.#savedDate = entry.date;
 		this.#base = entry.revision ?? 0;
 		this.#savedTags = entry.tags ?? [];
 		this.#savedText = entry.text ?? "";
-		this.#readText = readText;
-		this.#countCharacters = countCharacters;
+		this.#wasDeleted = !!entry.deleted;
+		this.#screen = screen;
 		this.#showSaved();
 	}
 
-	/** True if the server has confirmed everything, or the session is over. */
-	get isSaved() {
-		return this.#isOver || (this.#edits === this.#savedEdits && this.date === this.#savedDate && this.#tagChanges.length === 0 && !this.#isUnsure);
+	get isEditable() {
+		return !server.state.damage && !this.#wasDeleted && !this.#outOfDate && this.#gone !== "elsewhere";
 	}
 
-	get revision() {
-		return this.#base;
+	/** The entry was deleted during the session, or nothing is in it, so there is nothing to come back to. */
+	get isGone() {
+		return !!this.#gone || this.#isEmpty;
 	}
 
 	changeText() {
 		this.#edits++;
+		this.#deleteFailure = undefined;
 		this.#plan();
 	}
 
@@ -108,14 +136,43 @@ export class Writing {
 		this.#changeTags(this.#tagChanges.filter((change) => !("create" in change) || change.create !== name));
 	}
 
-	/** Saves until nothing is left to save. Returns false if that fails or takes too long. */
-	async finish(): Promise<boolean> {
-		this.confirmTag?.();
-		const end = performance.now() + steady;
-		while (!this.isSaved) {
-			if (!(await this.#save()) && (this.failure || !server.isOpen || performance.now() > end)) return false;
+	/** Checks whether the entry was deleted, or changed in another tab. */
+	async look() {
+		if (!this.#isSaved || this.isGone || !this.isEditable) return;
+		try {
+			const now = await server.readEntry(this.id);
+			if (!this.#isSaved) return;
+			if (now.deleted) this.#leaveDeleted();
+			else if (now.revision !== this.#base) this.#screen.onnewer(now);
+		} catch (error) {
+			if (this.#isSaved && error instanceof ServerError && error.code === "gone") this.#leaveDeleted();
 		}
+	}
+
+	/** Starts a save that does not wait for an earlier one, because the page may not live for much longer. */
+	hurry() {
+		if (!this.#isSaved && this.#lastSave !== this.#edits) void (this.#saving ? this.#send(true) : this.#save(true));
+	}
+
+	/**
+	 * Starts the last save, or returns false if closing the page now would lose text. Safari closes the page without asking the
+	 * writer if the answer takes too long, so the length of a long text is only estimated: a new character has at most three bytes.
+	 */
+	mayClosePage(): boolean {
+		this.#screen.confirmTag();
+		if (this.#isSaved) return true;
+		const added = Math.max(0, this.#screen.countCharacters() - this.#savedText.length);
+		if (this.#failure || server.covered || sizeOf(this.#savedText) + 3 * added > longestLastSave) return false;
+		// Safari ends the stream before pagehide, and a save would then have to wait until the server has proved itself.
+		this.hurry();
 		return true;
+	}
+
+	/** The journal is being locked from somewhere else, so the writer cannot be asked. Saves as much as possible before that. */
+	async saveLast() {
+		this.#screen.confirmTag();
+		this.hurry(); // an earlier save could take all of this time
+		await Promise.race([this.#finish(), new Promise((resolve) => setTimeout(resolve, lastSaveLimit))]);
 	}
 
 	/**
@@ -123,7 +180,7 @@ export class Writing {
 	 * also true if the text is saved while the writer is being asked.
 	 */
 	async mayLeave(): Promise<boolean> {
-		if (await this.finish()) return true;
+		if (await this.#finish()) return true;
 		this.question?.(false);
 		const { promise, resolve } = Promise.withResolvers<boolean>();
 		this.question = resolve;
@@ -137,36 +194,98 @@ export class Writing {
 	 * of date or that a tag cannot have its name, the writer must see that first.
 	 */
 	async mayGoOn(): Promise<boolean> {
-		const { outOfDate, tagFailure } = this;
-		if (!(await this.mayLeave()) || this.outOfDate !== outOfDate || (this.tagFailure && this.tagFailure !== tagFailure)) return false;
-		this.markSeen();
+		const hasSeenAll = this.#noteSeen();
+		if (!(await this.mayLeave()) || !hasSeenAll()) return false;
+		this.#markSeen();
 		return true;
 	}
 
-	/** The writer knows where the text is, so the app must not mention it again. */
-	markSeen() {
-		if (this.outOfDate?.kept) void server.toldAboutKept([this.outOfDate.kept]).catch(() => {});
+	async remove() {
+		if (!(await this.mayGoOn())) return;
+		this.#deleteFailure = undefined;
+		if (this.isGone) return this.leaveForGood();
+		this.#isDeleting = true;
+		try {
+			await server.deleteEntry(this.id);
+			this.leaveForGood();
+		} catch (error) {
+			await this.look(); // without a clear answer, the entry may have been deleted
+			if (!this.#gone) this.#deleteFailure = error as ServerError;
+		}
 	}
 
-	/** Starts a save that does not wait for an earlier one, because the page may not live for much longer. */
-	hurry() {
-		if (!this.isSaved && this.#lastSave !== this.#edits) void (this.#saving ? this.#send(true) : this.#save(true));
+	/** The entry is not here anymore, so Back in the browser must not lead to it. */
+	leaveForGood() {
+		if (this.#gone === "here") return;
+		this.#gone = "here";
+		this.stop();
+		if (server.writing === this) this.#screen.onleave();
 	}
 
-	/**
-	 * True if closing the page now would lose text. Safari closes the page without a question if the answer takes too long, so
-	 * the length of a long text is only estimated: a new character has at most three bytes.
-	 */
-	get needsWarning() {
-		if (this.isSaved) return false;
-		const added = Math.max(0, this.#countCharacters() - this.#savedText.length);
-		return !!this.failure || server.covered || sizeOf(this.#savedText) + 3 * added > longestLastSave;
+	/** Returns false if the writer must see something else first, as in mayGoOn. Otherwise, the entry has to be loaded again. */
+	async restorePastVersion(id: string): Promise<boolean> {
+		const hasSeenAll = this.#noteSeen();
+		await this.#finishOrFail();
+		if (!hasSeenAll()) return false;
+		if (this.#isEmpty) await server.restoreEntry(this.id); // the writer has emptied it, so it is in Recently deleted
+		await server.restorePastVersion(id);
+		this.#markSeen();
+		this.stop(); // what it has is not the current text anymore
+		return true;
 	}
 
-	/** The session is over, and nothing more is saved. */
-	stop() {
+	async clearPastVersions() {
+		await this.#finishOrFail();
+		await server.clearPastVersions(this.id);
+	}
+
+	/** The session is over, and nothing more is saved. Returns false if something is still unsaved. */
+	stop(): boolean {
+		const wasSaved = this.#isSaved;
 		this.#isOver = true;
 		this.#clearTimers();
+		return wasSaved;
+	}
+
+	/** True if the server has confirmed everything, or the session is over. */
+	get #isSaved() {
+		return this.#isOver || (this.#edits === this.#savedEdits && this.date === this.#savedDate && this.#tagChanges.length === 0 && !this.#isUnsure);
+	}
+
+	/** Nothing is stored, or the entry is in Recently deleted because the writer has emptied it. */
+	get #isEmpty() {
+		return !this.#savedText.trim() && this.#savedTags.length === 0;
+	}
+
+	/** Saves until nothing is left to save. Returns false if that fails or takes too long. */
+	async #finish(): Promise<boolean> {
+		this.#screen.confirmTag();
+		const end = performance.now() + steady;
+		await this.#saving; // it may be storing a date that the writer has changed back since
+		while (!this.#isSaved) {
+			if (!(await this.#save()) && (this.#failure || !server.isOpen || performance.now() > end)) return false;
+		}
+		return true;
+	}
+
+	async #finishOrFail() {
+		if (!(await this.#finish())) throw this.#failure ?? new ServerError("interrupted");
+	}
+
+	/** The returned function tells whether nothing new has come up since that the writer must see before leaving. */
+	#noteSeen() {
+		const [outOfDate, tagFailure] = [this.#outOfDate, this.tagFailure];
+		return () => this.#outOfDate === outOfDate && (!this.tagFailure || this.tagFailure === tagFailure);
+	}
+
+	/** The writer knows where the text is, so the app must not mention it again. */
+	#markSeen() {
+		if (this.#outOfDate?.kept) void server.toldAboutKept([this.#outOfDate.kept]).catch(() => {});
+	}
+
+	#leaveDeleted() {
+		if (this.#isDeleting) this.leaveForGood();
+		else this.#gone = "elsewhere";
 	}
 
 	#clearTimers() {
@@ -176,7 +295,7 @@ export class Writing {
 	}
 
 	#showSaved() {
-		this.status = this.#savedText.trim() || this.tags.length > 0 ? "saved" : "empty";
+		this.status = this.#isEmpty ? "empty" : "saved";
 		this.question?.(true);
 	}
 
@@ -217,7 +336,7 @@ export class Writing {
 			base: this.#base,
 			date: this.date,
 			// Half of a character that needs two units cannot be stored.
-			text: this.#edits !== this.#savedEdits || this.#isUnsure ? this.#readText().toWellFormed() : undefined,
+			text: this.#edits !== this.#savedEdits || this.#isUnsure ? this.#screen.readText().toWellFormed() : undefined,
 			addTags: this.#tagChanges.flatMap((change) => ("add" in change ? change.add : [])),
 			removeTags: this.#tagChanges.flatMap((change) => ("remove" in change ? change.remove : [])),
 			newTags: newName ? [newName.create] : [],
@@ -231,7 +350,7 @@ export class Writing {
 		const save = this.#compose();
 		if (!this.#saving && !this.#isUnsure && changes.length === 0 && save.date === this.#savedDate && save.text === this.#savedText) {
 			this.#savedEdits = edits;
-			this.failure = undefined;
+			this.#failure = undefined;
 			this.#showSaved();
 			return true;
 		}
@@ -247,14 +366,14 @@ export class Writing {
 			this.#tagChanges = this.#tagChanges.filter((change) => !sent.includes(change));
 			this.#isUnsure = false;
 			this.#tries = 0;
-			this.failure = undefined;
+			this.#failure = undefined;
 			if (outOfDate) {
-				this.outOfDate = { kept: kept ?? this.outOfDate?.kept };
+				this.#outOfDate = { kept: kept ?? this.#outOfDate?.kept };
 			} else {
 				this.#base = revision;
 				this.#savedTags = tags!;
 			}
-			if (this.isSaved) this.#showSaved();
+			if (this.#isSaved) this.#showSaved();
 			else this.#plan();
 			return true;
 		} catch (error) {
@@ -274,10 +393,10 @@ export class Writing {
 			return true;
 		}
 		this.#tries++;
-		const isUnknown = ["interrupted", "internal"].includes(error.code);
+		const isUnknown = isUnsure(error);
 		if (isUnknown) this.#isUnsure = true;
-		if (!isUnknown || this.#tries >= quietTries) this.failure = error;
-		if (!refusedTexts.includes(error.code)) this.#plan(this.failure ? steady : pause);
+		if (!isUnknown || this.#tries >= quietTries) this.#failure = error;
+		if (!refusedTexts.includes(error.code)) this.#plan(this.#failure ? steady : pause);
 		return false;
 	}
 }

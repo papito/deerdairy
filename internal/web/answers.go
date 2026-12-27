@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/backup"
 	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
@@ -20,6 +21,8 @@ type problem struct {
 	status  int
 	Code    string `json:"error"`
 	Seconds int    `json:"seconds,omitzero"` // to wait before the next try
+	// NeedsApp is the oldest app version that can open the journal, if this one is too old.
+	NeedsApp string `json:"needsApp,omitzero"`
 
 	// These describe a typo: see [securestore.RecoveryKeyTypoError].
 	Unusable   string `json:"unusable,omitzero"`
@@ -59,6 +62,14 @@ var known = []struct {
 	{app.ErrLocked, errLocked},
 	{app.ErrQuitting, &problem{status: http.StatusServiceUnavailable, Code: "quitting"}},
 	{app.ErrJournalOpen, &problem{status: http.StatusConflict, Code: "journal_open"}},
+	// This comes before the errors that say why, because they would mean that there is no new backup.
+	{backup.ErrNotAllDeleted, &problem{status: http.StatusConflict, Code: "older_copies_left"}},
+	{app.ErrBackupFolderMissing, &problem{status: http.StatusConflict, Code: "backup_folder_missing"}},
+	{app.ErrBackupFolderNotReadable, &problem{status: http.StatusConflict, Code: "backup_folder_not_readable"}},
+	{app.ErrBackupFolderNotWritable, &problem{status: http.StatusConflict, Code: "backup_folder_not_writable"}},
+	{backup.ErrDamaged, &problem{status: http.StatusConflict, Code: "backup_not_readable"}},
+	{backup.ErrMissing, &problem{status: http.StatusNotFound, Code: "backup_missing"}},
+	{backup.ErrUnusable, &problem{status: http.StatusConflict, Code: "backup_unusable"}},
 	{disk.ErrInUse, &problem{status: http.StatusConflict, Code: "in_use"}},
 	{journal.ErrPassphraseTooShort, &problem{status: http.StatusBadRequest, Code: "passphrase_too_short"}},
 	{journal.ErrPassphraseCommon, &problem{status: http.StatusBadRequest, Code: "passphrase_common"}},
@@ -89,8 +100,8 @@ func answerTo(err error) *problem {
 		return errInternal // the other codes would mean that nothing was changed
 	}
 	var newer *securestore.NewerVersionError
-	if errors.As(err, &newer) {
-		return &problem{status: http.StatusConflict, Code: "newer"}
+	if errors.As(err, &newer) && !errors.Is(err, backup.ErrUnusable) {
+		return &problem{status: http.StatusConflict, Code: "newer", NeedsApp: newer.OldestApp}
 	}
 	var typo *securestore.RecoveryKeyTypoError
 	if errors.As(err, &typo) {

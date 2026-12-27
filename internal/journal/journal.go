@@ -15,28 +15,31 @@ import (
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
-var contentVersion = securestore.ContentVersion{Number: 1, OldestApp: "1.0.0"}
+// ContentVersion is the version of the content that this package writes, and the newest that it opens.
+var ContentVersion = securestore.ContentVersion{Number: 1, OldestApp: "1.0.0"}
 
 // Journal is an open journal. Its methods can be called from several goroutines.
 type Journal struct {
 	store    *securestore.Store
 	settings atomic.Pointer[Settings]
 
-	mu         sync.Mutex // guards the fields below. Most methods lock it with begin
-	*view                 // nil when the journal is closed
-	sessions   map[sessionKey]*session
-	settingsID securestore.ID // ID{} while no record has the settings
-	unsure     *transaction   // the last save, while it is unknown whether it succeeded
+	mu           sync.Mutex // guards the fields below. Most methods lock it with begin
+	*view                   // nil when the journal is closed
+	sessions     map[sessionKey]*session
+	settingsID   securestore.ID // ID{} while no record has the settings
+	lastBackup   time.Time
+	lastBackupID securestore.ID // ID{} while no record has the last backup
+	unsure       *transaction   // the last save, while it is unknown whether it succeeded
 }
 
 // Create makes a new journal and opens it. It never replaces anything. The recovery key can be nil.
 func Create(ctx context.Context, paths securestore.Paths, passphrase ChosenPassphrase, recoveryKey *securestore.RecoveryKey, now time.Time) (*Journal, error) {
-	return read(securestore.Create(ctx, paths, passphrase.passphrase, recoveryKey, contentVersion, now))
+	return read(securestore.Create(ctx, paths, passphrase.passphrase, recoveryKey, ContentVersion, now))
 }
 
 // Open unlocks a journal with its passphrase or recovery key, and removes what was deleted or replaced longer ago than KeepFor.
 func Open(ctx context.Context, paths securestore.Paths, secret securestore.Secret, now time.Time) (*Journal, error) {
-	j, err := read(securestore.Open(ctx, paths, secret))
+	j, err := read(securestore.Open(ctx, paths, secret, ContentVersion))
 	if err == nil {
 		j.cleanUp(ctx, now)
 	}
@@ -73,42 +76,62 @@ func read(store *securestore.Store, err error) (opened *Journal, _ error) {
 
 // learn does not keep the lists of entries in order. The caller sorts them once at the end.
 func (j *Journal) learn(record securestore.Record) error {
+	kind, err := kindOf(record)
+	if err != nil {
+		return err
+	}
+	learn, known := kinds[kind]
+	if !known {
+		return errNotUnderstood
+	}
+	return learn(j, record)
+}
+
+func kindOf(record securestore.Record) (string, error) {
 	var content struct {
 		Kind string `json:"kind"`
 	}
-	if err := json.Unmarshal(record.Content(), &content); err != nil {
+	err := json.Unmarshal(record.Content(), &content)
+	return content.Kind, err
+}
+
+// kinds has every kind of record that the app understands.
+var kinds = map[string]func(*Journal, securestore.Record) error{
+	entryKind:       (*Journal).learnEntry,
+	pastVersionKind: (*Journal).learnPastVersion,
+	tagKind:         (*Journal).learnTag,
+	settingsKind:    (*Journal).learnSettings,
+	lastBackupKind:  (*Journal).learnLastBackup,
+}
+
+func (j *Journal) learnEntry(record securestore.Record) error {
+	found, err := readEntry(record, nil)
+	if err != nil {
 		return err
 	}
-	switch content.Kind {
-	case settingsKind:
-		j.settingsID = record.ID()
-		return j.readSettings(record)
-	case entryKind:
-		found, err := readEntry(record, nil)
-		if err != nil {
-			return err
-		}
-		e := newEntry(record.ID(), record.Version(), found)
-		j.entries[e.id] = e
-		list, _ := j.listOf(e)
-		*list = append(*list, e)
-		return nil
-	case pastVersionKind:
-		found, err := readPastVersion(record, nil)
-		if err != nil {
-			return err
-		}
-		j.pastVersions[record.ID()] = newPastVersion(record.ID(), found)
-		return nil
-	case tagKind:
-		found, err := readTag(record)
-		if err != nil {
-			return err
-		}
-		j.tags[record.ID()] = newTag(record.ID(), found)
-		return nil
+	e := newEntry(record.ID(), record.Version(), found)
+	j.entries[e.id] = e
+	list, _ := j.listOf(e)
+	*list = append(*list, e)
+	return nil
+}
+
+func (j *Journal) learnPastVersion(record securestore.Record) error {
+	found, err := readPastVersion(record, nil)
+	if err != nil {
+		return err
 	}
-	return errNotUnderstood
+	j.pastVersions[record.ID()] = newPastVersion(record.ID(), found)
+	return nil
+}
+
+func (j *Journal) learnTag(record securestore.Record) error {
+	found, err := readTag(record)
+	if err != nil {
+		return err
+	}
+	j.tags[record.ID()] = newTag(record.ID(), found)
+	return nil
 }
 
 // Close closes the journal and forgets its keys. Calls that are still running fail with securestore.ErrClosed, except that a
@@ -250,6 +273,11 @@ func (j *Journal) CheckSecret(ctx context.Context, secret securestore.Secret) er
 	return j.store.CheckSecret(ctx, secret)
 }
 
+// CopyTo writes a copy of the database to a new file: see [securestore.Store.CopyTo].
+func (j *Journal) CopyTo(ctx context.Context, path string) (securestore.CopySecret, error) {
+	return j.store.CopyTo(ctx, path)
+}
+
 // ChangePassphrase needs the current passphrase or the recovery key: see [securestore.Store.ChangePassphrase].
 func (j *Journal) ChangePassphrase(ctx context.Context, current securestore.Secret, passphrase ChosenPassphrase) error {
 	return j.store.ChangePassphrase(ctx, current, passphrase.passphrase)
@@ -269,24 +297,3 @@ func (j *Journal) HasRecoveryKey() bool { return j.store.HasRecoveryKey() }
 
 // LastChange is when the writer last changed something. It is zero if that is unknown because of damage.
 func (j *Journal) LastChange() time.Time { return j.store.LastChange() }
-
-// Damage counts what is damaged. While it is not zero, the journal can only be read.
-type Damage struct {
-	Items, Attachments int
-	// Structure means that something else in the journal's files is damaged.
-	Structure bool
-}
-
-func (j *Journal) Damage() (found Damage) {
-	for _, d := range j.store.Damage() {
-		switch d.Part {
-		case securestore.PartRecord:
-			found.Items++
-		case securestore.PartFile:
-			found.Attachments++
-		default:
-			found.Structure = true
-		}
-	}
-	return found
-}

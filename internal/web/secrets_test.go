@@ -404,7 +404,7 @@ func TestDamagedJournalCanOnlyBeRead(t *testing.T) {
 		return err
 	})
 	limited, tab := s.getSecret("/api/unlock", first, keyBody(recoveryKey)), s.getSecret("/api/unlock", first, rightPassphrase)
-	const damage = `"damage":{"items":1,"structure":true}}`
+	const damage = `"damage":{"items":2,"structure":true,"summary":true},"damagedItems":{"settings":true,"lastBackup":true}}`
 	s.expect("GET", "/api/state", limited, "", 200, `{"journal":"open","newPassphraseNeeded":true,`+damage)
 	s.expect("GET", "/api/state", tab, "", 200, `{"journal":"open",`+damage)
 	const refused = `{"error":"damaged"}`
@@ -412,6 +412,8 @@ func TestDamagedJournalCanOnlyBeRead(t *testing.T) {
 	s.expect("GET", "/api/settings", limited, "", 403, `{"error":"new_passphrase_needed"}`)
 	s.expect("POST", "/api/settings", tab, `{"lockAfterMinutes":5}`, 409, refused)
 	s.expect("POST", "/api/recovery-key/remove", tab, rightPassphrase, 409, refused)
+	s.expect("POST", "/api/backups/make", tab, "", 409, refused)
+	s.expect("POST", "/api/backups/folder", tab, `{"folder":""}`, 204, "")
 	s.expect("POST", "/api/recovery-key/check", tab, keyBody(recoveryKey), 204, "")
 }
 

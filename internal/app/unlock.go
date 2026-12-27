@@ -30,12 +30,15 @@ const (
 	pagesLimit = 2 * time.Second // for the pages to save
 	usesLimit  = time.Second     // for running work to finish
 	strayLimit = time.Second     // for work that was stopped to return
+	// removingLimit is for stopped jobs to remove what they have made. It starts when the app begins to quit.
+	removingLimit = pagesLimit + usesLimit
 )
 
 func (a *App) journalFolder() string { return filepath.Join(a.folder, "journal") }
 
-func (a *App) journalPaths() securestore.Paths {
-	folder := a.journalFolder()
+func (a *App) journalPaths() securestore.Paths { return pathsIn(a.journalFolder()) }
+
+func pathsIn(folder string) securestore.Paths {
 	return securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
 }
 
@@ -92,7 +95,8 @@ func (a *App) settle() {
 }
 
 // CreateJournal makes a new journal and unlocks it. The recovery key can be nil.
-func (a *App) CreateJournal(ctx context.Context, passphrase journal.ChosenPassphrase, recoveryKey *securestore.RecoveryKey) (*Handle, error) {
+func (a *App) CreateJournal(ctx context.Context, passphrase journal.ChosenPassphrase, recoveryKey *securestore.RecoveryKey) (_ *Handle, err error) {
+	defer func() { logNotUnlocked(err) }()
 	return a.open(ctx, func(ctx context.Context) (*journal.Journal, error) {
 		return journal.Create(ctx, a.journalPaths(), passphrase, recoveryKey, a.now())
 	}, func(context.Context, *Handle) error { return securestore.ErrJournalExists })
@@ -100,7 +104,8 @@ func (a *App) CreateJournal(ctx context.Context, passphrase journal.ChosenPassph
 
 // Unlock opens the journal. If it is already open, Unlock only checks the passphrase or recovery key. If locking or
 // quitting begins meanwhile, it fails with ErrLocked or ErrQuitting.
-func (a *App) Unlock(ctx context.Context, secret securestore.Secret) (*Handle, error) {
+func (a *App) Unlock(ctx context.Context, secret securestore.Secret) (_ *Handle, err error) {
+	defer func() { logNotUnlocked(err) }()
 	return a.open(ctx, func(ctx context.Context) (*journal.Journal, error) {
 		return journal.Open(ctx, a.journalPaths(), secret, a.now())
 	}, func(ctx context.Context, h *Handle) error {
@@ -111,12 +116,13 @@ func (a *App) Unlock(ctx context.Context, secret securestore.Secret) (*Handle, e
 	})
 }
 
+func logNotUnlocked(err error) {
+	if err != nil {
+		slog.Info("did not unlock the journal", "error", err)
+	}
+}
+
 func (a *App) open(ctx context.Context, open func(context.Context) (*journal.Journal, error), whenOpen func(context.Context, *Handle) error) (h *Handle, err error) {
-	defer func() {
-		if err != nil {
-			slog.Info("did not unlock the journal", "error", err)
-		}
-	}()
 	a.mu.Lock()
 	a.lockIfDue(a.moment())
 	attempts := a.attempts
@@ -171,6 +177,7 @@ func (a *App) build(ctx, attempts context.Context, open func(context.Context) (*
 	a.handle = newHandle(a, j)
 	a.settle()
 	slog.Info("unlocked the journal")
+	go a.handle.backUpIfDue()
 	return a.handle, nil
 }
 
@@ -251,7 +258,7 @@ func (a *App) quit(reason Reason) {
 	if isClosed(a.quitting) {
 		return
 	}
-	a.quitReason = reason
+	a.quitReason, a.quitAt = reason, time.Now()
 	close(a.quitting)
 	a.stopAttempts(ErrQuitting)
 	a.startLocking(reason)

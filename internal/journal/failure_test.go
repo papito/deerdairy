@@ -249,20 +249,25 @@ func TestChangeWithAnUnknownResult(t *testing.T) {
 	}
 }
 
-func TestSettingsStayInOneRecordIfTheResultOfASaveIsUnknown(t *testing.T) {
-	for _, saved := range []bool{true, false} {
-		d := sitDown(t)
-		letRead := failAtTheEnd(t, d.paths, saved)
-		if err := d.ChangeSettings(t.Context(), setLockTime(30)); !errors.Is(err, securestore.ErrUnsure) {
-			t.Errorf("got %v", err)
-		}
-		letRead()
-		d.must(d.ChangeSettings(t.Context(), setLockTime(60)))
-		useStoreAfter(d, func(records map[string]int) {
-			if records["settings"] != 1 {
-				t.Errorf("records: %v", records)
+func TestOneRecordIsKeptIfTheResultOfASaveIsUnknown(t *testing.T) {
+	for description, save := range map[string]func(*desk) error{
+		"settings":    func(d *desk) error { return d.ChangeSettings(d.Context(), setLockTime(30)) },
+		"last backup": func(d *desk) error { return d.NoteBackup(d.Context(), now) },
+	} {
+		for _, saved := range []bool{true, false} {
+			d := sitDown(t)
+			letRead := failAtTheEnd(t, d.paths, saved)
+			if err := save(d); !errors.Is(err, securestore.ErrUnsure) {
+				t.Errorf("%s: %v", description, err)
 			}
-		})
+			letRead()
+			d.must(save(d))
+			useStoreAfter(d, func(records map[string]int) {
+				if records[description] != 1 {
+					t.Errorf("records: %v", records)
+				}
+			})
+		}
 	}
 }
 

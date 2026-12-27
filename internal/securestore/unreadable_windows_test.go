@@ -57,6 +57,7 @@ func TestUnreadableBlockOfTheDatabase(t *testing.T) {
 	if damage := damageOf(store); len(damage) < 2 || damage[0] != `database unreadable` {
 		t.Errorf("damage %q", damage)
 	}
+	duplicateOf(t, store)
 
 	undo()
 	if err := store.Repair(t.Context(), func(*Tx) error { return nil }); !errors.Is(err, ErrChangedElsewhere) {

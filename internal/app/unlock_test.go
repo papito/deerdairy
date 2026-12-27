@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/disk/disktest"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
@@ -34,11 +35,13 @@ var (
 		}
 		defer func() { _ = os.RemoveAll(folder) }()
 		paths := securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
-		j, err := journal.Create(context.Background(), paths, chosen, &recoveryKey, time.Now())
+		created := time.Date(2026, 12, 24, 12, 0, 0, 0, time.Local)
+		j, err := journal.Create(context.Background(), paths, chosen, &recoveryKey, created)
 		if err != nil {
 			return nil, err
 		}
-		if err := j.Close(); err != nil {
+		// Unlocking does not make a backup until the writer has changed something.
+		if err := errors.Join(j.NoteBackup(context.Background(), created), j.Close()); err != nil {
 			return nil, err
 		}
 		return os.ReadFile(paths.Database)
@@ -85,6 +88,7 @@ func inBubble(t *testing.T, test func(t *testing.T, a *testApp)) {
 	must(sampleJournal()) // outside of the bubble, because several tests share it
 	synctest.Test(t, func(t *testing.T) {
 		a := appWithJournal(t)
+		a.at("2026-12-24") // the day of the last backup, because the clock of a bubble starts in 2000
 		go a.WatchTheTime()
 		defer func() {
 			a.Quit(app.ReasonSystem)
@@ -257,14 +261,14 @@ func catch(do func() error) (err error) {
 func moveAway(t *testing.T, path string) (undo func()) {
 	t.Helper()
 	other := filepath.Join(t.TempDir(), "moved")
-	if err := os.Rename(path, other); err != nil {
+	if err := disk.MoveFolder(path, other); err != nil {
 		t.Fatal(err)
 	}
 	return func() {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(err)
 		}
-		if err := os.Rename(other, path); err != nil {
+		if err := disk.MoveFolder(other, path); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -712,6 +716,47 @@ func TestLockingTakesNoLongerThanNeeded(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestWorkIsStoppedWhenTheJournalIsLocked(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1)) // the work then goes on before any goroutine that locking starts without waiting for it
+	inBubble(t, func(t *testing.T, a *testApp) {
+		h, locked, result := a.unlock(), make(chan struct{}), make(chan error, 1)
+		go func() {
+			result <- h.Use(t.Context(), func(ctx context.Context, _ *journal.Journal) error {
+				<-locked
+				return ctx.Err()
+			})
+		}()
+		synctest.Wait()
+		a.Lock(app.ReasonLock)
+		close(locked)
+		if err := <-result; !errors.Is(err, app.ErrLocked) {
+			t.Errorf("after locking, the work returned %v", err)
+		}
+	})
+}
+
+func TestStoppableJobLearnsAtOnceThatLockingBegins(t *testing.T) {
+	inBubble(t, func(t *testing.T, a *testApp) {
+		const removal = 800 * time.Millisecond // how long the job takes to remove what it has made
+		h, start, result := a.unlock(), time.Now(), make(chan error, 1)
+		var stoppedAfter time.Duration
+		go func() {
+			result <- h.StoppableJob(t.Context(), func(ctx context.Context, _ *journal.Journal) error {
+				<-ctx.Done()
+				stoppedAfter = time.Since(start)
+				time.Sleep(removal)
+				return context.Cause(ctx)
+			})
+		}()
+		synctest.Wait()
+		a.Lock(app.ReasonLock)
+		took := time.Since(start)
+		if err := <-result; !errors.Is(err, app.ErrLocked) || stoppedAfter != 0 || took != removal {
+			t.Errorf("the job was stopped after %v and returned %v, and locking took %v", stoppedAfter, err, took)
+		}
+	})
 }
 
 // showPage follows the app as a visible page does, and says goodbye some time after it is told to.

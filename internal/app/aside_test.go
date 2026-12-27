@@ -64,18 +64,23 @@ func (a *testApp) addJournal(minutes int) {
 // allFiles returns the content of every file in the data folder, and the names of its folders.
 func (a *testApp) allFiles() map[string]string {
 	a.t.Helper()
-	found, data := make(map[string]string), filepath.Dir(a.folder)
-	if err := filepath.WalkDir(data, func(path string, entry fs.DirEntry, err error) error {
+	return filesIn(a.t, filepath.Dir(a.folder))
+}
+
+func filesIn(t *testing.T, folder string) map[string]string {
+	t.Helper()
+	found := make(map[string]string)
+	if err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		name := must(filepath.Rel(data, path))
+		name := must(filepath.Rel(folder, path))
 		if found[name] = "a folder"; entry.Type().IsRegular() {
 			found[name] = string(must(os.ReadFile(path)))
 		}
 		return nil
 	}); err != nil {
-		a.t.Fatal(err)
+		t.Fatal(err)
 	}
 	return found
 }

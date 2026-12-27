@@ -1,5 +1,5 @@
 import { flushSync } from "svelte";
-import { ServerError } from "./errors.ts";
+import { isUnsure, ServerError } from "./errors.ts";
 import { newId } from "./ids.ts";
 import type { Page } from "./listing.svelte.ts";
 import type { Writing } from "./writing.svelte.ts";
@@ -11,14 +11,21 @@ export type State = {
 	journal: JournalState;
 	newPassphraseNeeded?: boolean;
 	lastChange?: string;
-	damage?: { items?: number; attachments?: number; structure?: boolean };
+	/** With a damaged summary, items can also be missing or out of date without being counted. */
+	damage?: { items?: number; attachments?: number; structure?: boolean; summary?: boolean };
+	/** What the damaged items are. The entries are listed by entry date. */
+	damagedItems?: { entries?: string[]; pastVersions?: number; tags?: number; settings?: boolean; lastBackup?: boolean; unknown?: number };
 	problem?: string;
 	needsApp?: string;
 	settings?: "damaged" | "unreadable";
 	setAside?: { folder: string; names: string[] };
+	backupFolder?: string;
+	/** Known while the journal is open. Without it, backups stay on this computer. */
+	chosenBackupFolder?: string;
 };
 
 export type Secret = { passphrase: string } | { recoveryKey: string };
+type SecretName = "passphrase" | "key";
 
 export type Font = "automatic" | "humanist" | "serif" | "old-style" | "monospace";
 export type TextSize = "small" | "normal" | "large" | "very large";
@@ -37,6 +44,15 @@ export type JournalSettings = {
 /** Without a theme, the page follows the system. */
 export type Theme = "" | "light" | "dark";
 export type Settings = JournalSettings & { theme?: Theme; lockChoices: number[]; hasRecoveryKey: boolean };
+/** Without a folder, backups stay on this computer. The problem is an error code. */
+export type Backups = { folder?: string; last?: string; overdue?: boolean; problem?: string };
+
+/** What deleteOlderCopies would delete, and how many journals that were set aside are too damaged to tell whose copies they are. */
+export type OlderCopies = { backups: number; setAside: number; unidentified?: number; asideFolder?: string };
+
+export type Backup = { journal: string; made: string };
+/** The newest first. The current journal is missing if there is none, or if it cannot be identified. */
+export type BackupList = { backups: Backup[]; current?: string };
 
 export type Entry = {
 	id: string;
@@ -111,15 +127,13 @@ export type Kept = { entry: string; pastVersion?: string };
 export type Saved = { revision: number; tags?: string[]; outOfDate?: boolean; kept?: Kept };
 
 /** What the next screen must say about something that ended after its own screen was gone. */
-export type Notice = `${"passphrase" | "key"}_${"changed" | "kept" | "unsure"}` | "key_useless" | "aside" | "text_unsaved";
+export type Notice = `${SecretName}_${"changed" | "kept" | "unsure"}` | "key_useless" | "aside" | "text_unsaved";
 
 const contactEvery = 60_000;
 const activityEvery = 30_000;
 /** Pauses between the tries to reach the server, before the page gives up. Together, they take two seconds. */
 const contactPauses = [100, 300, 600, 1000];
 
-/** The server waits two seconds for the last save before it locks the journal. */
-const lastSaveLimit = 2000;
 /** A server that needs longer for a save may still do it, but the page tries again. */
 const saveLimit = 30_000;
 
@@ -135,8 +149,10 @@ class Server {
 	 * journal must be invisible.
 	 */
 	covered = $state(true);
-	/** The journal was created in this tab a moment ago. */
+	/** Setup created or restored the journal in this tab, and its last steps are still to come. */
 	isNew = $state(false);
+	/** The damage that was repaired in this tab, until the writer has read about it. */
+	repaired = $state.raw<State["damage"]>();
 	notice = $state<Notice>();
 	/** Goes up when what the page shows of the journal may be out of date. */
 	changes = $state(0);
@@ -145,6 +161,12 @@ class Server {
 
 	/** Known while the journal is open. */
 	settings = $state.raw<Settings>();
+	backups = $state.raw<Backups>();
+	/** The page asks whether to delete older backups and copies. */
+	asksAboutOlderCopies = $state(false);
+
+	/** The writer locks the journal to restore a backup. */
+	wantsBackup = false;
 
 	/** What the writer is changing. It is saved before the journal is closed in this page. */
 	writing?: Writing;
@@ -160,7 +182,9 @@ class Server {
 	#confirming?: Promise<void>;
 	#activityTimer?: number;
 	#moreActivity = false;
-	#unsure = new Set<string>(); // secrets that may have been changed by a request whose outcome is unknown
+	#unsure = new Set<SecretName>(); // secrets that may have been changed by a request whose outcome is unknown
+	/** The new recovery key on the screen, once the writer has taken it. It may work as soon as the last step is running. */
+	#newKey?: { mayWork: boolean };
 	#waitTimer?: number;
 	#settingsQueue: Promise<unknown> = Promise.resolve();
 	#settingsChanges = 0;
@@ -180,10 +204,7 @@ class Server {
 			this.#attend();
 		});
 		addEventListener("beforeunload", (event) => {
-			this.writing?.confirmTag?.();
-			if (this.writing?.needsWarning) event.preventDefault();
-			// Safari ends the stream before pagehide, and a save would then have to wait until the server has proved itself.
-			else this.writing?.hurry();
+			if (this.writing && !this.writing.mayClosePage()) event.preventDefault();
 		});
 		for (const type of ["input", "keydown", "pointerdown", "scroll"]) {
 			addEventListener(type, () => this.#noteActivity(), { capture: true, passive: true });
@@ -204,7 +225,8 @@ class Server {
 	}
 
 	async createJournal(passphrase: string, recoveryKey?: string) {
-		await this.#open("/api/journal", { passphrase, recoveryKey }, true);
+		const create = () => this.#open("/api/journal", { passphrase, recoveryKey }, true);
+		await (recoveryKey ? this.#settle("key", create, "key_useless") : create());
 	}
 
 	async unlock(secret: Secret) {
@@ -220,6 +242,15 @@ class Server {
 		await this.#move("/api/switch", { name });
 	}
 
+	async listBackups(folder: string): Promise<BackupList> {
+		return await this.#ask("/api/backups/list", { folder });
+	}
+
+	/** Unlocks the restored journal in this tab. */
+	async restoreBackup(folder: string, backup: Backup, secret: Secret) {
+		await this.#open("/api/restore", { folder, ...backup, ...secret }, this.view === "none");
+	}
+
 	async suggestPassphrase(): Promise<string> {
 		return (await this.#ask("/api/passphrase/suggestion")).passphrase;
 	}
@@ -230,13 +261,21 @@ class Server {
 		if (passphrase.normalize() !== repeated.normalize()) throw new ServerError("passphrase_mismatch");
 	}
 
-	/** The current secret is needed unless the recovery key was used to unlock the journal. */
-	async changePassphrase(newPassphrase: string, current?: Secret) {
-		await this.#change("passphrase", "/api/passphrase", { ...current, newPassphrase });
+	/**
+	 * The current secret is needed unless the recovery key was used to unlock the journal. Without the current secret, the result
+	 * can be "unclear": the journal has a new passphrase, but it may be one from a copied tab.
+	 */
+	async changePassphrase(newPassphrase: string, current?: Secret): Promise<"changed" | "unclear"> {
+		try {
+			await this.#change("passphrase", "/api/passphrase", { ...current, newPassphrase });
+			return "changed";
+		} catch (error) {
+			if (current || !(await this.#hasNewPassphrase())) throw error;
+			return "unclear";
+		}
 	}
 
-	/** Tells whether the open journal has got the new passphrase that it needed, from this page or from a copied tab. */
-	async hasNewPassphrase(): Promise<boolean> {
+	async #hasNewPassphrase(): Promise<boolean> {
 		try {
 			const state: State = await (await this.#send("/api/state", { method: "GET" })).json();
 			return state.journal === "open" && !state.newPassphraseNeeded;
@@ -256,6 +295,21 @@ class Server {
 
 	async checkRecoveryKey(recoveryKey: string) {
 		await this.#send("/api/recovery-key/check", { body: { recoveryKey } });
+	}
+
+	/** The writer has copied, printed, saved or written down the new recovery key, and must be told if it will never work. */
+	noteKeyTaken() {
+		this.#newKey ??= { mayWork: false };
+	}
+
+	/** False if the writer has not taken the new recovery key, or if it may work. */
+	get isNewKeyUseless() {
+		return this.#newKey?.mayWork === false;
+	}
+
+	/** The screen with the new recovery key is gone. */
+	forgetNewKey() {
+		this.#newKey = undefined;
 	}
 
 	async setRecoveryKey(passphrase: string, recoveryKey: string) {
@@ -283,6 +337,39 @@ class Server {
 
 	async changeTheme(theme: Theme) {
 		await this.#changeSettings("/api/theme", { theme });
+	}
+
+	async loadBackups() {
+		const secret = this.#second;
+		const backups = await (await this.#send("/api/backups", { method: "GET" })).json();
+		if (secret === this.#second) this.backups = backups;
+	}
+
+	/** An empty path keeps backups on this computer. */
+	async useBackupFolder(folder: string) {
+		await this.#send("/api/backups/folder", { body: { folder } });
+		await this.backUp();
+	}
+
+	async backUp() {
+		try {
+			await this.#send("/api/backups/make");
+		} finally {
+			await this.loadBackups().catch(() => {});
+		}
+	}
+
+	async olderCopies(): Promise<OlderCopies> {
+		return await (await this.#send("/api/backups/older", { method: "GET" })).json();
+	}
+
+	/** Makes a new backup first. */
+	async deleteOlderCopies() {
+		try {
+			await this.#send("/api/backups/delete-older");
+		} finally {
+			await this.loadBackups().catch(() => {});
+		}
 	}
 
 	/** The page changes at once, and changes back if the server refuses. */
@@ -405,6 +492,26 @@ class Server {
 		await this.#send("/api/kept/told", { body: { kept, offset: offset() } });
 	}
 
+	/** Returns the path of the new folder. Aborting the signal stops the export, and the server then removes what it has written. */
+	async exportJournal(folder: string, signal: AbortSignal): Promise<string> {
+		return (await this.#ask("/api/export", { folder, offset: offset() }, { keepalive: false, signal })).folder;
+	}
+
+	/** Sets a copy of the damaged journal aside, and then deletes everything that is damaged. */
+	async repair() {
+		await this.#send("/api/repair");
+		this.repaired = this.state.damage;
+		this.#show("starting"); // the next screen can be the same one, but the journal can be changed there
+		await this.refresh();
+	}
+
+	/** Restoring needs a locked journal. */
+	async lockToRestore() {
+		this.wantsBackup = true;
+		await this.lock();
+		this.wantsBackup = false;
+	}
+
 	/** Like quit, this never fails: when the server does not do it, the page either shows why or stays as it was. */
 	async lock() {
 		if (this.writing && !(await this.writing.mayLeave())) return;
@@ -447,7 +554,7 @@ class Server {
 		try {
 			const { secret } = await this.#ask(path, body);
 			this.#keep(this.#first, secret);
-			this.notice = undefined;
+			this.notice = this.repaired = undefined;
 			this.isNew = isNew;
 			this.#attend();
 			await this.refresh();
@@ -468,25 +575,35 @@ class Server {
 		}
 	}
 
-	/**
-	 * If the journal is locked meanwhile, the next screen says how the change ended. The server finishes a change even if the
-	 * connection breaks, so nothing was changed only if it says so, or if this request was never sent.
-	 */
-	async #change(what: "passphrase" | "key", path: string, body: object, kept: Notice = `${what}_kept`) {
+	/** The server finishes a change even if the connection breaks, so a lost answer does not mean that nothing was changed. */
+	async #change(what: SecretName, path: string, body: object, refused?: Notice) {
+		await this.#settle(what, async () => {
+			try {
+				await this.#send(path, { body, id: crypto.randomUUID() });
+			} catch (error) {
+				if (!isUnsure(error)) throw error;
+				await this.#contact(this.#secret).catch(() => {}); // the journal may be locked by now
+				throw new ServerError(`${what}_unsure`);
+			}
+		}, refused);
+	}
+
+	/** Follows a change of a secret to its end. If its screen is gone by then, the next one says how the change ended. */
+	async #settle(what: SecretName, change: () => Promise<void>, refused: Notice = `${what}_kept`) {
+		const newKey = this.#newKey;
+		const mightWork = !!newKey?.mayWork;
 		let notice: Notice = `${what}_changed`;
+		if (newKey) newKey.mayWork = true;
 		try {
-			await this.#send(path, { body, id: crypto.randomUUID() });
+			await change();
 			this.#unsure.delete(what);
 		} catch (error) {
-			const isKnown = error instanceof ServerError && error.path === path && !["internal", "repeated"].includes(error.code);
-			if (!isKnown) {
-				this.#unsure.add(what);
-				await this.#contact(this.#secret).catch(() => {}); // the journal may be locked by now
-			}
-			notice = this.#unsure.has(what) ? `${what}_unsure` : kept;
-			throw isKnown ? error : new ServerError(`${what}_unsure`);
+			if (isUnsure(error)) this.#unsure.add(what);
+			else if (newKey) newKey.mayWork = mightWork;
+			notice = this.#unsure.has(what) ? `${what}_unsure` : refused;
+			throw error;
 		} finally {
-			if (!this.isOpen) this.notice = notice;
+			if (!this.isOpen && this.view !== "none") this.notice = notice;
 		}
 	}
 
@@ -499,7 +616,7 @@ class Server {
 			state = await (await this.#send("/api/state", { method: "GET" })).json();
 		} catch (error) {
 			const code = error instanceof ServerError ? error.code : undefined;
-			if (code === "interrupted") return this.#left ? undefined : this.refresh(); // the server is still there
+			if (code === "interrupted") return this.#left ? undefined : this.refresh(); // the server is still there, or this tab has no secret anymore
 			state = { journal: "problem", problem: code };
 		}
 		if (secret !== this.#secret) return;
@@ -558,9 +675,7 @@ class Server {
 
 	/** While this runs, the server still accepts changes. It locks the journal when all pages have said goodbye, or after two seconds. */
 	async #saveLast() {
-		this.writing?.confirmTag?.();
-		this.writing?.hurry(); // an earlier save could take all of this time
-		await Promise.race([this.writing?.finish(), sleep(lastSaveLimit)]);
+		await this.writing?.saveLast();
 		if (this.#second) this.#sayGoodbye();
 	}
 
@@ -667,27 +782,28 @@ class Server {
 
 	#show(view: View) {
 		if (this.#left) return;
-		if (view !== "open" && this.writing && !this.writing.isSaved) this.notice = "text_unsaved";
-		if (view !== "open") this.settings = undefined;
+		if (view !== "open" && this.writing?.stop() === false) this.notice = "text_unsaved";
+		if (view !== "open") {
+			this.settings = this.backups = undefined;
+			this.asksAboutOlderCopies = false;
+		}
+		if (this.#newKey && view !== this.view && view !== "open") this.notice = this.isNewKeyUseless ? "key_useless" : "key_unsure";
 		this.view = view;
 		flushSync(); // what was visible must be gone before the page does anything else
 	}
 
-	#refuseIfGone() {
-		if (this.view === "gone") throw new ServerError("gone");
+	#refuseIfGone(code = "gone") {
+		if (this.view === "gone") throw new ServerError(code);
 	}
 
 	/**
-	 * After a failure, updates the view and the session if needed, and then throws a ServerError. If id is given, the server
-	 * notices when the browser sends the request again by itself.
+	 * After a failure, updates the view and the session if needed, and then throws a ServerError. Its code is "interrupted" if the
+	 * request was sent but not answered in time, even if the server is gone or the journal is locked by now. If id is given, the
+	 * server notices when the browser sends the request again by itself.
 	 */
 	async #send(path: string, { secret = this.#secret, body, id, ...options }: { secret?: string | null; body?: object; id?: string } & Omit<RequestInit, "body"> = {}) {
 		this.#refuseIfGone();
-		if (body && this.covered && !presencePaths.includes(path)) {
-			await this.#confirm().catch((error) => {
-				throw new ServerError(error.code, error.details, undefined, path);
-			});
-		}
+		if (body && this.covered && !presencePaths.includes(path)) await this.#confirm();
 		let response: Response;
 		try {
 			response = await fetch(path, {
@@ -699,12 +815,12 @@ class Server {
 		} catch {
 			if (!this.#left && !options.signal?.aborted && path !== "/api/contact") {
 				this.covered = true;
-				await this.#confirm();
-				this.#attend(); // the new stream confirms that the journal is still open
+				// The new stream confirms that the journal is still open.
+				await this.#confirm().then(() => this.#attend(), () => {});
 			}
 			throw new ServerError("interrupted");
 		}
-		this.#refuseIfGone();
+		this.#refuseIfGone("interrupted");
 		if (response.ok) return response;
 		const { error, ...details } = await response.json();
 		if (details.seconds) this.#startWaiting(details.seconds);
@@ -717,7 +833,7 @@ class Server {
 		} else if (error === "unauthorized" && secret === this.#first) {
 			this.#endSession("no_session");
 		}
-		throw new ServerError(error, details, undefined, path);
+		throw new ServerError(error, details);
 	}
 }
 

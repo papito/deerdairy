@@ -24,8 +24,6 @@
 	let step = $state<"show" | "type">("show");
 	let suggestion = $state.raw(server.suggestRecoveryKey());
 	let message = $state("");
-	let isTaken = false; // copied, printed, saved or written down
-	let mayWork = false; // the last step is running, or has failed although the key may have been set
 	let leave = $state<() => void>(); // what the writer has chosen, but must confirm first
 	let typed = $state("");
 	let passphrase = $state("");
@@ -34,19 +32,14 @@
 	const number = 1 + (crypto.getRandomValues(new Uint8Array(1))[0]! % 7);
 	const made = m.key_paper_date({ date: today() });
 
-	const { view } = server;
-
 	$effect(() => () => {
 		URL.revokeObjectURL(file);
-		// While effects end, Svelte still returns the view from before.
-		queueMicrotask(() => {
-			if (isTaken && server.view !== view && !server.isOpen) server.notice = mayWork ? "key_unsure" : "key_useless";
-		});
+		server.forgetNewKey();
 	});
 
 	async function copy(recoveryKey: string) {
 		message = "";
-		isTaken = true;
+		server.noteKeyTaken();
 		try {
 			await navigator.clipboard.writeText(recoveryKey);
 			message = m.key_copied();
@@ -64,12 +57,12 @@
 		link.download = `${m.key_file()}.txt`;
 		link.click();
 		message = m.key_saved();
-		isTaken = true;
+		server.noteKeyTaken();
 	}
 
 	/** A key on paper or in a file looks valid for years, so the writer must know if it will never work. */
 	const confirmed = (action: () => void) => () => {
-		if (isTaken && !mayWork) leave = action;
+		if (server.isNewKeyUseless) leave = action;
 		else action();
 	};
 
@@ -96,14 +89,7 @@
 
 	async function finish(recoveryKey: string) {
 		await checkGroup(recoveryKey);
-		const mightWork = mayWork;
-		mayWork = true;
-		try {
-			await onfinish(recoveryKey, passphrase);
-		} catch (error) {
-			mayWork = mightWork || !(error instanceof ServerError && error.path) || error.code === "internal";
-			throw error;
-		}
+		await onfinish(recoveryKey, passphrase);
 	}
 </script>
 
@@ -125,11 +111,11 @@
 			<p class="key" translate="no">{@render groups(recoveryKey)}</p>
 			<div class="actions">
 				<Button onclick={() => copy(recoveryKey)}>{m.key_copy()}</Button>
-				<Button onclick={() => ((isTaken = true), print())}>{m.key_print()}</Button>
+				<Button onclick={() => (server.noteKeyTaken(), print())}>{m.key_print()}</Button>
 				<Button onclick={() => save(recoveryKey)}>{m.key_save()}</Button>
 			</div>
 			<div role="status">{message}</div>
-			<Button look="primary" onclick={() => ((step = "type"), (message = ""), (isTaken = true))}>{m.continue()}</Button>
+			<Button look="primary" onclick={() => ((step = "type"), (message = ""), server.noteKeyTaken())}>{m.continue()}</Button>
 			<div class="paper">
 				<h2>{m.key_file()}</h2>
 				<p class="paper-key" translate="no">{@render groups(recoveryKey)}</p>

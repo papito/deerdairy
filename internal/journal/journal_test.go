@@ -84,7 +84,7 @@ func closeJournal(t *testing.T, j *journal.Journal) {
 // useStore opens the records without the journal package.
 func useStore(t *testing.T, paths securestore.Paths, use func(store *securestore.Store) error) {
 	t.Helper()
-	store, err := securestore.Open(t.Context(), paths, recoveryKey)
+	store, err := securestore.Open(t.Context(), paths, recoveryKey, journal.ContentVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestDamagedSummaryIsReported(t *testing.T) {
 	change(t, paths, `UPDATE top SET data = x'00'`)
 	j := open(t, paths)
 	defer closeJournal(t, j)
-	if got, want := j.Damage(), (journal.Damage{Structure: true}); got != want || !j.LastChange().IsZero() {
+	if got, want := j.Damage(), (journal.Damage{Structure: true, Summary: true}); got != want || !j.LastChange().IsZero() {
 		t.Errorf("the damage is %+v, and the last change at %v", got, j.LastChange())
 	}
 }

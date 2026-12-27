@@ -2,8 +2,8 @@ import type { Page } from "@playwright/test";
 import { day } from "../src/dates.ts";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, allTags, answerOf, ask, checkScreen, click, createJournal, editor, entries, expect, expectOpen, expectSaved, goBack, looks, newId, openEntry,
-	sidebar, startEntry, storedTexts, tabTo, tagNamed, test, today, unlock,
+	addEntry, alert, allTags, answerOf, ask, checkScreen, click, createJournal, editor, entries, expect, expectOpen, expectSaved, goBack, holdNextSave, looks, newId, openEntry,
+	recordRequests, sidebar, startEntry, storedTexts, tabTo, tagField, tagNamed, test, today, unlock,
 } from "./app.ts";
 
 const main = (page: Page) => page.getByRole("main");
@@ -260,6 +260,58 @@ test("deleting for good says first what goes too, and cannot be undone", async (
 	expect(await ask(page, "/api/entries/read", { id: last })).toEqual({ error: "gone" });
 });
 
+test("what is deleted for good can be removed from backups too", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	const id = await addEntry(page, "Two", { newTags: ["Work"] });
+	await rewrite(page, id, "Three");
+	await ask(page, "/api/entries/delete", { id: await addEntry(page, "One") });
+	await deleteTag(page, "Work");
+	const requests = recordRequests(page, "/api/backups/delete-older");
+	const deleteForGood = async (fromBackups: boolean) => {
+		if (fromBackups) await dialog(page).getByLabel(m.delete_from_backups()).check();
+		await confirm(page, m.delete_for_good());
+	};
+	const deleteOlder = async () => {
+		await expect(dialog(page)).toContainText(m.older_backups({ number: 1 }));
+		await confirm(page, m.older_delete());
+		await expect(dialog(page)).toContainText(m.older_done_text());
+		await confirm(page, m.close());
+		await noDialog(page);
+		await expect(title(page)).toBeFocused();
+	};
+
+	await page.reload();
+	await showDeleted(page);
+	await on(page, m.delete_for_good(), "One").click();
+	await deleteForGood(true);
+	await expect(entries(page)).toHaveCount(0); // the question stays when its entry is gone
+	await deleteOlder();
+	await deletedTags(page).getByRole("button", { name: m.delete_for_good() }).click();
+	await deleteForGood(true);
+	await expect(page.getByText(m.deleted_empty())).toBeVisible();
+	await deleteOlder();
+	expect(requests).toHaveLength(2);
+
+	await click(page, m.list_close());
+	await openEntry(page, "Three");
+	await openVersions(page);
+	await click(page, m.versions_clear());
+	await deleteForGood(true);
+	await expect(main(page).locator("details")).toHaveCount(0);
+	await deleteOlder();
+	expect(requests).toHaveLength(3);
+
+	await rewrite(page, id, "Four");
+	await page.reload();
+	await openEntry(page, "Four");
+	await openVersions(page);
+	await click(page, m.versions_clear());
+	await deleteForGood(false);
+	await noDialog(page);
+	expect(requests).toHaveLength(3);
+});
+
 for (const timezoneId of ["UTC", "Pacific/Kiritimati", "America/St_Johns"]) {
 	test.describe(() => {
 		test.use({ timezoneId });
@@ -325,17 +377,6 @@ async function viewVersion(page: Page, text: string) {
 	if (!(await versions(page).first().isVisible())) await openVersions(page);
 	await versions(page).getByRole("button").last().click();
 	await expect(dialog(page)).toContainText(text);
-}
-
-/** The next save reaches the server only when the test lets it. */
-async function holdNextSave(page: Page) {
-	const [started, released] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-	await page.route("**/api/entries/save", async (route) => {
-		started.resolve();
-		await released.promise;
-		await route.continue();
-	}, { times: 1 });
-	return { started: started.promise, release: released.resolve };
 }
 
 test("a past version is restored after the open entry is saved, also while a save is running", async ({ openTab }) => {
@@ -435,6 +476,30 @@ test("a tab that turns out to be out of date says so instead of restoring", asyn
 	await noDialog(page);
 	await expect(alert(page)).toContainText(m.out_of_date_version());
 	expect(await storedTexts(page)).toEqual(["Theirs"]);
+});
+
+test("a past version is not restored before the writer has seen that a tag name was refused", async ({ openTab }) => {
+	const page = await openTab();
+	await createJournal(page);
+	await openChanged(page);
+	const save = await holdNextSave(page);
+	await editor(page).click();
+	await page.keyboard.press("End");
+	await page.keyboard.type("!");
+	await save.started;
+	const name = "x".repeat(51);
+	await tagField(page).fill(name);
+	await viewVersion(page, "Before");
+	await confirm(page, m.version_restore());
+	save.release();
+	await noDialog(page);
+	await expect(alert(page)).toHaveText(m.error_tag_name_too_long());
+	await expect(tagField(page)).toHaveValue(name);
+	expect(await storedTexts(page)).toEqual(["Now!\n"]);
+
+	await viewVersion(page, "Before");
+	await confirm(page, m.version_restore());
+	await expect(editor(page)).toHaveText("Before");
 });
 
 test("nothing is overwritten if the answer to restoring a past version is lost", async ({ openTab }) => {
