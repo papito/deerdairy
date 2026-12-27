@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/web"
 )
 
@@ -119,7 +120,7 @@ func useServer(t *testing.T, folder string) {
 		post("/api/backups/folder", second, fmt.Sprintf(`{"folder":%q}`, path), want)
 	}
 	post("/api/backups/make", second, "", http.StatusNoContent)
-	must(os.Rename(drive, drive+"-unplugged"))
+	must(disk.MoveFolder(drive, drive+"-unplugged"))
 	post("/api/backups/make", second, "", http.StatusConflict)
 	if status, answer := send("GET", "/api/backups", second, "same-origin", jsonType, ""); status != http.StatusOK {
 		t.Errorf("status %d, %s", status, answer)

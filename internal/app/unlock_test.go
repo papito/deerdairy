@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/disk/disktest"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
@@ -260,14 +261,14 @@ func catch(do func() error) (err error) {
 func moveAway(t *testing.T, path string) (undo func()) {
 	t.Helper()
 	other := filepath.Join(t.TempDir(), "moved")
-	if err := os.Rename(path, other); err != nil {
+	if err := disk.MoveFolder(path, other); err != nil {
 		t.Fatal(err)
 	}
 	return func() {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(err)
 		}
-		if err := os.Rename(other, path); err != nil {
+		if err := disk.MoveFolder(other, path); err != nil {
 			t.Fatal(err)
 		}
 	}

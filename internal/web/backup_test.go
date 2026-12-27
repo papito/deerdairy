@@ -12,6 +12,7 @@ import (
 
 	"github.com/papito/deerdairy/internal/app"
 	"github.com/papito/deerdairy/internal/backup"
+	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/disk/disktest"
 )
 
@@ -153,12 +154,12 @@ func TestOlderCopiesAreCountedAndThenDeleted(t *testing.T) {
 	}
 	s.expect("GET", "/api/backups/older", tab, "", 200, older(2))
 
-	if err := os.Rename(drive, drive+"-unplugged"); err != nil {
+	if err := disk.MoveFolder(drive, drive+"-unplugged"); err != nil {
 		t.Fatal(err)
 	}
 	s.expect("GET", "/api/backups/older", tab, "", 409, `{"error":"backup_folder_missing"}`)
 	s.expect("POST", "/api/backups/delete-older", tab, "", 409, `{"error":"backup_folder_missing"}`)
-	if err := os.Rename(drive+"-unplugged", drive); err != nil {
+	if err := disk.MoveFolder(drive+"-unplugged", drive); err != nil {
 		t.Fatal(err)
 	}
 	s.expect("GET", "/api/backups/older", tab, "", 200, older(2))
