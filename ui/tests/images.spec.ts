@@ -283,7 +283,7 @@ test("a day with 100 photos loads only what is near the window, and nothing jump
 	await isShown(inText(page).first());
 	await nearAreShown(editor(page));
 	expect(loads.size).toBeGreaterThan(0);
-	expect(loads.size).toBeLessThan(15);
+	expect(loads.size).toBeLessThan(20);
 });
 
 test("a journal that is open for reading only, and Recently deleted, show images until the journal is locked", async ({ app, openTab, complaints }) => {

@@ -84,8 +84,8 @@ for (const look of looks) {
 
 test("files are added in order by button, drop and paste, and removed, with the keyboard too", async ({ openTab }) => {
 	const page = await open(openTab);
+	const choosing = page.waitForEvent("filechooser"); // Playwright misses a file chooser that opens a moment after this
 	await tabTo(page, attached(page).getByRole("button", { name: m.files_add() }));
-	const choosing = page.waitForEvent("filechooser");
 	await page.keyboard.press("Enter");
 	await (await choosing).setFiles([{ name: "1 湖.txt", mimeType: "", buffer: Buffer.from("lake") }, { name: "2 empty", mimeType: "", buffer: Buffer.alloc(0) }]);
 	await expect(rows(page)).toHaveText([/1 湖\.txt/, /2 empty/]);

@@ -155,4 +155,5 @@ jobs:
         run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ matrix.browser }}
 
       - name: Test
-        run: npm test -- --project ${{ matrix.browser }} --shard ${{ matrix.shard }}
+        # The disks of Linux runners can take over a second for each save, which is too slow for the time that locking gives a page.
+        run: ${{ runner.os == 'Linux' && 'TMPDIR=/dev/shm' || '' }} npm test -- --project ${{ matrix.browser }} --shard ${{ matrix.shard }}

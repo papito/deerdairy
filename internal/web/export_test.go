@@ -187,6 +187,7 @@ func TestExportThatIsStoppedLeavesNothing(t *testing.T) {
 		"by the page": {stop: func(_ writer, connection net.Conn, request context.Context) {
 			_ = connection.Close()
 			<-request.Done()
+			time.Sleep(100 * time.Millisecond) // the context of the export ends a moment later
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
