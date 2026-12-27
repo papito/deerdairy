@@ -8,6 +8,8 @@ import Controls from "./Controls.svelte";
 overwriteGetLocale(() => document.documentElement.lang as Locale);
 mount(Controls, { target: document.body });
 
+const fileOf = (id: string) => ({ id, name: "", type: "", size: 0, image: true });
+
 async function whenShown(target: HTMLElement) {
 	while (!target.querySelector(".text:not(.raw)")?.firstChild) await new Promise((resolve) => setTimeout(resolve));
 	return target.querySelector<HTMLElement>(".text")!;
@@ -17,7 +19,7 @@ async function whenShown(target: HTMLElement) {
 async function openEditor(text: string) {
 	const target = document.body.appendChild(document.createElement("section"));
 	let changes = 0;
-	const editor = mount(Editor, { target, props: { text, editable: true, onchange: () => changes++, onescape: () => {} } });
+	const editor = mount(Editor, { target, props: { text, editable: true, fileOf, onimages: () => {}, onchange: () => changes++, onfiles: () => {}, onenlarge: () => {}, onescape: () => {} } });
 	const root = await whenShown(target);
 	return {
 		root,

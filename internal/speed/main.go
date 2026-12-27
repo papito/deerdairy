@@ -179,7 +179,7 @@ func measureStorage(ctx context.Context, folder string) (found speed, err error)
 	defer func() { err = errors.Join(err, opened.Close()) }()
 	exports := filepath.Join(folder, exportsFolder)
 	write := func(ctx context.Context) error {
-		_, err := export.Write(ctx, opened, exports, time.Now(), "")
+		_, err := export.Write(ctx, opened, exports, time.Now())
 		return err
 	}
 	if err := errors.Join(os.Mkdir(exports, 0o700), repeat(1, task{&found.export, func() error { return write(ctx) }})); err != nil {

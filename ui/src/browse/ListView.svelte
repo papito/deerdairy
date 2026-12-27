@@ -80,9 +80,9 @@
 					{#if day !== before}
 						<h2>{dayName(day)}{#if day === today}<span translate="yes">{" · "}{m.today()}</span>{/if}</h2>
 					{/if}
-					{#each listed as { id, firstLine, tags: ids } (id)}
+					{#each listed as { id, firstLine, attachments, tags: ids } (id)}
 						<article data-entry={id}>
-							<EntryLine {firstLine} {ids} {tags} onopen={() => trail.go({ screen: "entry", id, date: day })} />
+							<EntryLine {firstLine} {attachments} {ids} {tags} onopen={() => trail.go({ screen: "entry", id, date: day })} />
 						</article>
 					{/each}
 				</section>

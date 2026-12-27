@@ -12,8 +12,7 @@
 	const { onback }: { onback: () => void } = $props();
 
 	let folder = $state("");
-	/** The path of the new folder, once the export is finished. */
-	let exported = $state("");
+	let exported = $state.raw<Awaited<ReturnType<typeof server.exportJournal>>>();
 	let running = $state.raw<AbortController>();
 	let wasStopped = $state(false);
 
@@ -35,7 +34,8 @@
 
 {#if exported}
 	<Result title={m.export_done_title()} ondone={onback}>
-		<p>{m.export_done_text()} <span translate="no">{exported}</span></p>
+		<p>{m.export_done_text()} <span translate="no">{exported.folder}</span></p>
+		{#if exported.attachmentsMissing}<Message kind="warning">{m.export_attachments_missing()}</Message>{/if}
 		<Message kind="warning">{m.export_warning_plain()}</Message>
 	</Result>
 {:else}
@@ -44,6 +44,7 @@
 		<Message kind="warning">
 			<ul>
 				<li>{m.export_warning_plain()}</li>
+				<li>{m.export_warning_location()}</li>
 				<li>{m.export_warning_synced()}</li>
 			</ul>
 		</Message>

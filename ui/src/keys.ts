@@ -41,6 +41,7 @@ export const editorKeys: Shortcut[] = [
 	{ keys: isSafari ? "Mod+Alt+Shift+V" : "Mod+Shift+V", label: m.key_paste_plain },
 	{ keys: "Mod+Z", label: m.key_undo },
 	{ keys: "Mod+Shift+Z", label: m.key_redo },
+	{ keys: "Enter", label: m.key_image },
 	{ keys: "Escape", label: m.key_leave },
 ];
 

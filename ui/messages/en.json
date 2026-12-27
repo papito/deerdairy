@@ -249,14 +249,14 @@
 	"entry_deleted": "This entry is in Recently deleted.",
 	"entry_deleted_tag": "It has nothing but the tag “{name}”, which was deleted.",
 
-	"out_of_date_version": "This entry was changed in another tab, so this tab has stopped saving. Your text was kept as a past version.",
-	"out_of_date_deleted": "This entry was deleted in another tab. Your text was kept as a new entry.",
-	"out_of_date_nothing": "This entry was changed in another tab, so your last change to its date or tags was not saved.",
+	"out_of_date_version": "This entry was changed in another tab, so this tab has stopped saving. Your changes were kept as a past version.",
+	"out_of_date_deleted": "This entry was deleted in another tab. Your changes were kept as a new entry.",
+	"out_of_date_nothing": "This entry was changed in another tab, so your last change was not saved.",
 	"out_of_date_load": "Load the newer version",
 	"out_of_date_open_new": "Open the new entry",
 
-	"kept_version": "A tab with an older version of an entry had unsaved text. The text was kept as a past version of that entry.",
-	"kept_entry": "A tab had unsaved text from an entry that was deleted. The text was kept as a new entry.",
+	"kept_version": "A tab with an older version of an entry had unsaved changes. They were kept as a past version of that entry.",
+	"kept_entry": "A tab had unsaved changes to an entry that was deleted. They were kept as a new entry.",
 	"kept_open": "Open the entry",
 	"kept_done": "Do not show this again",
 
@@ -264,6 +264,71 @@
 	"leave_text": "Your last changes could not be saved. If you leave now, they will be lost.",
 	"leave_confirm": "Leave without saving",
 	"leave_stay": "Keep writing",
+	"leave_files_title": "Leave without these files?",
+	"leave_files_text": "These files are not in the entry yet. If you leave now, they will not be added.",
+	"leave_files_confirm": "Leave without them",
+
+	"attachments": "Attachments",
+	"files_add": "Add files",
+	"files_adding": "Adding files…",
+	"files_added": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} file was added.",
+				"count=other": "{number} files were added."
+			}
+		}
+	],
+	"files": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} file",
+				"count=other": "{number} files"
+			}
+		}
+	],
+	"photos": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "{number} photo",
+				"count=other": "{number} photos"
+			}
+		}
+	],
+	"file_adding": "Adding {name}",
+	"file_cancel": "Stop adding {name}",
+	"file_remove": "Remove {name}",
+	"file_not_added": "“{name}” was not added.",
+	"file_save": "Save {name}",
+	"file_save_note": "Saved copies go to your downloads folder and are not encrypted.",
+	"file_damaged": "Damaged file",
+	"file_unknown": "File",
+	"file_other": "{extension} file",
+	"file_pdf": "PDF",
+	"file_document": "Document",
+	"file_spreadsheet": "Spreadsheet",
+	"file_presentation": "Presentation",
+	"file_archive": "Archive",
+	"file_video": "Video",
+	"file_audio": "Audio",
+	"file_web_page": "Web page",
+	"file_text": "Text",
+	"image": "Image",
+	"image_open": "Enlarge: {name}",
+	"image_number": "Image {number} of {total}",
+	"image_previous": "Previous image",
+	"image_next": "Next image",
+	"image_description": "Description",
+	"image_describe_below": "To add a description, move the image into the text.",
+	"image_move_into_text": "Move into the text",
+	"image_move_below": "Move below the text",
+	"image_unusable": "This image cannot be shown here.",
 
 	"tags": "Tags",
 	"tag_add": "Add a tag",
@@ -356,6 +421,7 @@
 	"key_paste_plain": "Paste without formatting",
 	"key_undo": "Undo",
 	"key_redo": "Redo",
+	"key_image": "Enlarge the selected image",
 	"key_leave": "Leave the text",
 
 	"link_title": "Link",
@@ -668,11 +734,12 @@
 
 	"export": "Export",
 	"export_title": "Export your journal",
-	"export_text": "An export is a copy of your journal in plain files that you can read without Deer Dairy. Each entry becomes one Markdown file.",
+	"export_text": "An export is a copy of your journal in plain files that you can read without Deer Dairy. Each entry becomes one Markdown file. Attachments are copied exactly as you added them.",
 	"export_warning_plain": "The files are not encrypted. Anyone who can open them can read your journal.",
 	"export_warning_synced": "If you choose a folder that is synced, for example with iCloud Drive, Dropbox or OneDrive, the files are uploaded to that service.",
+	"export_warning_location": "Photos may contain the location where they were taken. The export does not remove it.",
 	"export_left_out": "Past versions and everything in Recently deleted are left out.",
-	"export_damage": "Part of your journal is damaged. The damaged items are left out too. The README file in the export says how many there are.",
+	"export_damage": "Part of your journal is damaged. The damaged items are left out too. The README file in the export has the details.",
 	"export_folder": "Folder",
 	"export_folder_hint": "Paste the full path of an existing folder. Deer Dairy makes a new folder inside it for the export.",
 	"export_working": "Exporting your journal. This can take a while.",
@@ -680,9 +747,12 @@
 	"export_stopped": "The export was stopped. Deer Dairy is removing the files it wrote. If you later find a folder in the folder you chose whose name starts with “Deer Dairy export” and ends with “.tmp”, you can delete it.",
 	"export_done_title": "Your journal was exported",
 	"export_done_text": "The files are in this folder:",
-	"export_readme": "Deer Dairy export, made on {date}\n\nThis folder is a copy of a Deer Dairy journal in plain files. The files are not encrypted, so anyone who can open them can read them.\n\nWhat is in this folder\n\n- A folder for each year, with one file for each entry. Each file is named after the entry date. If a day has several entries, their files are numbered.\n- Each file starts with a short header: the entry date, when the entry was written and last edited, and its tags. The text of the entry follows. It is Markdown (CommonMark with strikethrough and task lists), which any text editor can open.\n- journal.json has the same entries in one file, for other programs. It also has the color and emoji of each tag.\n\nWhat is left out\n\n- Past versions of entries\n- Entries and tags in Recently deleted\n",
+	"export_attachments_missing": "Some attachments could not be read, so they are missing from the export. The README file lists them.",
+	"export_readme": "Deer Dairy export, made on {date}\n\nThis folder is a copy of a Deer Dairy journal in plain files. The files are not encrypted, so anyone who can open them can read them.\n\nWhat is in this folder\n\n- A folder for each year, with one file for each entry. Each file is named after the entry date. If a day has several entries, their files are numbered.\n- In each of these folders, a folder named “attachments” with the files attached to the entries of that year, exactly as they were added. Photos may contain the location where they were taken. If several attachments have the same name, they are numbered. Names that some systems do not allow are adjusted.\n- The file of an entry starts with a short header: the entry date, when the entry was written and last edited, its tags and its attachments. The text of the entry follows. It is Markdown (CommonMark with strikethrough and task lists), which any text editor can open. Attachments that do not appear in the text are listed separately, with a line between them and the text.\n- journal.json has the same entries in one file, for other programs. It also has the color and emoji of each tag, and the original name of each attachment. In its texts, the address of an image contains the id of the attachment, not its name.\n\nWhat is left out\n\n- Past versions of entries\n- Entries and tags in Recently deleted\n",
 	"export_readme_damage": "\nPart of the journal was damaged when this export was made, so some of it may be missing here.\n",
 	"export_readme_damaged_items": "Damaged items: {number}\n",
+	"export_readme_missing": "\nThese attachments could not be read, so they are missing from this export:\n\n",
+	"export_missing": "This attachment could not be read, so it is missing from this export: {name}",
 
 	"key_check_title": "Check your recovery key",
 	"key_check": "Check",
@@ -704,11 +774,13 @@
 	"notice_key_useless": "Your new recovery key will never work, because the last step was not finished in time. Destroy every copy of it, so that you do not rely on it later. If your journal already has a recovery key, that one still works.",
 	"notice_key_unsure": "Your recovery key may or may not have been changed. Keep every recovery key you have, and check them in the settings.",
 	"notice_text_unsaved": "Your last changes to an entry may not have been saved, because your journal was closed first.",
+	"notice_files_unsaved": "Some files were not added to your entry, because your journal was closed first. Your last changes to the entry may not have been saved either.",
 	"notice_aside": "Your journal was set aside. It is now in this folder:",
 
 	"settings_damaged": "Some settings were damaged, so they were reset to their defaults. The old file was kept as settings.damaged.json.",
 	"settings_unreadable": "Some settings, such as the theme, could not be read. Deer Dairy is using the defaults for these and cannot save changes to them.",
 
+	"error_attachment_damaged": "This file is damaged, so it cannot be saved. In the settings, you can check your journal for more damage.",
 	"error_attachment_too_large": "This file is too large. You can attach files up to 500 MB.",
 	"error_backup_attachments_gone": "Deer Dairy stopped because it can no longer open the folder with your backups. Nothing was deleted. Make sure its drive is connected, then try again.",
 	"error_backup_attachments_unreadable": "Deer Dairy stopped because it cannot read some attachments in your backups. Nothing was deleted. Reconnect the drive with your backups, or wait until your sync service has downloaded all files. Then try again.",
@@ -724,10 +796,13 @@
 	"error_disk_full": "The disk is full. Free up some space and try again.",
 	"error_export_folder_missing": "This folder was not found. Check that it exists and that you pasted its full path.",
 	"error_export_folder_not_writable": "Deer Dairy cannot write to this folder. Choose another one.",
+	"error_file_unreadable": "The file could not be read. It may have been changed, moved or deleted. Try adding it again.",
+	"error_files_not_added": "Some files are still being added to this entry. Wait until they are added, or stop adding them.",
 	"error_folder_not_absolute": "This is not a full path. A full path starts with / or with a drive letter, such as D:\\.",
 	"error_gone": "This is no longer here. It may have been changed or deleted in another tab.",
 	"error_image_not_allowed": "This entry cannot be saved because it has an image that is not an attachment. Remove this image to save the entry: {address}",
 	"error_in_use": "Another program is using the files of your journal. Close that program or wait a moment, then try again.",
+	"error_is_folder": "This is a folder. Add the files inside it instead.",
 	"error_journal_exists": "There is already a journal.",
 	"error_journal_open": "Your journal is open in another tab. Lock it first.",
 	"error_key_slots_damaged": "The part of the journal that checks your passphrase is damaged.",

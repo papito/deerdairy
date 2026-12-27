@@ -220,10 +220,8 @@ func copyAgain(ctx context.Context, j *journal.Journal, id securestore.ID, folde
 	}
 	defer endMaking()
 	err := j.CopyAgain(ctx, id, folder)
-	if err == nil {
-		slog.Info("replaced a damaged or missing copy of a file in the backups")
-	} else if ctx.Err() == nil && !errors.Is(err, securestore.ErrDamaged) {
-		err = fmt.Errorf("%w: %w", ErrCopyUnusable, err)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, securestore.ErrDamaged) {
+		return fmt.Errorf("%w: %w", ErrCopyUnusable, err)
 	}
 	return err
 }

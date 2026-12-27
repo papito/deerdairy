@@ -6,13 +6,15 @@
 		onclose: () => void; // must stop showing the dialog
 		/** For a text to read. The buttons stay in reach. */
 		isWide?: boolean;
+		/** For an image, which takes as much of the window as it can. Only screen readers get the title. */
+		isImage?: boolean;
 		/** Something is running, and the dialog has to show how it ends. */
 		isBusy?: boolean;
 		children: Snippet<[close: () => void]>;
 		actions: Snippet<[close: () => void]>;
 	};
 
-	const { title, onclose, isWide, isBusy, children, actions }: Props = $props();
+	const { title, onclose, isWide, isImage, isBusy, children, actions }: Props = $props();
 
 	const id = $props.id();
 	let dialog: HTMLDialogElement | null;
@@ -31,8 +33,8 @@
 	const close = () => dialog?.close();
 </script>
 
-<dialog class={{ wide: isWide }} bind:this={dialog} aria-labelledby={id} oncancel={(event) => isBusy && event.preventDefault()} onclose={() => isShown && onclose()}>
-	<h2 {id}>{title}</h2>
+<dialog class={{ wide: isWide, image: isImage }} bind:this={dialog} aria-labelledby={id} oncancel={(event) => isBusy && event.preventDefault()} onclose={() => isShown && onclose()}>
+	<h2 {id} class={{ "screen-reader-only": isImage }}>{title}</h2>
 	{@render children(close)}
 	<footer>{@render actions(close)}</footer>
 </dialog>
@@ -79,6 +81,13 @@
 		padding: calc(var(--unit) * 3) calc(var(--unit) * 6) calc(var(--unit) * 6);
 		background: var(--paper);
 		box-shadow: 0 var(--unit) var(--paper); /* covers a line of text that rounding leaves visible at the edge */
+	}
+
+	.image {
+		width: fit-content;
+		min-width: min(30em, 100vw - var(--unit) * 8);
+		max-width: calc(100vw - var(--unit) * 8);
+		max-height: calc(100dvh - var(--unit) * 8);
 	}
 
 	h2 {

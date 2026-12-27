@@ -7,3 +7,18 @@ export function completeAddress(typed: string): string {
 	if (/^[a-z][a-z\d+.-]*:(?!\d)/i.test(address)) return address;
 	return /^[^\s/@]+@[^\s/@]+$/.test(address) ? `mailto:${address}` : `https://${address}`;
 }
+
+const attachment = String.raw`attachments/([0-9a-f]{32})\.[0-9a-z]+`;
+const onlyAttachment = new RegExp(`^${attachment}$`);
+const image = new RegExp(String.raw`!\[((?:\\.|[^\]\\])*)\]\(<?${attachment}[^)]*\)`, "g");
+
+export const imageAddress = ({ id, type }: { id: string; type: string }) => `attachments/${id}.${type.split("/")[1]!.replace("jpeg", "jpg")}`;
+
+export const attachmentIn = (address: string) => onlyAttachment.exec(address)?.[1];
+
+export type TextImage = { id: string; description: string };
+
+/** This does not read the Markdown exactly, which would take longer. */
+export const findImages = (text: string): TextImage[] => [...text.matchAll(image)].map(([, description, id]) => ({ id: id!, description: description! }));
+
+export const describeImages = (text: string) => text.replace(image, "$1");

@@ -16,6 +16,7 @@ import (
 
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
+	"github.com/papito/deerdairy/ui"
 )
 
 var (
@@ -52,6 +53,7 @@ var empty = sync.OnceValues(func() ([]byte, error) {
 type desk struct {
 	*testing.T
 	*journal.Journal
+	paths  securestore.Paths
 	now    time.Time
 	folder string
 }
@@ -68,7 +70,7 @@ func sitDown(t *testing.T) *desk {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = j.Close() })
-	return &desk{t, j, now, t.TempDir()}
+	return &desk{t, j, paths, now, t.TempDir()}
 }
 
 func (d *desk) must(errs ...error) {
@@ -101,11 +103,11 @@ func (d *desk) tag(name string) (id securestore.ID) {
 	return id
 }
 
-func (d *desk) export() string {
+func (d *desk) export() Exported {
 	d.Helper()
-	name, err := Write(d.Context(), d.Journal, d.folder, d.now, "About this folder\n")
+	exported, err := Write(d.Context(), d.Journal, d.folder, d.now)
 	d.must(err)
-	return name
+	return exported
 }
 
 // files lists what is in a folder, with a slash after the name of each folder in it.
@@ -132,12 +134,19 @@ func (d *desk) read(path ...string) string {
 
 // exported is an entry as the files of an export have it.
 type exported struct {
-	File    string    `json:"file"`
-	Date    string    `json:"date"`
-	Written time.Time `json:"written"`
-	Edited  time.Time `json:"edited"`
-	Tags    []string  `json:"tags"`
-	Text    string    `json:"text"`
+	File        string    `json:"file"`
+	Date        string    `json:"date"`
+	Written     time.Time `json:"written"`
+	Edited      time.Time `json:"edited"`
+	Tags        []string  `json:"tags"`
+	Attachments []struct {
+		ID   string `json:"id"`
+		File string `json:"file"`
+		Name string `json:"name"`
+		Type string `json:"type"`
+		Size int64  `json:"size"`
+	} `json:"attachments"`
+	Text string `json:"text"`
 }
 
 // readMarkdown reads an entry back from its file, as a program that knows nothing about Deer Dairy would.
@@ -145,7 +154,7 @@ func (d *desk) readMarkdown(folder, file string) exported {
 	d.Helper()
 	header, text, found := strings.Cut(d.read(folder, file), "\n---\n\n")
 	lines := strings.Split(header, "\n")
-	if !found || len(lines) != 5 || lines[0] != "---" {
+	if !found || len(lines) != 6 || lines[0] != "---" {
 		d.Fatalf("%s has the header %q", file, header)
 	}
 	field := func(line int, name string) string {
@@ -158,7 +167,7 @@ func (d *desk) readMarkdown(folder, file string) exported {
 	read := exported{File: file, Date: field(1, "date"), Text: text}
 	written, writtenErr := time.Parse(time.RFC3339, field(2, "written"))
 	edited, editedErr := time.Parse(time.RFC3339, field(3, "edited"))
-	d.must(writtenErr, editedErr, json.Unmarshal([]byte(field(4, "tags")), &read.Tags))
+	d.must(writtenErr, editedErr, json.Unmarshal([]byte(field(4, "tags")), &read.Tags), json.Unmarshal([]byte(field(5, "attachments")), &read.Attachments))
 	read.Written, read.Edited = written, edited
 	return read
 }
@@ -184,11 +193,11 @@ func TestEntriesAndTagsReadBackFromTheFilesMatchTheJournal(t *testing.T) {
 		d.DeleteTag(t.Context(), d.tag("Deleted"), d.now),
 	)
 
-	name := d.export()
-	if name != "Deer Dairy export 2026-12-25" {
-		t.Errorf("the folder is %q", name)
+	made := d.export()
+	if made != (Exported{Folder: "Deer Dairy export 2026-12-25"}) {
+		t.Errorf("exported %+v", made)
 	}
-	folder := filepath.Join(d.folder, name)
+	folder := filepath.Join(d.folder, made.Folder)
 	files := d.files(folder)
 	if want := []string{
 		"0999/", "0999/0999-02-03.md", "2025/", "2025/2025-01-01.md",
@@ -196,7 +205,7 @@ func TestEntriesAndTagsReadBackFromTheFilesMatchTheJournal(t *testing.T) {
 	}; !slices.Equal(files, want) {
 		t.Errorf("the export has %q, want %q", files, want)
 	}
-	if readme := d.read(folder, "README.txt"); readme != "About this folder\n" {
+	if readme := d.read(folder, "README.txt"); readme != ui.Text("export_readme", "date", "2026-12-25") {
 		t.Errorf("the README is %q", readme)
 	}
 	const first = `---
@@ -204,6 +213,7 @@ date: 2026-12-24
 written: 2026-12-25T12:01:00-05:00
 edited: 2026-12-25T12:01:00-05:00
 tags: ["Work", "Lake: \"house\", #1"]
+attachments: []
 ---
 
 # Eve
@@ -256,11 +266,11 @@ Snow on the lake.
 func TestExistingFolderIsNeverReplaced(t *testing.T) {
 	d := sitDown(t)
 	d.write("2026-12-24", "first")
-	first := d.export()
+	first := d.export().Folder
 	before := d.files(filepath.Join(d.folder, first))
 	d.write("2026-12-25", "second")
 	d.must(os.WriteFile(filepath.Join(d.folder, first+" (3)"), nil, 0o600))
-	names := []string{first, d.export(), d.export()}
+	names := []string{first, d.export().Folder, d.export().Folder}
 	if want := []string{"Deer Dairy export 2026-12-25", "Deer Dairy export 2026-12-25 (2)", "Deer Dairy export 2026-12-25 (4)"}; !slices.Equal(names, want) {
 		t.Errorf("the folders are %q, want %q", names, want)
 	}
@@ -302,9 +312,9 @@ func TestExportThatStopsOrFailsLeavesNothing(t *testing.T) {
 				}
 			}
 			defer func() { afterEntry = func() {} }()
-			name, err := Write(ctx, d.Journal, d.folder, d.now, "About this folder\n")
-			if name != "" || !errors.Is(err, test.want) {
-				t.Errorf("got %q and the error %v", name, err)
+			made, err := Write(ctx, d.Journal, d.folder, d.now)
+			if made.Folder != "" || !errors.Is(err, test.want) {
+				t.Errorf("got %+v and the error %v", made, err)
 			}
 			if left, _ := os.ReadDir(d.folder); len(left) > 0 {
 				t.Errorf("%q is left", d.files(d.folder))

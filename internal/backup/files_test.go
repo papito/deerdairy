@@ -1,12 +1,14 @@
 package backup
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -241,6 +243,17 @@ func TestOnlyFilesThatNoBackupCanNeedAreDeleted(t *testing.T) {
 	}
 }
 
+// waiting is a context that calls a function each time something starts to wait for its end.
+type waiting struct {
+	context.Context
+	begins func()
+}
+
+func (w waiting) Done() <-chan struct{} {
+	w.begins()
+	return w.Context.Done()
+}
+
 func TestDamagedCopiesAreReplacedUnlessTheOriginalIsDamagedToo(t *testing.T) {
 	damage := func(t *testing.T, path string) {
 		t.Helper()
@@ -248,6 +261,7 @@ func TestDamagedCopiesAreReplacedUnlessTheOriginalIsDamagedToo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	const copiedMeanwhile = "missing, until a backup that is being made has copied it"
 	for name, test := range map[string]struct {
 		prepare         func(t *testing.T, original, copied string)
 		want            error
@@ -256,6 +270,7 @@ func TestDamagedCopiesAreReplacedUnlessTheOriginalIsDamagedToo(t *testing.T) {
 		"intact":                      {func(*testing.T, string, string) {}, nil, true, false},
 		"damaged":                     {func(t *testing.T, _, copied string) { damage(t, copied) }, nil, true, false},
 		"missing":                     {func(_ *testing.T, _, copied string) { _ = os.Remove(copied) }, nil, true, false},
+		copiedMeanwhile:               {func(_ *testing.T, _, copied string) { _ = os.Remove(copied) }, nil, true, false},
 		"damaged, like the original":  {func(t *testing.T, original, copied string) { damage(t, original); damage(t, copied) }, nil, false, true},
 		"in a folder that is missing": {func(_ *testing.T, _, copied string) { _ = os.RemoveAll(filepath.Dir(copied)) }, ErrMissing, false, false},
 		"damaged, and cannot be replaced": {func(t *testing.T, _, copied string) {
@@ -283,8 +298,17 @@ func TestDamagedCopiesAreReplacedUnlessTheOriginalIsDamagedToo(t *testing.T) {
 			}
 			test.prepare(t, original, copied)
 
+			ctx := waiting{t.Context(), sync.OnceFunc(func() {
+				if name != copiedMeanwhile {
+					return
+				}
+				if err := os.WriteFile(copied, before, 0o600); err != nil {
+					t.Error(err)
+				}
+				makeOld(t, root, j.ID())
+			})}
 			checked := 0
-			err = CheckCopies(t.Context(), j, root, securestore.ID{}, func(id securestore.ID, damaged bool) {
+			err = CheckCopies(ctx, j, root, securestore.ID{}, func(id securestore.ID, damaged bool) {
 				checked++
 				if id != added.Reveal().ID || damaged != test.damaged {
 					t.Errorf("checked %v, damaged: %v", id, damaged)
@@ -298,6 +322,9 @@ func TestDamagedCopiesAreReplacedUnlessTheOriginalIsDamagedToo(t *testing.T) {
 			}
 			if after, _ := os.ReadFile(copied); slices.Equal(after, before) != test.intact {
 				t.Errorf("the copy is intact: %v", !test.intact)
+			}
+			if name == copiedMeanwhile {
+				checkNotCopiedAgain(t, root, j.ID(), []string{file})
 			}
 		})
 	}

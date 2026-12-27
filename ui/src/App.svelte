@@ -45,11 +45,20 @@
 		if (document.activeElement === document.body) document.querySelector("h1")?.focus({ preventScroll: true });
 	}
 
+	/** A file that is dropped where nothing takes it would replace the page. */
+	function ignoreFile(event: DragEvent) {
+		if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
+		event.preventDefault();
+		event.dataTransfer.dropEffect = "none";
+	}
+
 	// During a swipe back, Safari shows a picture of the page before, which can be from the open journal.
 	$effect(() => {
 		if (!server.isOpen) return on(window, "wheel", (event) => Math.abs(event.deltaX) > Math.abs(event.deltaY) && event.preventDefault(), { passive: false });
 	});
 </script>
+
+<svelte:window ondragover={ignoreFile} ondrop={ignoreFile} />
 
 <p class="screen-reader-only" role="status">{server.view === "locked" ? m.locked_title() : ""}</p>
 <div class={{ covered: server.isOpen && server.covered }}>

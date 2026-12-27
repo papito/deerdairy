@@ -9,9 +9,10 @@ import (
 	"github.com/papito/deerdairy/internal/journal"
 )
 
-func TestImagesAndUnusualLinksAreRefused(t *testing.T) {
+func TestImagesFromElsewhereAndUnusualLinksAreRefused(t *testing.T) {
 	d := sitDown(t)
 	tab := d.newEntry().write("text")
+	photo := d.attach("lake.jpg").String()
 	for text, want := range map[string]string{
 		"[a](javascript:alert(1))":                             "javascript:alert(1)",
 		"[a]( <java script:alert(1)> 'title')":                 "java script:alert(1)",
@@ -34,6 +35,7 @@ func TestImagesAndUnusualLinksAreRefused(t *testing.T) {
 		"[a](//example.com)":                                   "//example.com",
 		"[a](/api/state)":                                      "/api/state",
 		"[a](other.md#part)":                                   "other.md#part",
+		"[a](attachments/" + photo + ".jpg)":                   "attachments/" + photo + ".jpg",
 		"[a](httpsx://example.com)":                            "httpsx://example.com",
 		"[a](https)":                                           "https",
 		"~~[a](x-https://example.com)~~":                       "x-https://example.com",
@@ -47,13 +49,18 @@ func TestImagesAndUnusualLinksAreRefused(t *testing.T) {
 		}
 	}
 	for text, want := range map[string]string{
-		"![a](https://example.com/1.png)":                 "https://example.com/1.png",
-		"![](//example.com/1.png)":                        "//example.com/1.png",
-		"[![a](http://example.com/1.png)](https://b.org)": "http://example.com/1.png",
-		"![a][b]\n\n[b]: https://example.com/1.png":       "https://example.com/1.png",
-		"![b]\n\n[b]: data:image/png;base64,AA==":         "data:image/png;base64,AA==",
-		"![a](attachments/1.jpg)":                         "attachments/1.jpg",
-		"![]()":                                           "",
+		"![a](https://example.com/1.png)":                   "https://example.com/1.png",
+		"![](//example.com/1.png)":                          "//example.com/1.png",
+		"[![a](http://example.com/1.png)](https://b.org)":   "http://example.com/1.png",
+		"![a][b]\n\n[b]: https://example.com/1.png":         "https://example.com/1.png",
+		"![b]\n\n[b]: data:image/png;base64,AA==":           "data:image/png;base64,AA==",
+		"![a](attachments/1.jpg)":                           "attachments/1.jpg",
+		"![]()":                                             "",
+		"![a](attachments/" + photo + ")":                   "attachments/" + photo,
+		"![a](attachments/" + photo + ".jpg?x)":             "attachments/" + photo + ".jpg?x",
+		"![a](attachments/" + photo + ".jpg/../1.jpg)":      "attachments/" + photo + ".jpg/../1.jpg",
+		"![a](/attachments/" + photo + ".jpg)":              "/attachments/" + photo + ".jpg",
+		"![a](https://b.org/attachments/" + photo + ".jpg)": "https://b.org/attachments/" + photo + ".jpg",
 	} {
 		_, err := tab.try(text)
 		var refused *journal.AddressError

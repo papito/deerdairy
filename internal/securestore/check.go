@@ -224,8 +224,8 @@ func (s *Store) nextFileToCopy(after ID) (File, error) {
 }
 
 // CopyAgain replaces the damaged or missing copy of a file in another folder. The damaged copy stays until the new one was read back.
-// If the journal's own file is damaged too or cannot be read, it returns ErrDamaged. If the file was deleted from the journal, it does
-// nothing.
+// If the journal's own file is damaged too or cannot be read, it returns ErrDamaged. If the file was deleted from the journal, or
+// its copy is now intact, it does nothing.
 func (s *Store) CopyAgain(ctx context.Context, id ID, folder string) error {
 	s.holdFiles()
 	defer s.releaseFiles()
@@ -235,11 +235,15 @@ func (s *Store) CopyAgain(ctx context.Context, id ID, folder string) error {
 	} else if err != nil {
 		return err
 	}
+	if problem, err := s.readBack(ctx, file, file.value().stored.path(folder), FullSpeed); err == nil && problem == "" {
+		return nil
+	}
 	if err := s.copyIntact(ctx, file, s.folder, folder); errors.Is(err, ErrFileUnreadable) {
 		return ErrDamaged
 	} else if err != nil {
 		return err
 	}
+	slog.Info("replaced a damaged or missing copy of a file")
 	return ExplainFileError(disk.FlushFolder(folder))
 }
 

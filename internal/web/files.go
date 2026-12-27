@@ -7,9 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/papito/deerdairy/internal/app"
@@ -63,7 +61,7 @@ func (s *Server) sendFile(w http.ResponseWriter, r *http.Request, handle *app.Ha
 		header.Set("Content-Type", file.Type())
 		if save || !journal.IsImage(file.Type()) {
 			header.Set("Content-Type", "application/octet-stream") // for any other type, Firefox and Safari change the extension
-			header.Set("Content-Disposition", "attachment; filename*=UTF-8''"+strings.ReplaceAll(url.QueryEscape(export.SafeName(file.Name())), "+", "%20"))
+			header.Set("Content-Disposition", "attachment; filename*=UTF-8''"+export.EncodeName(export.SafeName(file.Name())))
 			header.Add("Content-Security-Policy", "sandbox")
 		}
 		header.Set("Content-Length", strconv.FormatInt(file.Size(), 10))

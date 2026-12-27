@@ -5,14 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
-	"strconv"
-	"time"
 
 	"github.com/papito/deerdairy/internal/app"
 	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/export"
 	"github.com/papito/deerdairy/internal/journal"
-	"github.com/papito/deerdairy/ui"
 )
 
 var (
@@ -37,9 +34,9 @@ func (s *Server) exportJournal(w http.ResponseWriter, r *http.Request, handle *a
 	if !absolute {
 		return errFolderMissing
 	}
-	var name string
+	var exported export.Exported
 	err = handle.StoppableJob(r.Context(), func(ctx context.Context, j *journal.Journal) (err error) {
-		name, err = export.Write(ctx, j, folder, now, readme(j, now))
+		exported, err = export.Write(ctx, j, folder, now)
 		return err
 	})
 	switch {
@@ -50,17 +47,8 @@ func (s *Server) exportJournal(w http.ResponseWriter, r *http.Request, handle *a
 	case err != nil:
 		return err
 	}
-	return send(w, http.StatusOK, map[string]string{"folder": filepath.Join(folder, name)})
-}
-
-func readme(j *journal.Journal, now time.Time) string {
-	text := ui.Text("export_readme", "date", now.Format(time.DateOnly))
-	damage := j.Damage()
-	if damage != (journal.Damage{}) {
-		text += ui.Text("export_readme_damage")
-	}
-	if damage.Items > 0 {
-		text += ui.Text("export_readme_damaged_items", "number", strconv.Itoa(damage.Items))
-	}
-	return text
+	return send(w, http.StatusOK, struct {
+		Folder             string `json:"folder"`
+		AttachmentsMissing bool   `json:"attachmentsMissing,omitzero"`
+	}{filepath.Join(folder, exported.Folder), exported.AttachmentsMissing})
 }

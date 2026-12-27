@@ -60,8 +60,11 @@ It runs on macOS, Windows and Linux, with one person, one passphrase and one jou
 ### Attachments
 
 - Files of any type can be attached, up to 500 MB each. The original is never changed, including photo metadata.
-- JPEG, PNG, GIF, WebP and AVIF images are shown, after checking the file's content and not just its name. HEIC is shown where the browser supports it. Images sit in the text, as `![description](attachments/<id>.jpg)`, or below it. The description is optional, and the size is not stored. A pasted image becomes an attachment.
-- Everything else, including video, audio, PDF, HTML and SVG, is shown as a card with its name, type, size and a Save button. Saving puts an ordinary, unencrypted copy in the downloads folder, and the app says so.
+- JPEG, PNG, GIF, WebP and AVIF images are shown, after checking the file's content and not just its name. HEIC is shown where the browser supports it. Images sit in the text, as `![description](attachments/<id>.jpg)`, or below it. The description is optional, and only an image in the text can have one. The size is not stored. An image that a browser cannot show appears as a card. A pasted image becomes an attachment. If the clipboard also has text, as when copying from a word processor, only the text is pasted.
+- An image that is pasted or dropped in the text goes there. Any other added file goes below the text. The writer can move an image from one place to the other. An image that is deleted from the text is removed from the entry.
+- Every image in a text is also in the entry's list of attachments, because only that list keeps the file. If the text shows an attachment that is not in the list, for example after pasting from another entry, saving adds it. If that attachment has since been deleted, the text is still saved, and the image appears as a damaged file. A text with an image from anywhere else is refused.
+- Files are added one after the other. Meanwhile, the writer can keep writing, and the entry is saved. A writer who leaves the entry before all files are added is asked first. If the journal locks for another reason, files that are not added within two seconds are lost, and the app says so.
+- Everything else, including video, audio, PDF, HTML and SVG, is shown as a card with its name, type, size and a Save button. Saving puts an ordinary, unencrypted copy in the downloads folder, and the app says so. Images can be saved from their larger view.
 - Several entries can use the same attachment. It is kept while any entry, past version or deleted entry uses it. When nothing uses it anymore, it is deleted for good at the next unlock, or earlier if the writer deletes older backups. Nothing is deleted this way while the journal is damaged, or for 30 days after a repair, unless the writer deletes the copy from before the repair sooner.
 
 ### Browsing and search
@@ -94,10 +97,10 @@ Deer Dairy export 2026-12-24/
       lake.jpg
 ```
 
-- Each entry is one Markdown file. Its header lists the entry date, when it was written and last edited, its tags and its attachments.
-- Attachments keep their original names, with a number added when two are the same, and links are changed to match. Names that some systems do not allow are adjusted.
-- `journal.json` holds the same content in one structured file, with tag colors and emojis.
-- Past versions and Recently deleted are left out, and the app says so. Damaged items are listed in the README.
+- Each entry is one Markdown file. Its header lists the entry date, when it was written and last edited, its tags and its attachments. Attachments that are not in the text follow it after a line: images as images, and other files as links.
+- Attachments keep their original names, with a number added when two are the same, and the addresses of images in the text are changed to match. Names that some systems do not allow are adjusted, and an image without an image extension gets one. The entries of a year share one copy of an attachment.
+- `journal.json` holds the same content in one structured file, with tag colors and emojis. Its texts are unchanged, so the address of an image has the identifier under which the attachment is listed.
+- Past versions and Recently deleted are left out, and the app says so. The README says how many items are damaged. If an attachment cannot be read, the export goes on without it, and the README, the entry and the app say so.
 - Before exporting, the app warns that the files are not encrypted, that photos may include their location, and that a synced folder will upload them. It does not ask for the passphrase again.
 - The export is written under a temporary name, renamed when complete, and never replaces a folder.
 
@@ -338,7 +341,7 @@ The writer picks a folder and a date, and enters the passphrase or recovery key 
 - There is no CORS and no WebSocket.
 - Visible pages read a stream of events with `fetch` to learn about locking. Hidden pages check once a minute instead, because browsers allow only six connections to one address. At the start of the stream and in the answer to each check, the server repeats the value that proves who it is. If the value is missing or wrong, the page treats the server as gone. Until the server has proved itself on the current stream or in a check, the page sends nothing that the writer typed.
 - Images load from `/files/<random>`, an address made for one session. It stops working when the journal locks, and never contains the attachment's identifier or name. The address alone gives access to the file, because images and links cannot send the `Authorization` header.
-- Files are saved from `/files/<random>/save` with an ordinary link, so that a large file never fills the page's memory. The link has no `download` attribute, because Safari would then leave out `Sec-Fetch-Site`. If the server cannot send the whole file, it breaks the connection, and the browser reports a failed download.
+- Files are saved from `/files/<random>/save` with an ordinary link, so that a large file never fills the page's memory. The link has no `download` attribute, because Safari would then leave out `Sec-Fetch-Site`. The page first asks with `HEAD` whether the server can send the file, because an error would replace the page. When a page follows such a link, Firefox and Safari end all its other requests, although the page stays open. The page therefore does not save a file while it is adding others, and it loads interrupted images again. If the server cannot send the whole file, it breaks the connection, and the browser reports a failed download.
 
 ```text
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
@@ -361,7 +364,7 @@ The port is picked at random on first run and then kept, because browsers rememb
 
 ### What the browser may keep
 
-Content never appears in web addresses, page titles, `localStorage`, IndexedDB or service workers. Fields that hold content have `autocomplete="off"`. The browser's spell checker is off by default, because some browsers send text to a server, and the setting explains this. The page clears itself when the browser puts it in its back/forward cache.
+Content never appears in web addresses, page titles, `localStorage`, IndexedDB or service workers. Fields that hold content have `autocomplete="off"`. The browser's spell checker is off by default, because some browsers send text to a server, and the setting explains this. The page clears itself when the browser puts it in its back/forward cache. Browsers keep images in memory even with `no-store`, so the first answer after locking tells the browser to clear its cache.
 
 ## User interface
 
@@ -379,7 +382,7 @@ Where the mock and this section differ, this section is right.
 - **The right side** shows a day, a date range, search results, one entry or Recently deleted. A day lists its entries in full. Opening an entry replaces the list, and Back returns to it.
 - **On the calendar,** a tag is its emoji, or a colored dot when it has none. A day shows as many tags as fit and then a "+". All names appear on hover and keyboard focus. In lists, tags are colored pills with the name.
 - **In a window narrower than 760 px,** the sidebar becomes a drawer.
-- **An image in an entry** is at most 70% of the window's height. Clicking it shows it larger.
+- **An image in an entry** is at most 70% of the window's height. Clicking it shows it larger. Images below the text are thumbnails, and so are all images in a day or another list. Images load only near the window, and the page reserves their space.
 
 ### Measurements
 

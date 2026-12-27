@@ -203,6 +203,10 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 	}
 	state.Settings, state.BackupFolder = s.app.Settings().Problem(), s.app.BackupFolder()
 	_, err := s.app.InspectJournal(r.Context())
+	if !errors.Is(err, securestore.ErrNotFound) {
+		// Browsers keep the images of a page in memory, even with no-store, and show them again without asking the server.
+		w.Header().Set("Clear-Site-Data", `"cache"`)
+	}
 	switch {
 	case r.Context().Err() != nil:
 		return context.Cause(r.Context())

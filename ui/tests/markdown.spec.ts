@@ -1,4 +1,5 @@
 import spec from "commonmark-spec";
+import { m } from "../src/paraglide/messages.js";
 import { expect } from "./app.ts";
 import { test } from "./controls.ts";
 
@@ -91,6 +92,13 @@ continued lazily
 
 ![a lake](https://example.com/lake.jpg "The lake")
 
+![At noon](attachments/0123456789abcdef0123456789abcdef.jpg 'At "noon"') between words, [![](attachments/0123456789abcdef0123456789abcdef.webp)](https://example.com)
+and ![by *reference*][photo], ![photo].
+
+* ![in a list](<attachments/0123456789abcdef0123456789abcdef.jpg>)
+  > ![](attachments/0123456789abcdef0123456789abcdef.jpg)
+
+[photo]: attachments/0123456789abcdef0123456789abcdef.jpg
 [lake]: https://example.com/lake
   'With a title'
 [Lake two]: <https://example.com/2>
@@ -148,17 +156,32 @@ for (const [name, text] of Object.entries({
 test("what the editor does not format is visible as it was written", async ({ controls }) => {
 	const text = await controls.evaluate(async (text) => {
 		const editor = await window.openEditor(text);
-		const visible = editor.root.innerText;
+		const visible = `${editor.root.innerText}\n${[...editor.root.querySelectorAll("img")].map(({ alt }) => alt).join("\n")}`;
 		await editor.close();
 		return visible;
 	}, longEntry);
 	for (const part of [
 		"| Food  | Price |\n|:------|------:|\n| Soup  |  4,50 |", "<details>", "<summary>Later</summary>", "<kbd>", "</kbd>", "[^1]",
-		"[^1]: The note", '![a lake](https://example.com/lake.jpg "The lake")', "[lake]: https://example.com/lake", "'With a title'",
-		"[Lake two]: <https://example.com/2>", "<!-- a comment -->", "www.example.com",
+		"[^1]: The note", '![a lake](https://example.com/lake.jpg "The lake")', "[photo]: attachments/0123456789abcdef0123456789abcdef.jpg", "[lake]: https://example.com/lake", "'With a title'",
+		"[Lake two]: <https://example.com/2>", "<!-- a comment -->", "www.example.com", "At noon", "by reference", "photo", "in a list",
 	]) {
 		expect(text).toContain(part);
 	}
+});
+
+test("images, HTML and line breaks stay when the text around them becomes code", async ({ controls }) => {
+	const image = "![A *lake*](attachments/0123456789abcdef0123456789abcdef.jpg)";
+	const text = await controls.evaluate(async ([text, code]) => {
+		const editor = await window.openEditor(text);
+		editor.root.focus();
+		getSelection()!.selectAllChildren(editor.root);
+		document.dispatchEvent(new Event("selectionchange"));
+		editor.root.closest("section")!.querySelector<HTMLElement>(`[aria-label="${code}"]`)!.click();
+		const now = editor.read();
+		await editor.close();
+		return now;
+	}, [`At ${image} noon, <kbd>Esc</kbd>\nand\n\n${image}\n`, m.format_code()] as const);
+	expect(text).toBe(`\`At \`${image.replaceAll("*", "")}\`  noon,  \`<kbd>\`Esc\`</kbd>\n\`and\`\n\n${image}\n`);
 });
 
 test("an entry that looks empty is empty", async ({ controls }) => {

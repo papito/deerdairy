@@ -139,13 +139,25 @@ export type Save = {
 	addTags: string[];
 	removeTags: string[];
 	newTags: string[];
+	addAttachments: string[];
+	removeAttachments: string[];
 };
 /** Where the text of an out-of-date save is now: in a past version, or in a new entry if the original was deleted. */
 export type Kept = { entry: string; pastVersion?: string };
-export type Saved = { revision: number; tags?: string[]; outOfDate?: boolean; kept?: Kept };
+export type Saved = { revision: number; tags?: string[]; attachments?: string[]; outOfDate?: boolean; kept?: Kept };
 
 /** What the next screen must say about something that ended after its own screen was gone. */
-export type Notice = `${SecretName}_${"changed" | "kept" | "unsure"}` | "key_useless" | "aside" | "text_unsaved";
+export type Notice = `${SecretName}_${"changed" | "kept" | "unsure"}` | "key_useless" | "aside" | "text_unsaved" | "files_unsaved";
+
+type Options = {
+	secret?: string | null;
+	body?: object;
+	id?: string;
+	headers?: Record<string, string>;
+	/** Gets how much of the body has been sent, from 0 to 1. */
+	onprogress?: (progress: number) => void;
+} & Omit<RequestInit, "body" | "headers">;
+type UploadRequest = { method: string; headers: Record<string, string>; body?: Blob | string; signal?: AbortSignal | null };
 
 const contactEvery = 60_000;
 const activityEvery = 30_000;
@@ -154,6 +166,8 @@ const contactPauses = [100, 300, 600, 1000];
 
 /** A server that needs longer for a save may still do it, but the page tries again. */
 const saveLimit = 30_000;
+
+const saveFailures: Record<number, string> = { 401: "locked", 404: "gone", 409: "attachment_damaged" };
 
 /** Only these can go to a server that has not proved yet that it is Deer Dairy. They contain nothing from the writer. */
 const presencePaths = ["/api/events", "/api/contact", "/api/goodbye"];
@@ -199,8 +213,11 @@ export class Server {
 	#second = sessionStorage.getItem("journal"); // only while the journal is unlocked in this tab
 	/** The server repeats this to prove that it is still the same one. It must never be sent, because another program could receive it. */
 	#proof = sessionStorage.getItem("proof");
+	/** The page is about to follow a link that saves a file, and stays open. */
+	#isSavingFile = false;
 	#left = false; // the page was closed, or the browser keeps it for the Back button
 	#stream?: AbortController;
+	#broken = failure();
 	#contactTimer?: number;
 	#confirming?: Promise<void>;
 	#activityTimer?: number;
@@ -228,7 +245,8 @@ export class Server {
 			this.#attend();
 		});
 		addEventListener("beforeunload", (event) => {
-			if (this.writing && !this.writing.mayClosePage()) event.preventDefault();
+			if (this.#isSavingFile) this.#isSavingFile = false;
+			else if (this.writing && !this.writing.mayClosePage()) event.preventDefault();
 		});
 		for (const type of ["input", "keydown", "pointerdown", "scroll"]) {
 			addEventListener(type, () => this.#noteActivity(), { capture: true, passive: true });
@@ -531,6 +549,12 @@ export class Server {
 		return tag && { tag, replacement: tags.find(({ id }) => id === tag.replacedBy) };
 	}
 
+	/** Adds a file to the journal. After that, it can be added to an entry. */
+	async addAttachment(file: File, signal: AbortSignal, onprogress: (progress: number) => void): Promise<Attachment> {
+		const headers = { "X-File-Name": encodeURIComponent(file.name.toWellFormed()) };
+		return await (await this.#send("/api/attachments/add", { body: file, headers, signal, onprogress })).json();
+	}
+
 	async fileAddresses(ids: string[]): Promise<string[]> {
 		return await this.#ask("/api/attachments/addresses", { ids });
 	}
@@ -540,9 +564,29 @@ export class Server {
 		await this.#send(`/api/attachments/${original}/thumbnail`, { body: thumbnail });
 	}
 
+	/** Fails when the stream breaks. The page's other requests have probably broken too, but Firefox does not report that for images. */
+	get broken(): Promise<never> {
+		return this.#broken.promise;
+	}
+
 	/** Tells whether the server can send a file. */
 	async canLoad(address: string): Promise<boolean> {
-		return await fetch(address, { method: "HEAD" }).then(({ ok }) => ok, () => false);
+		return (await statusOf(address)) === 200;
+	}
+
+	/**
+	 * Makes the browser save a file. The page asks first whether the server can send it, because an error would replace the page.
+	 * When a page follows a link, Firefox and Safari end all its other requests, so files that are being added would have to start over.
+	 */
+	async saveFile(id: string) {
+		const link = document.createElement("a");
+		link.href = `${await this.files.addressOf(id)}/save`;
+		if (this.covered) await this.#confirm();
+		const status = await statusOf(link.href);
+		if (status !== 200) throw new ServerError(saveFailures[status] ?? "");
+		if (this.writing?.uploads.isBusy) throw new ServerError("files_not_added");
+		this.#isSavingFile = true;
+		link.click();
 	}
 
 	/** Texts from out-of-date tabs that the writer has not been told about yet. */
@@ -554,9 +598,9 @@ export class Server {
 		await this.#send("/api/kept/told", { body: { kept, offset: offset() } });
 	}
 
-	/** Returns the path of the new folder. Aborting the signal stops the export, and the server then removes what it has written. */
-	async exportJournal(folder: string, signal: AbortSignal): Promise<string> {
-		return (await this.#ask("/api/export", { folder, offset: offset() }, { keepalive: false, signal })).folder;
+	/** The answer has the path of the new folder. Aborting the signal stops the export, and the server then removes what it has written. */
+	async exportJournal(folder: string, signal: AbortSignal): Promise<{ folder: string; attachmentsMissing?: true }> {
+		return this.#ask("/api/export", { folder, offset: offset() }, { keepalive: false, signal });
 	}
 
 	/**
@@ -730,6 +774,8 @@ export class Server {
 				return event === "lock" ? this.#closeJournal() : this.#endSession("gone");
 			}
 			if (signal.aborted) return;
+			this.#broken.reject(new ServerError("interrupted"));
+			this.#broken = failure();
 			this.covered = true;
 			await this.#confirm();
 		} catch (error) {
@@ -847,8 +893,8 @@ export class Server {
 
 	#show(view: View) {
 		if (this.#left) return;
-		if (view !== "open" && this.writing?.stop() === false) this.notice = "text_unsaved";
 		if (view !== "open") {
+			this.notice = this.writing?.stop() ?? this.notice;
 			this.settings = this.backups = this.check = undefined;
 			this.asksAboutOlderCopies = false;
 			this.files = new Files(this);
@@ -867,17 +913,18 @@ export class Server {
 	 * request was sent but not answered in time, even if the server is gone or the journal is locked by now. If id is given, the
 	 * server notices when the browser sends the request again by itself.
 	 */
-	async #send(path: string, { secret = this.#secret, body, id, ...options }: { secret?: string | null; body?: object; id?: string } & Omit<RequestInit, "body"> = {}) {
+	async #send(path: string, { secret = this.#secret, body, id, headers, onprogress, ...options }: Options = {}) {
 		this.#refuseIfGone();
 		if (body && this.covered && !presencePaths.includes(path)) await this.#confirm();
 		let response: Response;
 		try {
-			response = await fetch(path, {
+			const request = {
 				method: "POST",
-				headers: { Authorization: `Bearer ${secret}`, ...(body && { "Content-Type": body instanceof Blob ? body.type : "application/json" }), ...(id && { "Idempotency-Key": id }) },
+				headers: { Authorization: `Bearer ${secret}`, ...(body && { "Content-Type": body instanceof Blob ? body.type : "application/json" }), ...(id && { "Idempotency-Key": id }), ...headers },
 				body: body instanceof Blob ? body : body && JSON.stringify(body),
 				...options,
-			});
+			};
+			response = await (onprogress ? fetchWithProgress(path, request, onprogress) : fetch(path, request));
 		} catch {
 			if (!this.#left && !options.signal?.aborted && path !== "/api/contact") {
 				this.covered = true;
@@ -905,8 +952,33 @@ export class Server {
 
 const sleep = (time: number) => new Promise<void>((resolve) => setTimeout(resolve, time));
 
+/** With fetch, a page cannot see how much of the body has been sent. */
+function fetchWithProgress(path: string, { method, headers, body, signal }: UploadRequest, onprogress: (progress: number) => void): Promise<Response> {
+	signal?.throwIfAborted();
+	const { promise, resolve, reject } = Promise.withResolvers<Response>();
+	const request = new XMLHttpRequest();
+	request.open(method, path);
+	for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
+	request.upload.onprogress = ({ loaded, total }) => onprogress(loaded / (total || 1));
+	request.onload = () => resolve(new Response(request.responseText, { status: request.status }));
+	request.onloadend = () => reject(new TypeError("the request was interrupted")); // does nothing after onload
+	signal?.addEventListener("abort", () => request.abort());
+	request.send(body);
+	return promise;
+}
+
+/** Returns 0 if there is no answer. */
+const statusOf = (address: string) => fetch(address, { method: "HEAD" }).then(({ status }) => status, () => 0);
+
 /** How many minutes the time here is ahead of UTC. */
 const offset = () => -new Date().getTimezoneOffset();
+
+/** A promise that only fails. Browsers do not report that as an error if nothing is waiting for it. */
+function failure() {
+	const failure = Promise.withResolvers<never>();
+	failure.promise.catch(() => {});
+	return failure;
+}
 
 async function* lines(body: ReadableStream<BufferSource>) {
 	const reader = body.pipeThrough(new TextDecoderStream()).getReader();

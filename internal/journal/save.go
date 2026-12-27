@@ -29,9 +29,12 @@ type Save struct {
 	RemoveTags []securestore.ID `json:"removeTags"`
 	// NewTags are the names of tags to add. A tag that does not exist yet is created.
 	NewTags securestore.Hidden[[]string] `json:"newTags"`
-	// Attachments are sent as changes too, after AddAttachment has added the files. Unknown ones are ignored.
+	// Attachments are sent as changes too, after AddAttachment has added the files. Unknown ones are ignored. Those that the text shows
+	// as images are always added, and never removed, even if they no longer exist, because the text matters more.
 	AddAttachments    []securestore.ID `json:"addAttachments"`
 	RemoveAttachments []securestore.ID `json:"removeAttachments"`
+
+	shown []securestore.ID // the images in the text
 }
 
 // Saved is the answer to a Save.
@@ -80,7 +83,7 @@ func LocalTime(now time.Time, minutes int) (time.Time, error) {
 	return now.Truncate(time.Millisecond).In(time.FixedZone("", minutes*60)), nil
 }
 
-func (s Save) check() error {
+func (s *Save) check() (err error) {
 	text := s.Text.Reveal()
 	if s.Entry == (securestore.ID{}) || s.Session == (securestore.ID{}) || s.Number < 1 || s.Date.check() != nil ||
 		text != nil && !utf8.ValidString(*text) {
@@ -92,23 +95,33 @@ func (s Save) check() error {
 		}
 	}
 	if text != nil {
-		return checkAddresses(*text)
+		s.shown, err = checkAddresses(*text)
 	}
-	return nil
+	return err
 }
 
 // change also returns the tags that have to be created.
 func (v *view) change(entry *entryRecord, save Save) (created []*tag) {
 	if text := save.Text.Reveal(); text != nil {
 		entry.Text = *text
+	} else if len(save.RemoveAttachments) > 0 {
+		save.shown, _ = checkAddresses(entry.Text)
 	}
 	entry.Date = save.Date
 	entry.Tags = without(entry.Tags, save.RemoveTags)
 	entry.Attachments = without(entry.Attachments, save.RemoveAttachments)
-	for _, id := range save.AddAttachments {
-		if v.attachments[id] != nil && !slices.Contains(entry.Attachments, id) {
+	attach := func(id securestore.ID) {
+		if !slices.Contains(entry.Attachments, id) {
 			entry.Attachments = append(entry.Attachments, id)
 		}
+	}
+	for _, id := range save.AddAttachments {
+		if v.attachments[id] != nil {
+			attach(id)
+		}
+	}
+	for _, id := range save.shown {
+		attach(id)
 	}
 	add := func(id securestore.ID) {
 		if !slices.Contains(entry.Tags, id) {

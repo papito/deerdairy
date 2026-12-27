@@ -23,6 +23,7 @@
 		key_useless: m.notice_key_useless,
 		aside: m.notice_aside,
 		text_unsaved: m.notice_text_unsaved,
+		files_unsaved: m.notice_files_unsaved,
 	};
 
 	// Without this, the focus would be lost when the previous screen disappears.

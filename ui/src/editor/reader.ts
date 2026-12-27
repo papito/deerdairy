@@ -8,12 +8,12 @@ const reader = Editor.make().enableView(false).config(withText("")).use(markdown
 /** Long texts take milliseconds each, and scrolling must stay smooth while many of them are formatted. */
 const [leastTime, mostTime] = [8, 50]; // per frame
 
-const waiting = new Map<HTMLElement, string>();
+const waiting = new Map<HTMLElement, { text: string; onshown: () => void }>();
 let isWorking = false;
 
 /** Fills an element with the same elements as the editor has. They cannot be changed. What is near the window comes first. */
-export function show(element: HTMLElement, text: string) {
-	waiting.set(element, text);
+export function show(element: HTMLElement, text: string, onshown: () => void) {
+	waiting.set(element, { text, onshown });
 	void work();
 	return () => void waiting.delete(element);
 }
@@ -29,12 +29,13 @@ async function work() {
 		const end = performance.now() + time;
 		const distances = new Map([...waiting.keys()].map((element) => [element, distance(element)]));
 		for (const element of [...waiting.keys()].sort((a, b) => distances.get(a)! - distances.get(b)!)) {
-			const text = waiting.get(element)!;
+			const { text, onshown } = waiting.get(element)!;
 			waiting.delete(element);
 			element.classList.remove("raw");
 			const content = serializer.serializeFragment(parse(text).content) as DocumentFragment;
 			for (const box of content.querySelectorAll("input")) box.disabled = true;
 			element.replaceChildren(content);
+			onshown();
 			if (performance.now() > end) break;
 		}
 		const start = performance.now();

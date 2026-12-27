@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,7 +69,7 @@ func (d *desk) filesOnDisk() []string {
 	return must(filepath.Glob(filepath.Join(d.paths.Attachments, "*")))(d.T)
 }
 
-func TestRemovedAttachmentComesBackWithItsPastVersion(t *testing.T) {
+func TestPastVersionsKeepTheirAttachments(t *testing.T) {
 	d := sitDown(t)
 	photo, list := d.attach("lake.jpg"), d.attach("shopping.txt")
 	tab := d.newEntry()
@@ -89,6 +90,14 @@ func TestRemovedAttachmentComesBackWithItsPastVersion(t *testing.T) {
 	d.unlockAgain()
 	d.expectAttachments("the entry with its past version", d.entry(id).Attachments, "lake.jpg", "shopping.txt")
 	d.expectAttachments("the list", must(d.List(journal.Range{}, nil))(t).Reveal().Entries[0].Attachments, "lake.jpg", "shopping.txt")
+
+	late := d.edit(id)
+	d.edit(id).write("newer")
+	saved := late.attachments(ids(d.attach("hill.jpg")), nil)
+	d.unlockAgain()
+	kept := must(d.PastVersion(saved.Kept.PastVersion))(t).Reveal()
+	d.expectAttachments("the past version from an out-of-date tab", kept.Attachments, "lake.jpg", "shopping.txt", "hill.jpg")
+	d.expectAttachments("the entry that is newer", d.entry(id).Attachments, "lake.jpg", "shopping.txt")
 }
 
 func TestSharedAttachmentStaysUntilItsLastUseIsGone(t *testing.T) {
@@ -147,6 +156,8 @@ func TestDamagedAttachmentsStayInTheirEntry(t *testing.T) {
 	other.attachments(ids(ofDamagedEntry), nil)
 	tab := d.newEntry()
 	tab.attachments(ids(missing, damaged, intact), nil)
+	damagedImage := "![](attachments/" + damaged.String() + ".jpg)"
+	tab.write(damagedImage)
 	closeJournal(t, d.Journal)
 	d.must(os.Remove(missingFile))
 	change(t, d.paths, fmt.Sprintf(`UPDATE records SET data = x'00' WHERE id IN (x'%s', x'%s')`, damaged, other.save.Entry))
@@ -175,20 +186,71 @@ func TestDamagedAttachmentsStayInTheirEntry(t *testing.T) {
 	if files := len(d.filesOnDisk()); files != 1 {
 		t.Errorf("%d files are left", files)
 	}
-	d.edit(tab.save.Entry).attachments(nil, ids(missing, damaged))
+	d.edit(tab.save.Entry).write(damagedImage+" is damaged").write("").attachments(nil, ids(missing, damaged))
 	expect(fine)
 }
 
-func TestAttachmentFromAnOutOfDateTabIsKept(t *testing.T) {
+func TestImageInTheTextIsAlwaysAnAttachmentOfItsEntry(t *testing.T) {
 	d := sitDown(t)
-	id := d.newEntry().write("one").save.Entry
-	late := d.edit(id)
-	d.edit(id).write("two")
-	saved := late.attachments(ids(d.attach("lake.jpg")), nil)
+	photo, other := d.attach("lake.jpg"), d.attach("hill.jpg")
+	image := func(id securestore.ID) string {
+		return "The lake\n\n> ![a \\] lake](<attachments/" + id.String() + ".jpg> 'title')"
+	}
+	expect := func(what string, id securestore.ID, text string, want ...string) {
+		t.Helper()
+		found := d.entry(id)
+		d.expectAttachments(what, found.Attachments, want...)
+		if found.Text != text {
+			t.Errorf("%s has the text %q", what, found.Text)
+		}
+	}
+	tab := d.newEntry().write(image(photo))
+	id := tab.save.Entry
+	expect("the entry", id, image(photo), "lake.jpg")
+	tab.attachments(nil, ids(photo))
+	tab.write("![lake]\n\n[lake]: attachments/" + photo.String() + ".jpg")
+	tab.write(image(photo))
+	d.edit(id).attachments(nil, ids(photo))
+	tab.attachments(ids(other), nil)
+	expect("the entry with a file below the text", id, image(photo), "lake.jpg", "hill.jpg")
+
+	d.edit(id).write(image(other)).attachments(nil, ids(photo))
+	copied := d.newEntry().write(image(photo)).save.Entry
 	d.unlockAgain()
-	kept := must(d.PastVersion(saved.Kept.PastVersion))(t).Reveal()
-	d.expectAttachments("the past version", kept.Attachments, "lake.jpg")
-	d.expectAttachments("the entry", d.entry(id).Attachments)
+	expect("the entry without the first image", id, image(other), "hill.jpg")
+	expect("the entry with a copied image", copied, image(photo), "lake.jpg")
+	past := must(d.PastVersions(id))(t).Reveal()
+	d.must(d.RestorePastVersion(t.Context(), past[0].ID, d.time()))
+	expect("the restored entry", id, image(photo), "lake.jpg", "hill.jpg")
+
+	late := d.edit(copied)
+	d.edit(copied).write("without an image").attachments(nil, ids(photo))
+	kept := must(d.PastVersion(late.writeTooLate(image(other)).PastVersion))(t).Reveal()
+	d.expectAttachments("the text from an out-of-date tab", kept.Attachments, "hill.jpg")
+
+	gone := d.attach("gone.jpg")
+	d.unlockAgain()
+	if _, err := d.contentOf(gone); !errors.Is(err, securestore.ErrNotFound) {
+		t.Fatalf("reading the image that is gone: %v", err)
+	}
+	expectGone := func(what, text string, attachments []journal.Attachment) {
+		t.Helper()
+		if want := []journal.Attachment{{ID: gone, Damaged: true}}; text != image(gone) || !slices.Equal(attachments, want) {
+			t.Errorf("%s has the text %q and the attachments %+v, want %+v", what, text, attachments, want)
+		}
+	}
+	tab = d.newEntry().write("one")
+	id = tab.save.Entry
+	late = d.edit(id)
+	tab.write(image(gone))
+	expectGone("the entry with an image that is gone", d.entry(id).Text, d.entry(id).Attachments)
+	kept = must(d.PastVersion(late.writeTooLate(image(gone)).PastVersion))(t).Reveal()
+	expectGone("the text from an out-of-date tab with an image that is gone", kept.Text, kept.Attachments)
+	tab.write("without the image").attachments(nil, ids(gone))
+	d.expectAttachments("the entry without the image that is gone", d.entry(id).Attachments)
+	d.must(d.RestorePastVersion(t.Context(), kept.ID, d.time()))
+	d.edit(id).write(image(gone) + " and more").write(image(gone))
+	expectGone("the restored entry with an image that is gone", d.entry(id).Text, d.entry(id).Attachments)
 }
 
 func TestRemovalOfUnusedAttachmentsWithAnUnknownResult(t *testing.T) {

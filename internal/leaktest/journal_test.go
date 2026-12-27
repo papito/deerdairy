@@ -92,7 +92,7 @@ func useJournal(t *testing.T, folder string) {
 
 	entry := securestore.NewID()
 	first := save(entry, 0, long)
-	second := save(entry, first.Revision, long+"more")
+	second := save(entry, first.Revision, long+"![a photo of "+recognizable+"](attachments/"+image.Reveal().ID.String()+".jpg)")
 	kept := save(entry, first.Revision, long+"out of date")
 	awaitSearch(t, folder)
 

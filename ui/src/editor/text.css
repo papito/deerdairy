@@ -110,9 +110,16 @@
 		text-decoration: underline; /* browsers do this only for links with an href, which the editor does not have */
 	}
 
-	.ProseMirror-selectednode {
+	.ProseMirror-selectednode:not(.image),
+	.image.ProseMirror-selectednode > * {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
+	}
+
+	/* Unlike the image in it, this has no box, so that the width of the image can depend on the width of the text. */
+	.image > .card {
+		display: inline-flex;
+		max-width: 100%;
 	}
 }
 
@@ -158,4 +165,8 @@
 
 .ProseMirror-focused .ProseMirror-gapcursor {
 	display: block;
+}
+
+.drop-cursor {
+	background: var(--accent);
 }

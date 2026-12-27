@@ -317,10 +317,10 @@ Both an `entry` and a `past version` have these fields:
 
 | Field | Meaning |
 |---|---|
-| `text` | The text, exactly as it was written. Line ends can be of any kind. It can be empty if there are tags or attachments |
+| `text` | The text, exactly as it was written. Line ends can be of any kind. It can be empty if there are tags or attachments. An image in it has the address `attachments/<identifier>.<extension>`, with an identifier from `attachments`. The extension only helps people who read the text. The type of the file is in the attachment's [record](#attachments) |
 | `dialect` | How to read the text. It is always `commonmark-0.31.2+strikethrough+tasklist`: Markdown as in CommonMark 0.31.2, with strikethrough and task lists as in GitHub Flavored Markdown |
 | `tags` | A list with the identifiers of the [tags](#tags), in hex. The list can include deleted tags, which the app does not show, and identifiers without a `tag` record, which you can ignore |
-| `attachments` | A list with the identifiers of the [attachments](#attachments), in hex. An identifier without a record belongs to an attachment that was damaged and then deleted by a repair |
+| `attachments` | A list with the identifiers of the [attachments](#attachments), in hex. An identifier without a record belongs to a deleted attachment. Either a repair deleted it because it was damaged, or the app deleted it because nothing used it, before its image was pasted into this text |
 | `edited` | When this content was last changed. The offset is that of the place where the writer was |
 | `writerNotTold` | `true` if this text was written in a browser tab that was out of date, and the app has not told the writer yet where it kept the text. Otherwise missing |
 

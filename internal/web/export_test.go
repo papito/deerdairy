@@ -99,17 +99,22 @@ func TestExportOfADamagedJournalSaysHowMuchIsMissing(t *testing.T) {
 	s := newServerIn(t, data, nil)
 	w := writer{s, s.sessions.unlock(s.createJournal(), nil)}
 	w.save(firstEntry, 1, `"text":"a"`)
-	w.save(secondEntry, 1, `"text":"b"`)
+	w.save(secondEntry, 1, fmt.Sprintf(`"text":"b","addAttachments":[%q]`, w.addFile("lake.txt", "text/plain", []byte("a lake")).ID))
 	s.app.Lock(app.ReasonLock)
+	s.spoilAttachment()
 	changeDatabase(t, data, func(db *sql.DB) error {
-		_, err := db.Exec(`UPDATE records SET data = x'00' WHERE id = (SELECT min(id) FROM records)`)
+		_, err := db.Exec(`UPDATE records SET data = x'00' WHERE id = x'` + firstEntry + `'`)
 		return err
 	})
 	w.secret = s.sessions.unlock(s.unlock(), nil)
-	w.post("/api/export", exportBody(folder), 200)
+	answer := w.post("/api/export", exportBody(folder), 200)
 	name := exports(t, folder)[0]
+	if want := fmt.Sprintf(`{"folder":%q,"attachmentsMissing":true}`, filepath.Join(folder, name)); answer != want {
+		t.Errorf("got %s, want %s", answer, want)
+	}
 	readme, err := os.ReadFile(filepath.Join(folder, name, "README.txt"))
-	want := ui.Text("export_readme", "date", strings.TrimPrefix(name, "Deer Dairy export ")) + ui.Text("export_readme_damage") + ui.Text("export_readme_damaged_items", "number", "1")
+	want := ui.Text("export_readme", "date", strings.TrimPrefix(name, "Deer Dairy export ")) + ui.Text("export_readme_damage") + ui.Text("export_readme_damaged_items", "number", "1") +
+		ui.Text("export_readme_missing") + "- 2026/2026-12-24.md: lake.txt\n"
 	if err != nil || string(readme) != want || strings.ContainsAny(want, "{}") {
 		t.Errorf("the README is %q, want %q: %v", readme, want, err)
 	}

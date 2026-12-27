@@ -1,3 +1,4 @@
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import type { Attachment, Server } from "./server.svelte.ts";
 
 const longestSide = 480; // of a thumbnail, in pixels
@@ -6,6 +7,9 @@ const mostAtOnce = 2;
 
 /** Files knows where the page finds the files of the journal, from one unlocking to the next locking. */
 export class Files {
+	/** By the identifier of the image. The ratio is width to height, and the width is missing if only a smaller thumbnail was shown. */
+	shapes = new SvelteMap<string, { width?: number; ratio: number }>();
+	#unusable = new SvelteSet<string>();
 	#server: Server;
 	#addresses = new Map<string, Promise<string>>();
 	#batch?: { ids: string[]; addresses: Promise<string[]> };
@@ -16,6 +20,28 @@ export class Files {
 
 	constructor(server: Server) {
 		this.#server = server;
+	}
+
+	canShow = ({ id, image, damaged }: Attachment) => !!image && !damaged && !this.#unusable.has(id);
+
+	/** Tells whether one of the files is a card with a button to save it. */
+	hasCards = (files: Attachment[]) => files.some((file) => !file.damaged && !this.canShow(file));
+
+	noteUnusable(id: string) {
+		this.#unusable.add(id);
+	}
+
+	noteShape(id: string, { naturalWidth, naturalHeight }: HTMLImageElement, isThumbnail: boolean) {
+		if (isThumbnail && this.shapes.has(id)) return;
+		const isReduced = isThumbnail && Math.max(naturalWidth, naturalHeight) === longestSide;
+		this.shapes.set(id, { width: isReduced ? undefined : naturalWidth, ratio: naturalWidth / naturalHeight });
+	}
+
+	/** Returns the address of an image itself. When it does not load, call this again as with thumbnailOf. */
+	async originalOf(id: string, failed?: string): Promise<string | undefined> {
+		const address = await this.addressOf(id);
+		if (!failed) return address;
+		return failed === address ? `${address}?again` : undefined; // the connection may have broken
 	}
 
 	/** Calls at the same moment become one request. */
@@ -54,13 +80,20 @@ export class Files {
 
 		let made = this.#made.get(image.id);
 		if (!made) {
-			made = this.#inTurn(() => this.#make(image.id, original)).catch(async () => {
-				if (!(await this.#server.canLoad(original))) this.#made.delete(image.id); // the browser may still be able to show it later
-				return undefined;
-			});
+			made = this.#inTurn(() => Promise.race([this.#makeIfPossible(image.id, original), this.#server.broken]));
 			this.#made.set(image.id, made);
+			made.catch(() => this.#made.delete(image.id));
 		}
 		return made;
+	}
+
+	async #makeIfPossible(id: string, original: string): Promise<string | undefined> {
+		try {
+			return await this.#make(id, original);
+		} catch {
+			if (!(await this.#server.canLoad(original))) this.#made.delete(id); // the browser may still be able to show it later
+			return undefined;
+		}
 	}
 
 	/** Fails if the browser cannot load or decode the image. */

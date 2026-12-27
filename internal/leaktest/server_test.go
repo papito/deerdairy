@@ -131,7 +131,11 @@ func useServer(t *testing.T, folder string) {
 	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"`+recognizable+`"}`, http.StatusBadRequest)
 	post("/api/passphrase", second, `{"passphrase":"the quiet `+recognizable+`","newPassphrase":"another `+recognizable+`"}`, http.StatusNoContent)
 	must(os.Mkdir(filepath.Join(folder, exportsFolder), 0o700))
-	useEntries(t, filepath.Join(folder, exportsFolder), func(method, path, body string, want int) string {
+	status, attachment := send("POST", "/api/attachments/add", second, "same-origin", "image/"+recognizable, strings.Repeat(recognizable, 200_000))
+	if status != http.StatusOK {
+		t.Errorf("status %d, %s", status, attachment)
+	}
+	useEntries(t, filepath.Join(folder, exportsFolder), regexp.MustCompile("[0-9a-f]{32}").FindString(attachment), func(method, path, body string, want int) string {
 		t.Helper()
 		status, answer := send(method, path, second, "same-origin", jsonType, body)
 		if status != want {
@@ -139,10 +143,6 @@ func useServer(t *testing.T, folder string) {
 		}
 		return answer
 	})
-	status, attachment := send("POST", "/api/attachments/add", second, "same-origin", "image/"+recognizable, strings.Repeat(recognizable, 200_000))
-	if status != http.StatusOK {
-		t.Errorf("status %d, %s", status, attachment)
-	}
 	_, answer := send("POST", "/api/attachments/addresses", second, "same-origin", jsonType, `{"ids":[`+regexp.MustCompile(`"[0-9a-f]{32}"`).FindString(attachment)+`]}`)
 	var files []string
 	must(json.Unmarshal([]byte(answer), &files))
@@ -251,15 +251,15 @@ func useServer(t *testing.T, folder string) {
 // exportsFolder is the only place where the text may be readable, because the writer chose it for an export.
 const exportsFolder = "exports of " + recognizable
 
-// useEntries uses every route for entries and tags, and exports them.
-func useEntries(t *testing.T, exports string, send func(method, path, body string, want int) string) {
+// useEntries uses every route for entries and tags, and exports them with an attachment.
+func useEntries(t *testing.T, exports, attachment string, send func(method, path, body string, want int) string) {
 	const (
 		day     = `"date":"2026-12-24"`
 		session = `"entry":"0123456789abcdef0123456789abcdef","session":"fedcba9876543210fedcba9876543210",` + day
 		entry   = `{"id":"0123456789abcdef0123456789abcdef"}`
 	)
 	ok, noContent := http.StatusOK, http.StatusNoContent
-	send("POST", "/api/entries/save", `{`+session+`,"number":1,"text":"The `+recognizable+`","newTags":["`+recognizable+`"]}`, ok)
+	send("POST", "/api/entries/save", `{`+session+`,"number":1,"text":"The `+recognizable+`","newTags":["`+recognizable+`"],"addAttachments":["`+attachment+`"]}`, ok)
 	send("POST", "/api/entries/save", `{`+session+`,"number":2,"text":"[a](file:`+recognizable+`)"}`, http.StatusBadRequest)
 	send("POST", "/api/entries/save", `{"`+recognizable+`":"`+recognizable+`"}`, http.StatusBadRequest)
 	send("POST", "/api/entries/save", `{`+strings.Replace(session, "fed", "abc", 1)+`,"number":1,"text":"The other `+recognizable+`"}`, ok) // out of date

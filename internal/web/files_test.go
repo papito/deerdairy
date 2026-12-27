@@ -138,6 +138,10 @@ func TestAddressOfAFileWorksOnlyForOneSession(t *testing.T) {
 
 	w.app.Lock(app.ReasonLock)
 	expect(address, 401)
+	state := []string{w.hostHeader(), sameOrigin, "Authorization: Bearer " + w.startSession().Reveal()}
+	if response, _ := w.sendRaw("GET /api/state HTTP/1.1", state, ""); response.Header.Get("Clear-Site-Data") != `"cache"` {
+		t.Errorf("the browser keeps the images: status %d, headers %q", response.StatusCode, response.Header)
+	}
 	w.secret = w.sessions.unlock(w.unlock(), nil)
 	expect(address, 401)
 }

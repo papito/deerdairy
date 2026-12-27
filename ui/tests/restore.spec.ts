@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
 	addAttachment, addEntry, ask, test as base, checkScreen, choosePassphrase, click, createJournal, expect, expectError, expectLocked, expectOpen, expectScreen, field,
-	lock, looks, passphrase, storedTexts, tabTo,
+	lock, lockAndClose, looks, passphrase, storedTexts, tabTo,
 } from "./app.ts";
 
 const testdata = "../internal/backup/testdata";
@@ -55,6 +55,7 @@ for (const look of looks) {
 			await click(page, m.restore_backup());
 
 			await expectScreen(page, m.restore_backup());
+			await expect(field(page, m.backups_folder())).toHaveValue(/backups$/); // it comes with the state after locking, and would replace a typed one
 			const offered = await field(page, m.backups_folder()).inputValue();
 			for (const [folder, error] of [
 				["backups", m.error_folder_not_absolute()],
@@ -97,7 +98,7 @@ for (const look of looks) {
 			await createJournal(page);
 			await addAttachment(page, "lake.txt", "the lake");
 			await ask(page, "/api/backups/make");
-			await lock(page);
+			await lockAndClose(page);
 			const folders = (await app.files("backups")).map((journal) => `backups/${journal}/attachments`);
 			const [folder] = folders.filter((folder) => !committed.startsWith(folder.split("/")[1]!)) as [string];
 			const [file] = (await app.files(folder)) as [string];

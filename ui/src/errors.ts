@@ -45,6 +45,7 @@ const fields: Record<string, string> = {
 };
 
 const texts: Record<string, (details: Details) => string> = {
+	attachment_damaged: m.error_attachment_damaged,
 	attachment_too_large: m.error_attachment_too_large,
 	backup_attachments_gone: m.error_backup_attachments_gone,
 	backup_attachments_unreadable: m.error_backup_attachments_unreadable,
@@ -60,10 +61,13 @@ const texts: Record<string, (details: Details) => string> = {
 	disk_full: m.error_disk_full,
 	export_folder_missing: m.error_export_folder_missing,
 	export_folder_not_writable: m.error_export_folder_not_writable,
+	file_unreadable: m.error_file_unreadable,
+	files_not_added: m.error_files_not_added,
 	folder_not_absolute: m.error_folder_not_absolute,
 	gone: m.error_gone,
 	image_not_allowed: ({ address = "" }) => m.error_image_not_allowed({ address: shorten(address) }),
 	in_use: m.error_in_use,
+	is_folder: m.error_is_folder,
 	journal_exists: m.error_journal_exists,
 	journal_open: m.error_journal_open,
 	key_slots_damaged: m.error_key_slots_damaged,

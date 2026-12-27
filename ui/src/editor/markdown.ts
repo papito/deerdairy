@@ -4,7 +4,7 @@ import {
 import type { Ctx } from "@milkdown/kit/ctx";
 import {
 	blockquoteAttr, blockquoteSchema, bulletListAttr, bulletListSchema, codeBlockAttr, codeBlockSchema, docSchema, emphasisAttr,
-	emphasisSchema, hardbreakAttr, hardbreakSchema, headingAttr, headingIdGenerator, headingSchema, hrAttr, hrSchema, inlineCodeAttr,
+	emphasisSchema, hardbreakAttr, hardbreakSchema, headingAttr, headingIdGenerator, headingSchema, hrAttr, hrSchema, imageSchema, inlineCodeAttr,
 	inlineCodeSchema, linkAttr, linkSchema, listItemAttr, listItemSchema, orderedListAttr, orderedListSchema, paragraphAttr,
 	paragraphSchema, remarkLineBreak, remarkMarker, strongAttr, strongSchema, textSchema,
 } from "@milkdown/kit/preset/commonmark";
@@ -17,7 +17,7 @@ import { gfmTaskListItemFromMarkdown, gfmTaskListItemToMarkdown } from "mdast-ut
 import { gfmStrikethrough } from "micromark-extension-gfm-strikethrough";
 import { gfmTaskListItem } from "micromark-extension-gfm-task-list-item";
 import { SKIP, visit } from "unist-util-visit";
-import { isAllowedAddress } from "../addresses.ts";
+import { attachmentIn, isAllowedAddress } from "../addresses.ts";
 import { m } from "../paraglide/messages.js";
 
 /** Markdown as in CommonMark, with strikethrough and task lists. */
@@ -34,7 +34,8 @@ const dialect = $remark("dialect", () => function () {
 const start = (node: MarkdownNode) => node.position!.start.offset!;
 const end = (node: MarkdownNode) => node.position!.end.offset!;
 export const whiteSpaceAtEnd = /(?<![ \t\n])[ \t\n]+$/;
-const hasText = (node: MarkdownNode): boolean => !!node.value || !!node.children?.some(hasText);
+const isAttachment = ({ type, url }: MarkdownNode) => type === "image" && !!attachmentIn(url as string);
+const isVisible = (node: MarkdownNode): boolean => !!node.value || isAttachment(node) || !!node.children?.some(isVisible);
 
 /**
  * Turns everything that the editor does not format into nodes that show its Markdown, so that nothing disappears from the
@@ -49,16 +50,17 @@ const keepUnknown = $remark("keepUnknown", () => () => (root, file) => {
 	});
 	visit(tree, (node: MarkdownNode, index: number | undefined, parent: MarkdownNode | undefined) => {
 		if (!parent || index === undefined) return;
-		if (node.type === "linkReference") {
+		if (node.type === "linkReference" || node.type === "imageReference") {
 			const { url, title } = definitions.get(node.identifier)!;
-			Object.assign(node, { type: "link", url, title });
+			Object.assign(node, { type: node.type.replace("Reference", ""), url, title });
 		}
-		const isLink = node.type === "link" && hasText(node); // one without text would be invisible
+		if (isAttachment(node)) return;
+		const isLink = node.type === "link" && isVisible(node);
 		if (isLink && node.url && !isAllowedAddress(node.url as string)) {
 			parent.children!.splice(index, 1, ...node.children!);
 			return index;
 		}
-		if (!isLink && ["html", "definition", "image", "imageReference", "link"].includes(node.type)) {
+		if (!isLink && ["html", "definition", "image", "link"].includes(node.type)) {
 			// In a quote, every line of the source starts with ">".
 			const value = node.type === "html" ? node.value : source.slice(start(node), end(node)).replace(/\n[ \t>]*/g, "\n");
 			const type = ["root", "blockquote", "listItem"].includes(parent.type) ? "raw_block" : "raw";
@@ -175,6 +177,24 @@ const link = linkSchema.extendSchema((prev) => (ctx) => ({
 	toDOM: ({ attrs }) => ["a", { href: attrs.href, title: attrs.title, target: "_blank", rel: "noopener noreferrer" }, 0],
 }));
 
+/** In Markdown, code can only contain text. Milkdown would drop everything else, such as images and HTML. */
+const inlineCode = inlineCodeSchema.extendSchema((prev) => (ctx) => {
+	const { toMarkdown, ...rest } = prev(ctx);
+	return { ...rest, toMarkdown: { match: toMarkdown.match, runner: (state, mark, node) => node.isText && toMarkdown.runner(state, mark, node) } };
+});
+
+/** With the address in src, the browser would try to load it. */
+const image = imageSchema.extendSchema((prev) => (ctx) => ({
+	...prev(ctx),
+	parseDOM: [
+		{
+			tag: "img[data-image]",
+			getAttrs: (dom) => !!attachmentIn(dom.dataset.image!) && { src: dom.dataset.image, alt: dom.getAttribute("alt") ?? "", title: dom.title },
+		},
+	],
+	toDOM: ({ attrs: { src, alt, title } }) => ["img", { "data-image": src, alt, title: title || null }],
+}));
+
 /**
  * The security policy forbids styles in pasted HTML too. Google Docs and others use them for bold text, so they are kept in
  * another attribute. The cells and rows of a table are kept apart, because the editor has no tables.
@@ -245,7 +265,7 @@ export const markdown = [
 	docSchema, paragraphAttr, paragraphSchema, paragraph, headingIdGenerator, headingAttr, headingSchema, heading, hardbreakAttr, hardbreakSchema,
 	lineBreak, blockquoteAttr, blockquoteSchema, codeBlockAttr, codeBlockSchema, hrAttr, hrSchema, bulletListAttr, bulletListSchema,
 	orderedListAttr, orderedListSchema, listItemAttr, listItemSchema, listItem, rawBlock, raw, emphasisAttr, emphasisSchema, emphasis, strongAttr,
-	strongSchema, strong, strikethroughAttr, strikethroughSchema, strikethrough, inlineCodeAttr, inlineCodeSchema, linkAttr, linkSchema, link, kept, textSchema,
+	strongSchema, strong, strikethroughAttr, strikethroughSchema, strikethrough, inlineCodeAttr, inlineCodeSchema, inlineCode, linkAttr, linkSchema, link, kept, imageSchema, image, textSchema,
 	dialect, remarkMarker, keepUnknown, remarkLineBreak,
 ].flat();
 
