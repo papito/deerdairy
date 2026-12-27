@@ -139,6 +139,21 @@
       }
     },
     {
+      "id": "7f040000000000000000000000000000",
+      "description": "2026-12-25",
+      "content": {
+        "kind": "entry",
+        "date": "2026-12-25",
+        "created": "2026-12-25T08:27:00+01:00",
+        "text": "Kept from another tab",
+        "dialect": "commonmark-0.31.2+strikethrough+tasklist",
+        "tags": [],
+        "attachments": [],
+        "edited": "2026-12-25T08:27:00+01:00",
+        "writerNotTold": true
+      }
+    },
+    {
       "id": "90030000000000000000000000000000",
       "description": "settings",
       "content": {
@@ -151,6 +166,14 @@
         "firstDayOfWeek": "sunday",
         "spellChecker": false,
         "shortcuts": true
+      }
+    },
+    {
+      "id": "90040000000000000000000000000000",
+      "description": "last backup",
+      "content": {
+        "kind": "last backup",
+        "made": "2026-12-25T07:28:00Z"
       }
     },
     {

@@ -1,4 +1,5 @@
-// Command samplejournal makes the sample journal that belongs to docs/format.md. Run it from the top folder of the repository:
+// Command samplejournal makes the sample journal of a new content version: see "Changing the format" in docs/format.md. It never
+// replaces a sample. Run it from the top folder of the repository:
 //
 //	go run ./internal/samplejournal
 package main
@@ -14,11 +15,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 
+	entries "github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
-const folder = "docs/format/sample-journal"
+var folder = filepath.Join("docs/format/sample-journals", strconv.Itoa(entries.ContentVersion.Number))
 
 func main() {
 	if err := makeSample(context.Background()); err != nil {
@@ -27,11 +30,10 @@ func main() {
 }
 
 func makeSample(ctx context.Context) (err error) {
-	if err := errors.Join(os.RemoveAll(folder), os.MkdirAll(folder, 0o755)); err != nil {
+	if err := os.Mkdir(folder, 0o755); err != nil {
 		return err
 	}
-	version := securestore.ContentVersion{Number: olderCopy.ContentVersion, OldestApp: "1.0.0"}
-	store, err := securestore.Create(ctx, pathsOf("journal"), olderPassphrase, nil, version, olderCopy.LastChange)
+	store, err := securestore.Create(ctx, pathsOf("journal"), olderPassphrase, nil, entries.ContentVersion, olderCopy.LastChange)
 	if err != nil {
 		return err
 	}

@@ -21,6 +21,8 @@ type problem struct {
 	status  int
 	Code    string `json:"error"`
 	Seconds int    `json:"seconds,omitzero"` // to wait before the next try
+	// NeedsApp is the oldest app version that can open the journal, if this one is too old.
+	NeedsApp string `json:"needsApp,omitzero"`
 
 	// These describe a typo: see [securestore.RecoveryKeyTypoError].
 	Unusable   string `json:"unusable,omitzero"`
@@ -99,7 +101,7 @@ func answerTo(err error) *problem {
 	}
 	var newer *securestore.NewerVersionError
 	if errors.As(err, &newer) && !errors.Is(err, backup.ErrUnusable) {
-		return &problem{status: http.StatusConflict, Code: "newer"}
+		return &problem{status: http.StatusConflict, Code: "newer", NeedsApp: newer.OldestApp}
 	}
 	var typo *securestore.RecoveryKeyTypoError
 	if errors.As(err, &typo) {

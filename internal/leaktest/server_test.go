@@ -113,7 +113,7 @@ func useServer(t *testing.T, folder string) {
 	post("/api/settings", second, `{"writingFont":"`+recognizable+`"}`, http.StatusBadRequest)
 	post("/api/theme", second, `{"theme":"dark"}`, http.StatusNoContent)
 	post("/api/theme", second, `{"theme":"`+recognizable+`"}`, http.StatusBadRequest)
-	drive := filepath.Join(folder, "drive")
+	drive := filepath.Join(folder, "chosen drive")
 	must(os.Mkdir(drive, 0o700))
 	for path, want := range map[string]int{recognizable: http.StatusBadRequest, filepath.Join(drive, recognizable): http.StatusConflict, drive: http.StatusNoContent} {
 		post("/api/backups/folder", second, fmt.Sprintf(`{"folder":%q}`, path), want)
@@ -148,6 +148,12 @@ func useServer(t *testing.T, folder string) {
 	post("/api/passphrase", newest(), `{"newPassphrase":"the quiet `+recognizable+`"}`, http.StatusNoContent)
 	post("/api/recovery-key/remove", newest(), passphrase, http.StatusNoContent)
 	post("/api/lock", newest(), "", http.StatusNoContent)
+	defer func(before func(from, to string) error) { moveFolder = before }(moveFolder)
+	move := moveFolder
+	moveFolder = func(from, to string) error {
+		defer awaitSearch(t, folder)
+		return move(from, to)
+	}
 	post("/api/set-aside", first, "", http.StatusNoContent)
 	aside, err := a.JournalsAside()
 	must(err)
@@ -200,15 +206,16 @@ func useServer(t *testing.T, folder string) {
 	}
 	awaitSearch(t, folder)
 
-	// Tokens, secrets and suggestions are random, so the search for recognizable text does not find them.
-	random := regexp.MustCompile(strings.Join(secrets, "|")) // none has special characters
+	// The search for recognizable text does not find these: tokens, secrets and suggestions are random, and settings.json may have the
+	// path of the backup folder.
+	unwanted := regexp.MustCompile(strings.Join(append(secrets, filepath.Base(drive)), "|")) // none has special characters
 	must(filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
 		content, err := os.ReadFile(path)
-		if found := random.Find(content); found != nil && path != filepath.Join(data, "running") {
-			t.Errorf("a token or secret is in %s", path)
+		if found := unwanted.Find(content); found != nil && path != filepath.Join(data, "running") {
+			t.Errorf("a token, a secret or the path of the backup folder is in %s", path)
 		}
 		return err
 	}))

@@ -84,7 +84,7 @@ func closeJournal(t *testing.T, j *journal.Journal) {
 // useStore opens the records without the journal package.
 func useStore(t *testing.T, paths securestore.Paths, use func(store *securestore.Store) error) {
 	t.Helper()
-	store, err := securestore.Open(t.Context(), paths, recoveryKey)
+	store, err := securestore.Open(t.Context(), paths, recoveryKey, journal.ContentVersion)
 	if err != nil {
 		t.Fatal(err)
 	}

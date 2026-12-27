@@ -106,7 +106,7 @@ func TestLostBlockCostsOnlyTheRecordsInIt(t *testing.T) {
 		}
 		t.Run(fmt.Sprintf("block %d of page %d", start%pageSize/blockSize, start/pageSize+1), func(t *testing.T) {
 			t.Parallel()
-			store, err := Open(t.Context(), journalFrom(t, database), sampleKey)
+			store, err := Open(t.Context(), journalFrom(t, database), sampleKey, newestVersion)
 			if start < pageSize && errors.Is(err, ErrUnreadable) {
 				return
 			} else if err != nil {
@@ -390,7 +390,7 @@ func TestBrokenJournalWithoutAKeySlot(t *testing.T) {
 	paths := newJournal(t)
 	changeDatabase(t, paths, losing("keys_a", wholePage)+losing("keys_b", wholePage))
 	_, inspectErr := Inspect(paths)
-	_, openErr := Open(t.Context(), paths, sampleKey)
+	_, openErr := Open(t.Context(), paths, sampleKey, newestVersion)
 	if !errors.Is(inspectErr, ErrKeySlotsDamaged) || !errors.Is(openErr, ErrKeySlotsDamaged) {
 		t.Errorf("Inspect: %v, Open: %v", inspectErr, openErr)
 	}
@@ -401,7 +401,7 @@ func TestBrokenJournalWithoutAKeySlot(t *testing.T) {
 	if got, err := Inspect(paths); err != nil || got != want {
 		t.Errorf("got %v, want %v, %v", got, want, err)
 	}
-	if _, err := Open(t.Context(), paths, NewRecoveryKey()); !errors.Is(err, ErrWrongSecret) {
+	if _, err := Open(t.Context(), paths, NewRecoveryKey(), newestVersion); !errors.Is(err, ErrWrongSecret) {
 		t.Errorf("with a wrong recovery key: %v", err)
 	}
 }

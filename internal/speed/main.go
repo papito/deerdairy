@@ -123,8 +123,6 @@ func measure(ctx context.Context, folder string) (found speed, err error) {
 	return found, nil
 }
 
-var version = securestore.ContentVersion{Number: 1, OldestApp: "1.0.0"}
-
 func pathsIn(folder string) securestore.Paths {
 	return securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
 }
@@ -136,7 +134,7 @@ func measureStorage(ctx context.Context, folder string) (found speed, err error)
 		return found, err
 	}
 	recoveryKey := securestore.NewRecoveryKey()
-	store, err := securestore.Create(ctx, paths, passphrase, &recoveryKey, version, time.Now())
+	store, err := securestore.Create(ctx, paths, passphrase, &recoveryKey, journal.ContentVersion, time.Now())
 	if err != nil {
 		return found, err
 	}

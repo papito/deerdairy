@@ -310,7 +310,7 @@ func TestSecondStartCanBeInterrupted(t *testing.T) {
 }
 
 func TestJournalBeforeItIsUnlocked(t *testing.T) {
-	const sample = "../../docs/format/sample-journal/journal/journal.db"
+	const sample = "../../docs/format/sample-journals/1/journal/journal.db"
 	for name, test := range map[string]struct {
 		prepare func(t *testing.T, path string)
 		want    error

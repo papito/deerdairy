@@ -3,11 +3,15 @@ package web
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
 	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -74,6 +78,49 @@ func (s *server) expectOpen(secret secret) {
 	if !regexp.MustCompile(`^{"journal":"open","lastChange":"[^"]+"}$`).MatchString(got) || status != http.StatusOK {
 		s.t.Errorf("status %d, %s", status, got)
 	}
+}
+
+func TestJournalFromANewerVersionIsExplained(t *testing.T) {
+	s := newServer(t, nil)
+	folder := filepath.Join(s.folder, "journal")
+	database := filepath.Join(folder, "journal.db")
+	content := func() string {
+		t.Helper()
+		found, err := os.ReadFile(database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(found)
+	}
+	passphrase, err := securestore.NewPassphrase("a quiet passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := securestore.ContentVersion{Number: journal.ContentVersion.Number + 1, OldestApp: "4.1.0"}
+	store, err := securestore.Create(t.Context(), securestore.Paths{Database: database, Attachments: filepath.Join(folder, "attachments")}, passphrase, nil, newer, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := content()
+	first := s.startSession()
+	s.expect("POST", "/api/unlock", first, wrongPassphrase, 403, `{"error":"wrong_passphrase"}`)
+	s.expect("POST", "/api/unlock", first, rightPassphrase, 409, `{"error":"newer","needsApp":"4.1.0"}`)
+	s.expect("GET", "/api/state", first, "", 200, `{"journal":"locked"}`)
+	if content() != before {
+		t.Error("the journal was changed")
+	}
+
+	header := `{"formatVersion":2,"oldestAppVersion":"4.1.0"}`
+	checksum := sha256.Sum256(append(binary.BigEndian.AppendUint64(nil, uint64(len(header))), header...))
+	changeDatabase(t, s.folder, func(db *sql.DB) error {
+		_, err := db.Exec(`DROP TABLE keys_a; DROP TABLE keys_b; CREATE TABLE keys_a AS SELECT ? AS header, ? AS checksum;
+			CREATE TABLE keys_b AS SELECT * FROM keys_a`, header, checksum[:])
+		return err
+	})
+	s.expect("GET", "/api/state", first, "", 200, `{"journal":"problem","problem":"newer","needsApp":"4.1.0"}`)
 }
 
 // stream is an answer with events. The page stays visible until it is closed.

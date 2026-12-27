@@ -168,9 +168,8 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 		ChosenBackupFolder  string               `json:"chosenBackupFolder,omitzero"`
 
 		// These are for a locked one.
-		Problem string `json:"problem,omitzero"`
-		// NeedsApp is the oldest app version that can open the journal, if this one is too old.
-		NeedsApp     string           `json:"needsApp,omitzero"`
+		Problem      string           `json:"problem,omitzero"`
+		NeedsApp     string           `json:"needsApp,omitzero"` // see problem
 		Settings     settings.Problem `json:"settings,omitzero"`
 		SetAside     setAside         `json:"setAside,omitzero"`
 		BackupFolder string           `json:"backupFolder,omitzero"`
@@ -199,11 +198,8 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 		state.Journal = noJournal
 	default:
 		slog.Info("the journal cannot be unlocked", "error", err)
-		state.Journal, state.Problem = journalProblem, answerTo(err).Code
-		var newer *securestore.NewerVersionError
-		if errors.As(err, &newer) {
-			state.NeedsApp = newer.OldestApp
-		}
+		answer := answerTo(err)
+		state.Journal, state.Problem, state.NeedsApp = journalProblem, answer.Code, answer.NeedsApp
 	}
 	if names, err := s.app.JournalsAside(); err != nil {
 		slog.Error("cannot look for journals that were set aside", "error", err)

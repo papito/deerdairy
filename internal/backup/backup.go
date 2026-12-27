@@ -132,11 +132,12 @@ func (b *Backup) write(ctx context.Context, j *journal.Journal) error {
 
 	unchecked := b.Paths()
 	unchecked.Database += temporarySuffix
-	if err := j.CopyTo(ctx, unchecked.Database); err != nil {
+	secret, err := j.CopyTo(ctx, unchecked.Database)
+	if err != nil {
 		return err
 	}
 	atStep()
-	if err := b.finish(ctx, unchecked, j.CopySecret()); err != nil {
+	if err := b.finish(ctx, unchecked, secret); err != nil {
 		_ = os.Remove(unchecked.Database)
 		return err
 	}
@@ -181,7 +182,7 @@ func (b *Backup) finish(ctx context.Context, unchecked securestore.Paths, secret
 }
 
 func check(ctx context.Context, paths securestore.Paths, secret securestore.CopySecret) error {
-	copied, err := securestore.OpenCopy(ctx, paths, secret)
+	copied, err := securestore.OpenCopy(ctx, paths, secret, journal.ContentVersion)
 	if err == nil {
 		damaged := len(copied.Damage())+len(copied.ReplaceableDamage()) > 0
 		if err = copied.Close(); err == nil && damaged {

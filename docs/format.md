@@ -1,17 +1,18 @@
 # Journal format
 
-This document describes the exact bytes of a Deer Dairy journal, so that anyone can write a program that reads one with its passphrase or recovery key. It describes format version 1.
+This document describes the exact bytes of a Deer Dairy journal, so that anyone can write a program that reads one with its passphrase or recovery key. It describes format version 1 and content version 1. Real journals use them, so a [change of the format](#changing-the-format) now needs a new content version and an upgrade step.
 
-[`read_journal.py`](format/read_journal.py) is such a program. It was written in Python from this document alone. To check a program of your own, use the [sample journal](format/sample-journal):
+[`read_journal.py`](format/read_journal.py) is such a program. It was written in Python from this document alone. To check a program of your own, use the [sample journal](format/sample-journals/1), whose folder is named after the content version:
 
-| In `format/sample-journal` | |
+| In `format/sample-journals/1` | |
 |---|---|
-| `journal` | A journal with a recovery key and the keys of two older copies |
+| `journal` | A journal with a recovery key |
 | `older-copy` | A copy of it from before its passphrase was changed, when it had no recovery key |
 | `secrets.json` | The passphrases of both and the recovery key of `journal`, all made up |
 | `journal.json`, `older-copy.json` | What a program should find in them. Versions, keys and the names of the encrypted files are left out |
+| `fields.json` | Every field that a journal can have. `storage` has the fields of the JSON objects that this document describes, and `content` those of the [records' content](#content-of-the-records) by `kind`. `items.id` is the field `id` of the objects in `items` |
 
-The command `go run ./internal/samplejournal` makes a new sample.
+`journal` has every one of these fields.
 
 ## Conventions
 
@@ -49,7 +50,7 @@ Files whose names start with `journal.db.tmp` are left over from an unfinished r
 
 | Key | Where it comes from | What it encrypts |
 |---|---|---|
-| Master key | 32 random bytes. A change of the passphrase or recovery key [replaces it](#keys-of-older-copies) | Nothing directly |
+| Master key | 32 random bytes. A change of the passphrase or recovery key [replaces it](#changing-the-passphrase-or-recovery-key) | Nothing directly |
 | Record key | [Derived from the master key](#keys-made-from-the-master-key) | Records |
 | Summary key | [Derived from the master key](#keys-made-from-the-master-key) | The [protected summary](#protected-summary), and the body of the key slots |
 | File keys | 32 random bytes for each file, stored in its [record](#attachments) | One file in `attachments` |
@@ -160,7 +161,7 @@ CREATE TABLE records (id BLOB PRIMARY KEY, data BLOB NOT NULL) STRICT, WITHOUT R
 
 Every `data` column is an encrypted piece that contains one JSON object. The app opens only a database with exactly these tables and nothing else.
 
-All the examples below belong to one journal. It uses the keys above, has no recovery key, and contains one record, one attachment and the key of one older copy.
+All the examples below belong to one journal. It uses the keys above, has no recovery key, and contains one record and one attachment.
 
 ## Key slots
 
@@ -270,7 +271,7 @@ An encrypted piece of kind `key slot`, encrypted with the summary key. It contai
 
 | Field | Meaning |
 |---|---|
-| `contentVersion` | The version of the structure inside the records' `content`. A program can read and check a journal without knowing this structure |
+| `contentVersion` | 1. It goes up with every [change of the format](#changing-the-format). A program that knows the format version can read and check a journal with any content version, but may not understand the `content` of its records |
 | `oldestAppVersion` | The oldest version of Deer Dairy that can open this content version |
 | `recoveryPublicKey` | The [public key](#the-key-pair) made from the recovery key, in hex. Missing if there is no recovery key |
 
@@ -287,7 +288,7 @@ Each row of `records` has a random 16-byte identifier, and an encrypted piece of
 | Field | Meaning |
 |---|---|
 | `version` | The number of the [save](#versions) that wrote the record |
-| `type` | `record`. The records of [files](#attachments) and of [older keys](#keys-of-older-copies) have other types |
+| `type` | `record`. The records of [files](#attachments) have other types |
 | `description` | A short label. Its [group](#groups) has a copy, so that a damaged record can still be named. It can be empty |
 | `content` | Any JSON value. What the app writes depends on the content version, and is [described below](#content-of-the-records) |
 
@@ -300,7 +301,7 @@ encrypted record = 303132333435363738393a3b07902763bd50b724dbd90f2b7eeeadc33fba6
 
 ### Content of the records
 
-This section describes content version 1. The content is an object, and its field `kind` says what it is. The app ignores a record that has no known `kind`, or whose fields make no sense, and never changes it. A `settings` record is the exception: only the values that make no sense are ignored, and they are replaced when a setting is changed. A `last backup` record that makes no sense is ignored too, but the next backup replaces it. The [sample journal](format/sample-journal) has some of these too.
+This section describes content version 1. If a journal has a higher one, the app refuses to open it and changes nothing. The content is an object, and its field `kind` says what it is. The app ignores a record that has no known `kind`, or whose fields make no sense, and never changes it. A `settings` record is the exception: only the values that make no sense are ignored, and they are replaced when a setting is changed. A `last backup` record that makes no sense is ignored too, but the next backup replaces it. The [sample journal](format/sample-journals/1) has some of these too.
 
 | `kind` | `description` | What it is |
 |---|---|---|
@@ -458,31 +459,9 @@ A file in `attachments` never changes. If an attachment is replaced, the new fil
 
 The folder can contain files that no record refers to, for example because a save was interrupted, or because the file was still being read when it was deleted. They are not part of the journal. Neither are files whose name ends in `.tmp`, which can be incomplete.
 
-## Keys of older copies
+## Changing the passphrase or recovery key
 
-A change of the passphrase or recovery key makes a new master key. Everything in the database is encrypted again with the keys made from it, and nothing encrypted with the old keys stays in the database file, not even in unused space. The files in `attachments` stay the same. Copies of the journal from before the change, such as backups, still have the old master key, and open with the passphrase or recovery key from that time.
-
-So that the journal can read its older copies, it keeps the old master keys in one row of `records`. This row is encrypted like the others and has the same fields. Its `type` is `older keys`, and its description is empty. If there are no old master keys, there is no such row. Its `content` has one field:
-
-| Field | Meaning |
-|---|---|
-| `masterKeys` | A list of old master keys in hex, starting with the oldest |
-
-To read an older copy without its passphrase, follow the same [steps](#reading-a-journal) as for any journal. But in step 2, do not decrypt a master key. Instead, try each of these keys and the current master key of the journal. The current one is for copies made since the last change of the passphrase or recovery key. The right one decrypts the body of the copy's key slots. If none does, the journal does not have the key of this copy.
-
-Other records can say which copy needs which master key. For this, each master key has an identifier: the first 16 bytes of a key [made from it](#keys-made-from-the-master-key) with `deerdairy/v1/key-identifier` as `info`.
-
-```text
-older master key = fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0
-identifier of the older master key = b5870d7bd8db1ad5e1f785252834e1a6
-identifier of the record with older keys = 20f1f2f3f4f5f6f7f8f9fafbfcfdfeff
-record with older keys = {"version":2,"type":"older keys","description":"","content":{"masterKeys":["fffefdfcfbfaf9f8f7f6
-  f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0"]}}
-encrypted record with older keys = f0f1f2f3f4f5f6f7f8f9fafb4a108d8958e8da749aaed40ad3853c6c6df54da05115b842b1789a3d13294e289e2fbaa8
-  71dbfb7238b5a321ef972c5fdaeb862bce618b59b15428361b1ffa02340f22bdd2505e756d28b25ced985d4daa421b87
-  e4b869c4bb2d37dd8ac7996e973a0fed14d2604a1df1c44cb5ae5aa3d40821cace6e32e012b3b41a650bc68695cfec7f
-  b1bfb095a6ac3a550024ca7f663a5e850d08d9677891f1698317f03a
-```
+A change of the passphrase or recovery key makes a new master key. Everything in the database is encrypted again with the keys made from it, and nothing encrypted with the old keys stays in the database file, not even in unused space. The files in `attachments` stay the same. The old master key is not kept. Copies of the journal from before the change, such as backups, still have it, and open only with the passphrase or recovery key from that time.
 
 ## Protected summary
 
@@ -502,15 +481,12 @@ A repair can rebuild a group from its records. A damaged record that is left in 
 ```text
 group 32 = {"version":3,"items":[{"id":"202122232425262728292a2b2c2d2e2f","version":3,"type":"record","desc
   ription":"2026-12-24"},{"id":"20a1a2a3a4a5a6a7a8a9aaabacadaeaf","version":3,"type":"file","descr
-  iption":"a photo"},{"id":"20f1f2f3f4f5f6f7f8f9fafbfcfdfeff","version":2,"type":"older keys","des
-  cription":""}]}
+  iption":"a photo"}]}
 encrypted group 32 = 808182838485868788898a8ba32bb136bbac069155ccd2fe02136e053ef409d885b257f34fcb6bff3678e721583847f0
   6688cc5edf69b55e40074293544536a4dc86d6353955a12a0e44576e767d8f2ff668e9851144056b0ea98fce0946ba48
   2f9b44b6601e51c856158d180e63936b3196e2b6ce7f2bddfc997c089e9ca94f9b720a5367e443f3a4a30a45f568a308
   7f8ad356438b327912bc05f24d177a4223c77073d308c8bd6f8fa02db44553aff7dfe61be959b5ff5c27e34d2f50262f
-  dc390c514fe2f521b54c12c688d7fb006eb742dee060acd78e6a56c5060c4aecbd54bc313fea79e6748cf57a30d004f2
-  8f53e74a66f09beac782fd64490d5dd9c06ffc03e00f8b4978a9ab734c7f0d9b741a9e156176029a0657c015c671dfdf
-  66fa93538296a9e370b4b1d5e08ec051568227926cb255088440265e4df9dd8792e63fccc8db65df807c65
+  dc390c514fe2f521b54c12c688d7fb006eb742dee060acd78e6a56c5060c3beaf99b50a0cd2c2579f9093d63a1c0af34
 ```
 
 ### Top
@@ -553,7 +529,7 @@ encrypted top = 909192939495969798999a9b49de1ead89488edbe2e3bbc84123ecd2e8b4e131
 
 Every save has a number. Creating a journal is save number 1. Each later save adds a random step between 1 and 2^24 (16,777,216) to the last number. The examples use 1, 2 and 3 to stay short.
 
-A save gives its number to `top` and to every record and group it writes. When a save writes or deletes a record, it also writes the record's group and `top`, in the same transaction. A change of the passphrase or recovery key writes everything, but gives its number only to `top`, all groups and the record with the [older keys](#keys-of-older-copies). All other records keep their versions, because their content stays the same.
+A save gives its number to `top` and to every record and group it writes. When a save writes or deletes a record, it also writes the record's group and `top`, in the same transaction. A change of the passphrase or recovery key writes everything, but gives its number only to `top` and all groups. The records keep their versions, because their content stays the same.
 
 All numbers stay below 2^53, because many JSON readers are not exact above that. This is enough for about a billion saves.
 
@@ -598,3 +574,15 @@ Only a program that writes journals needs this section.
 The [steps from one version to the next](#versions) are random because two saves can start from the same number. This happens if a backup is restored while the original is still used somewhere, or if a save fails and is tried again. If every step were 1, both saves would have the same number, and nobody would notice if a piece from one replaced a piece from the other. With random steps, the chance that two such pieces have the same number is at most 1 in 16 million.
 
 If `top` was missing, damaged or older than another piece, nobody knows the number of the last save. A repair then starts from the highest version in any piece that can be decrypted, plus 2^40, and adds its random step to that. Its number is then higher than those of the lost saves, so none of their pieces can look newer.
+
+## Changing the format
+
+Only the developers of Deer Dairy need this section. Every change to what a journal stores is a change of the format: adding, renaming or removing a field, adding a kind of record, or giving a value a new meaning. It takes these steps:
+
+1. Raise `ContentVersion` in `internal/journal`, and set the oldest app version that can open it.
+2. If a program that knows only the current format could no longer read and check the journal, raise `formatVersion` in `internal/securestore` too. An example is a new column in the key slots.
+3. Write the upgrade step that turns a journal with the previous content version into one with the new version: see "Upgrades" in the [spec](spec.md#upgrades).
+4. Update this document.
+5. Add the change to the sample in `internal/samplejournal`, and run `go run ./internal/samplejournal`. This makes a new folder in `format/sample-journals`. Put a `fields.json` with the new fields into it.
+
+Never change the samples of earlier versions. They show that journals from that time can still be upgraded. The tests fail if the app stores fields other than those in the newest `fields.json`, if the sample next to it does not have all of them, or if the name of its folder is not the current content version.

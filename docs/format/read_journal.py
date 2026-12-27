@@ -221,8 +221,8 @@ def read_records(folder, tables, master_key, top):
     return records
 
 
-def read_journal(folder, unlock, wrong_key_message, recovery_public_key=None):
-    """Checks everything except the files. Returns the master key, body, top and records."""
+def read_journal(folder, unlock, wrong_key_message, recovery_public_key):
+    """Checks everything except the files. Returns the body, top and records."""
     tables = read_tables(folder)
     slots = {name: read_key_slot(tables[name]) for name in ("keys_a", "keys_b")}
     if not any(slots.values()):
@@ -244,7 +244,7 @@ def read_journal(folder, unlock, wrong_key_message, recovery_public_key=None):
         for name in slots:
             if slots[name] != slot:
                 warn(f"The key slot {name} in {folder} is damaged or old. The other one was used.")
-        return master_key, body, top, read_records(folder, tables, master_key, top)
+        return body, top, read_records(folder, tables, master_key, top)
     if is_unlocked:
         damaged(folder, "its key slots or its table 'top' are damaged or do not match")
     sys.exit(wrong_key_message)
@@ -290,11 +290,6 @@ def main():
         help="ask for the recovery key instead of the passphrase",
     )
     parser.add_argument(
-        "--older-copy",
-        metavar="FOLDER",
-        help="print this older copy of the journal instead, using a key kept in JOURNAL",
-    )
-    parser.add_argument(
         "--save-files",
         metavar="FOLDER",
         help="also save the decrypted files in this new folder, named by their id in the output",
@@ -314,17 +309,7 @@ def main():
         passphrase, public_key = ask("Passphrase: "), None
         unlock = lambda slot: unlock_with_passphrase(slot, passphrase)
         wrong_key_message = "The passphrase is wrong."
-    master_key, body, top, records = read_journal(folder, unlock, wrong_key_message, public_key)
-
-    if arguments.older_copy:
-        kept_keys = [master_key]
-        for item, content in records:
-            if item["type"] == "older keys":
-                kept_keys += [bytes.fromhex(key) for key in content["masterKeys"]]
-        folder = arguments.older_copy
-        unlock = lambda slot: next((key for key in kept_keys if decrypt_body(slot, key)), None)
-        wrong_key_message = f"{arguments.journal} has no key for the copy in {folder}."
-        _, body, top, records = read_journal(folder, unlock, wrong_key_message)
+    body, top, records = read_journal(folder, unlock, wrong_key_message, public_key)
 
     output = {
         "contentVersion": body["contentVersion"],
@@ -337,7 +322,7 @@ def main():
         entry = {"id": item["id"], "description": item["description"]}
         if item["type"] == "record":
             output["records"].append({**entry, "content": content})
-        elif item["type"] != "older keys":
+        else:
             problem = check_file(folder, item["id"], content)
             if problem:
                 leave_out(folder, item, f"needs attachments/{content['file']}, which is {problem}")

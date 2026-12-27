@@ -57,8 +57,9 @@ type settingsRecord struct {
 	Settings
 }
 
-// readSettings keeps the default of each setting that makes no sense, so that settings never keep the writer out.
-func (j *Journal) readSettings(record securestore.Record) error {
+// learnSettings keeps the default of each setting that makes no sense, so that settings never keep the writer out.
+func (j *Journal) learnSettings(record securestore.Record) error {
+	j.settingsID = record.ID()
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(record.Content(), &fields); err != nil {
 		return err

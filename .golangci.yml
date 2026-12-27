@@ -19,18 +19,21 @@ linters:
           deny:
             - pkg: github.com/papito/deerdairy
               desc: disk uses no other package of the app
-        disktest:
+        tests:
           files:
             - "!$test"
           deny:
             - pkg: github.com/papito/deerdairy/internal/disk/disktest
               desc: only tests use disktest
+            - pkg: github.com/papito/deerdairy/internal/formattest
+              desc: only tests use formattest
         journal:
           list-mode: lax
           files:
             - "**/internal/journal/**"
           allow:
             - github.com/papito/deerdairy/internal/disk/disktest
+            - github.com/papito/deerdairy/internal/formattest
             - github.com/papito/deerdairy/internal/journal
             - github.com/papito/deerdairy/internal/securestore
           deny:
@@ -42,6 +45,7 @@ linters:
             - "**/internal/securestore/**"
           allow:
             - github.com/papito/deerdairy/internal/disk
+            - github.com/papito/deerdairy/internal/formattest
             - github.com/papito/deerdairy/internal/securestore
           deny:
             - pkg: github.com/papito/deerdairy

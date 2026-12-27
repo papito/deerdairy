@@ -66,7 +66,7 @@ func databasesIn(t *testing.T, folder string) (hasEntry map[string]bool, closed 
 		if !strings.HasPrefix(content, "SQLite format 3") {
 			continue
 		}
-		copied, err := securestore.OpenCopy(t.Context(), securestore.Paths{Database: filepath.Join(folder, name), Attachments: t.TempDir()}, recoveryKey)
+		copied, err := securestore.OpenCopy(t.Context(), securestore.Paths{Database: filepath.Join(folder, name), Attachments: t.TempDir()}, recoveryKey, journal.ContentVersion)
 		if err != nil {
 			closed = append(closed, name)
 			continue

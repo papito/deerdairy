@@ -1,6 +1,6 @@
 import { m } from "./paraglide/messages.js";
 
-type Details = { seconds?: number; unusable?: string; group?: number; characters?: number; tag?: string; address?: string };
+type Details = { seconds?: number; unusable?: string; group?: number; characters?: number; tag?: string; address?: string; needsApp?: string };
 
 /** A failed request, with the server's error code, or a mistake that the page found itself. */
 export class ServerError extends Error {
@@ -66,7 +66,7 @@ const texts: Record<string, (details: Details) => string> = {
 	key_unsure: m.notice_key_unsure,
 	link_not_allowed: ({ address = "" }) => m.error_link_not_allowed({ address: shorten(address) }),
 	locked: m.error_locked,
-	newer: m.error_newer,
+	newer: ({ needsApp = "" }) => m.error_newer({ version: needsApp }),
 	no_backups: m.error_no_backups,
 	no_permission: m.error_no_permission,
 	not_an_emoji: m.error_not_an_emoji,

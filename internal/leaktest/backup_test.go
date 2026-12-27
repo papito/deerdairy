@@ -24,6 +24,11 @@ var backupStep func()
 //go:linkname storeStep github.com/papito/deerdairy/internal/securestore.atStep
 var storeStep func()
 
+// This is a variable of app that its own tests replace too.
+//
+//go:linkname moveFolder github.com/papito/deerdairy/internal/app.moveFolder
+var moveFolder func(from, to string) error
+
 func useBackups(t *testing.T, folder string) {
 	must := func(errs ...error) {
 		t.Helper()

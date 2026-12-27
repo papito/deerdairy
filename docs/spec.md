@@ -163,7 +163,7 @@ The data folder is `~/Library/Application Support/<bundle ID>` on macOS, `%LOCAL
 
 | Table | Readable | Encrypted |
 |---|---|---|
-| `records` | Random 16-byte identifier | Version number and content, as JSON: an entry, tag, past version, attachment details, the settings kept in the journal, the list of expected backups, or the keys of older copies |
+| `records` | Random 16-byte identifier | Version number and content, as JSON: an entry, tag, past version, attachment details, the settings kept in the journal, or when the last good backup was made |
 | `groups` | Number from 0 to 255 | Version number, and the identifier, record version and short description of every record whose identifier starts with that byte |
 | `top` | Nothing | Version number, the version of every group, the time of the writer's last change, and a checksum of the key slots |
 | `keys_a`, `keys_b` | Random journal identifier, format version, oldest app version that can open it, salt, Argon2id settings | The master key, locked with the passphrase and, if there is one, with the recovery key. The content version with the oldest app version that can open it, and the public key made from the recovery key |
@@ -189,7 +189,6 @@ All but Argon2id come from Go's standard library.
 - The passphrase is normalized (Unicode NFC) first. Argon2id settings below the fixed minimum or above a safe limit are refused.
 - Each encrypted piece is authenticated together with its kind and identifier, so it is refused if it is moved anywhere else.
 - Changing the passphrase or recovery key makes a new master key and re-encrypts every record in one transaction. Nothing encrypted with the old keys stays in the database file, not even in unused space. The journal holds a public key made from the recovery key, so this works without the recovery key itself. See [ADR 0002](adr/0002-changing-a-secret-re-encrypts-the-journal.md).
-- The keys of the journal's own older backups are kept, encrypted, for as long as those backups exist, so that repairs can use them.
 
 ### Attachments
 

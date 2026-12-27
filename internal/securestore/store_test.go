@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,8 +16,9 @@ import (
 )
 
 var (
-	testVersion = ContentVersion{Number: 3, OldestApp: "1.2.0"}
-	testTime    = time.Date(2026, 12, 24, 21, 15, 0, 0, time.FixedZone("", -5*60*60))
+	testVersion   = ContentVersion{Number: 3, OldestApp: "1.2.0"}
+	newestVersion = ContentVersion{Number: 4, OldestApp: "1.3.0"} // the newest that the tests open
+	testTime      = time.Date(2026, 12, 24, 21, 15, 0, 0, time.FixedZone("", -5*60*60))
 )
 
 func pathsIn(folder string) Paths {
@@ -43,9 +45,8 @@ var (
 	})
 )
 
-func createSample(paths Paths) error { return createWith(paths, newKey()) }
-
-func createWith(paths Paths, master key) error {
+func createSample(paths Paths) error {
+	master := newKey()
 	slot, err := newKeySlot(NewID(), master, newArgon2Settings(), newKey(), sampleKey.publicKey(), testVersion)
 	if err != nil {
 		return err
@@ -76,7 +77,7 @@ func journalFrom(t *testing.T, database []byte) Paths {
 
 func openJournal(t *testing.T, paths Paths, secret Secret) *Store {
 	t.Helper()
-	store, err := Open(t.Context(), paths, secret)
+	store, err := Open(t.Context(), paths, secret, newestVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestJournalOpensOnlyWithItsSecrets(t *testing.T) {
 				closeStore(t, store)
 			}
 			for _, secret := range test.wrong {
-				if _, err := Open(t.Context(), paths, secret); !errors.Is(err, ErrWrongSecret) {
+				if _, err := Open(t.Context(), paths, secret, newestVersion); !errors.Is(err, ErrWrongSecret) {
 					t.Errorf("wrong %T: %v", secret, err)
 				}
 			}
@@ -161,7 +162,7 @@ func TestNewerFormatIsRefusedWithoutASecret(t *testing.T) {
 	before := readFile(t, paths.Database)
 
 	_, inspectErr := Inspect(paths)
-	_, openErr := Open(t.Context(), paths, sampleKey)
+	_, openErr := Open(t.Context(), paths, sampleKey, newestVersion)
 	for name, err := range map[string]error{"Inspect": inspectErr, "Open": openErr} {
 		var newer *NewerVersionError
 		if !errors.As(err, &newer) || newer.OldestApp != "4.1.0" {
@@ -170,6 +171,57 @@ func TestNewerFormatIsRefusedWithoutASecret(t *testing.T) {
 	}
 	if !bytes.Equal(readFile(t, paths.Database), before) {
 		t.Error("the journal was changed")
+	}
+}
+
+func TestNewerContentVersionIsRefusedWithoutChanges(t *testing.T) {
+	older := ContentVersion{testVersion.Number - 1, "1.1.0"}
+	open := map[string]func(paths Paths, version ContentVersion) (*Store, error){
+		"Open": func(paths Paths, version ContentVersion) (*Store, error) {
+			return Open(t.Context(), paths, sampleKey, version)
+		},
+		"OpenCopy": func(paths Paths, version ContentVersion) (*Store, error) {
+			return OpenCopy(t.Context(), paths, sampleKey, version)
+		},
+	}
+	for name, change := range map[string]string{
+		"intact":                  ``,
+		"with a damaged key slot": `DELETE FROM keys_a`, // otherwise, opening the journal would restore it
+		"with a damaged record":   `UPDATE records SET data = x'00' WHERE substr(id, 1, 2) = x'0901'`,
+		"with a broken database":  `PRAGMA secure_delete = ON; DELETE FROM records WHERE substr(id, 1, 2) = x'0901';` + losing("records", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			paths := journalWithFiles(t)
+			changeDatabase(t, paths, change)
+			folder := filepath.Dir(paths.Database)
+			// Otherwise, opening the journal would remove what was left there.
+			for _, folder := range []string{folder, paths.Attachments} {
+				if err := os.WriteFile(filepath.Join(folder, NewID().String()+temporarySuffix), []byte("content"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := contentOfFolder(t, folder)
+			for name, open := range open {
+				store, err := open(paths, older)
+				var newer *NewerVersionError
+				if !errors.As(err, &newer) || newer.OldestApp != testVersion.OldestApp {
+					t.Errorf("%s: %v", name, err)
+				}
+				if err == nil {
+					closeStore(t, store)
+				}
+			}
+			if !maps.Equal(contentOfFolder(t, folder), before) {
+				t.Error("something was changed")
+			}
+			for name, open := range open {
+				if store, err := open(paths, newestVersion); err != nil {
+					t.Errorf("%s with a newer app: %v", name, err)
+				} else {
+					closeStore(t, store)
+				}
+			}
+		})
 	}
 }
 
@@ -274,7 +326,7 @@ func TestOpeningWhatIsNotAJournal(t *testing.T) {
 			if test.content != nil {
 				paths = journalFrom(t, test.content)
 			}
-			if _, err := Open(t.Context(), paths, sampleKey); !errors.Is(err, test.want) {
+			if _, err := Open(t.Context(), paths, sampleKey, newestVersion); !errors.Is(err, test.want) {
 				t.Errorf("Open: got %v, want %v", err, test.want)
 			}
 			if _, err := Inspect(paths); !errors.Is(err, test.want) {

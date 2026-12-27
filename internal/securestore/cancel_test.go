@@ -33,12 +33,12 @@ func (c *contextEndingAt) Done() <-chan struct{} {
 func TestEveryOperationCanBeCancelledAtAnyMoment(t *testing.T) {
 	broken := losing("records", 1)
 	open := func(ctx context.Context, paths Paths) error {
-		store, err := Open(ctx, paths, sampleKey)
+		store, err := Open(ctx, paths, sampleKey, newestVersion)
 		return closed(store, err)
 	}
 	with := func(do func(ctx context.Context, store *Store) error) func(context.Context, Paths) error {
 		return func(ctx context.Context, paths Paths) error {
-			store, err := Open(context.Background(), paths, sampleKey)
+			store, err := Open(context.Background(), paths, sampleKey, newestVersion)
 			if err != nil {
 				return err
 			}
@@ -52,7 +52,7 @@ func TestEveryOperationCanBeCancelledAtAnyMoment(t *testing.T) {
 		"opening":                   {"", open},
 		"opening a broken database": {broken, open},
 		"opening a copy": {"", func(ctx context.Context, paths Paths) error {
-			store, err := OpenCopy(ctx, paths, sampleKey)
+			store, err := OpenCopy(ctx, paths, sampleKey, newestVersion)
 			return closed(store, err)
 		}},
 		"checking a secret": {"", with(func(ctx context.Context, store *Store) error { return store.CheckSecret(ctx, sampleKey) })},
@@ -67,7 +67,7 @@ func TestEveryOperationCanBeCancelledAtAnyMoment(t *testing.T) {
 		})},
 		"copying": {"", with(func(ctx context.Context, store *Store) error {
 			path := store.path + ".copy"
-			err := store.CopyTo(ctx, path)
+			_, err := store.CopyTo(ctx, path)
 			if _, statErr := os.Stat(path); (statErr == nil) != (err == nil) {
 				t.Errorf("copying: %v, the copy: %v", err, statErr)
 			}

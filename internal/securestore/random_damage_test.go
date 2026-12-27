@@ -78,7 +78,7 @@ func TestDamageAnywhereInTheFileIsNoticedAndCanBeRepaired(t *testing.T) {
 		t.Run(damage[i%len(damage)](database), func(t *testing.T) {
 			t.Parallel()
 			paths := journalFrom(t, database)
-			store, err := Open(t.Context(), paths, sampleKey)
+			store, err := Open(t.Context(), paths, sampleKey, newestVersion)
 			if errors.Is(err, ErrUnreadable) && !bytes.Equal(database[:pageSize], current[:pageSize]) {
 				return
 			} else if err != nil {

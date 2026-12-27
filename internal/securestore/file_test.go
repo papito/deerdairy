@@ -514,7 +514,7 @@ func TestOnlyUnusedFilesOfTheStoreAreRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Open(t.Context(), paths, NewRecoveryKey()); !errors.Is(err, ErrWrongSecret) {
+	if _, err := Open(t.Context(), paths, NewRecoveryKey(), newestVersion); !errors.Is(err, ErrWrongSecret) {
 		t.Fatal(err)
 	}
 	check("after a wrong secret", used, unused, temporary, foreign)

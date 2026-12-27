@@ -96,8 +96,7 @@ func newPlace(t *testing.T) securestore.Paths {
 	return to
 }
 
-// The backup was made on a Mac. "go test ./internal/backup -run AnotherSystem -update" makes it again, which is necessary after a
-// change of the format.
+// The backup was made on a Mac. "go test ./internal/backup -run AnotherSystem -update" makes a new one.
 func TestBackupFromAnotherSystemCanBeRestored(t *testing.T) {
 	if *update {
 		makeCommitted(t)
@@ -182,6 +181,20 @@ func TestBackupThatCannotBeRestoredLeavesNothing(t *testing.T) {
 			changeDatabase(t, path, fmt.Sprintf(`DROP TABLE keys_a; DROP TABLE keys_b;
 				CREATE TABLE keys_a AS SELECT '%s' AS header, x'%x' AS checksum;
 				CREATE TABLE keys_b AS SELECT * FROM keys_a`, header, checksum))
+		}, want: ErrUnusable},
+		"with a newer content version": {spoil: func(t *testing.T, path string) {
+			chosen, err := securestore.NewPassphrase(passphrase)
+			if err := errors.Join(err, os.Remove(path)); err != nil {
+				t.Fatal(err)
+			}
+			newer := securestore.ContentVersion{Number: journal.ContentVersion.Number + 1, OldestApp: "4.1.0"}
+			store, err := securestore.Create(t.Context(), securestore.Paths{Database: path, Attachments: t.TempDir()}, chosen, &recoveryKey, newer, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
 		}, want: ErrUnusable},
 	} {
 		t.Run(name, func(t *testing.T) {
