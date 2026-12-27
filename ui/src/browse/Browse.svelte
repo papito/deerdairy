@@ -10,6 +10,7 @@
 	import { m } from "../paraglide/messages.js";
 	import BackupWarning from "../screens/BackupWarning.svelte";
 	import Damage from "../screens/Damage.svelte";
+	import FoundDamage from "../screens/FoundDamage.svelte";
 	import Repaired from "../screens/Repaired.svelte";
 	import Settings from "../screens/Settings.svelte";
 	import { type DeletedTag, server, type Tag } from "../server.svelte.ts";
@@ -49,10 +50,11 @@
 		return () => (isOld = true);
 	});
 
-	/** Another tab may have changed the settings or made a backup, and the drive for backups may be connected now. */
+	/** Another tab may have changed the settings or made a backup, the drive may be connected now, and a check may have found damage. */
 	function catchUp() {
 		server.loadSettings().catch(() => {});
 		server.loadBackups().catch(() => {});
+		server.loadCheck().catch(() => {});
 	}
 
 	$effect(() => {
@@ -156,6 +158,7 @@
 				{:else}
 					<Repaired />
 					<KeptTexts onopen={(id) => trail.go({ screen: "entry", id, date: clock.today })} />
+					<FoundDamage />
 					<BackupWarning onsettings={() => trail.go({ screen: "settings" })} />
 				{/if}
 				{#key trail.current.number}

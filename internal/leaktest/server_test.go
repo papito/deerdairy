@@ -47,7 +47,7 @@ func useServer(t *testing.T, folder string) {
 		request.Header.Set("Authorization", "Bearer "+secret)
 		request.Header.Set("Sec-Fetch-Site", site)
 		request.Header.Set("Content-Type", mediaType)
-		for _, name := range []string{"Origin", "Referer", "User-Agent", "X-" + recognizable} {
+		for _, name := range []string{"Origin", "Referer", "User-Agent", "X-File-Name", "X-" + recognizable} {
 			request.Header.Set(name, recognizable)
 		}
 		response, err := http.DefaultClient.Do(request)
@@ -139,6 +139,30 @@ func useServer(t *testing.T, folder string) {
 		}
 		return answer
 	})
+	status, attachment := send("POST", "/api/attachments/add", second, "same-origin", "image/"+recognizable, strings.Repeat(recognizable, 200_000))
+	if status != http.StatusOK {
+		t.Errorf("status %d, %s", status, attachment)
+	}
+	_, answer := send("POST", "/api/attachments/addresses", second, "same-origin", jsonType, `{"ids":[`+regexp.MustCompile(`"[0-9a-f]{32}"`).FindString(attachment)+`]}`)
+	var files []string
+	must(json.Unmarshal([]byte(answer), &files))
+	for _, path := range []string{files[0], files[0] + "/save"} {
+		if status, content := send("GET", path, "", "same-origin", "", ""); status != http.StatusOK || !strings.HasPrefix(content, recognizable) {
+			t.Errorf("status %d, %d bytes", status, len(content))
+		}
+	}
+	picture := "\xff\xd8\xff" + strings.Repeat(recognizable, 1000)
+	_, image := send("POST", "/api/attachments/add", second, "same-origin", "", picture)
+	thumbnail := "/api/attachments/" + regexp.MustCompile(`[0-9a-f]{32}`).FindString(image) + "/thumbnail"
+	if status, answer := send("POST", thumbnail, second, "same-origin", "", picture); status != http.StatusNoContent {
+		t.Errorf("status %d, %s", status, answer)
+	}
+	for _, method := range []string{"POST", "GET"} {
+		if status, answer := send(method, "/api/check", second, "same-origin", jsonType, ""); status != http.StatusOK || strings.Contains(answer, "database") {
+			t.Errorf("status %d, %s", status, answer)
+		}
+	}
+	secrets = slices.Insert(secrets, 0, files[0]) // newest must still find the secret of the session
 	awaitSearch(t, folder)
 	post("/api/goodbye", second, page, http.StatusNoContent)
 	must(events.Body.Close())
@@ -181,7 +205,7 @@ func useServer(t *testing.T, folder string) {
 	overwrite(t, filepath.Join(data, "journal", "journal.db"), make([]byte, 4096), func(int64) int64 { return 4 * 32768 }) // the first page of the groups
 	post("/api/unlock", first, passphrase, http.StatusOK)
 	storeStep = func() { awaitSearch(t, folder) }
-	post("/api/repair", newest(), "", http.StatusNoContent)
+	post("/api/repair", newest(), "{}", http.StatusNoContent)
 	storeStep = func() {}
 
 	post("/api/backups/delete-older", newest(), "", http.StatusConflict) // the drive is not connected

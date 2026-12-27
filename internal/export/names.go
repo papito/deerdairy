@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
@@ -18,10 +19,11 @@ const (
 // Windows refuses these names, with or without an extension.
 var reserved = regexp.MustCompile(`(?i)^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³]) *(\.|$)`)
 
-// safeName changes a file name as little as possible to make it valid on Windows, macOS and Linux.
-func safeName(name string) string {
+// SafeName changes a file name as little as possible to make it valid on Windows, macOS and Linux. It also replaces the invisible
+// characters that change the direction of text, because they can make a program look like a photo.
+func SafeName(name string) string {
 	name = strings.Map(func(r rune) rune {
-		if r < ' ' || r == 0x7f || strings.ContainsRune(`<>:"/\|?*`, r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || strings.ContainsRune(`<>:"/\|?*`, r) {
 			return '_'
 		}
 		return r
@@ -54,7 +56,7 @@ func nameKey(name string) string { return strings.ToLower(norm.NFC.String(name))
 
 // take returns a safe name that no other file has, with a number before the extension if needed.
 func (n names) take(wanted string) string {
-	name := safeName(wanted)
+	name := SafeName(wanted)
 	stem, extension := splitName(name)
 	for {
 		n[nameKey(name)]++

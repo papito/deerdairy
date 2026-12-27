@@ -263,7 +263,7 @@ func TestLogsRevealNothingAboutFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkLog(t, log, []string{`records=0 files=1 "replaceable files"=1`, `"checked files" files=3 damaged=2 finished=true`, `could not remove a file`}, private)
+	checkLog(t, log, []string{`records=0 files=1 "replaceable files"=1`, `"checked files" files=3 damaged=1 finished=true`, `could not remove a file`}, private)
 }
 
 func TestRepairOfAnIntactJournal(t *testing.T) {

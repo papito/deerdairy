@@ -29,6 +29,9 @@ type Save struct {
 	RemoveTags []securestore.ID `json:"removeTags"`
 	// NewTags are the names of tags to add. A tag that does not exist yet is created.
 	NewTags securestore.Hidden[[]string] `json:"newTags"`
+	// Attachments are sent as changes too, after AddAttachment has added the files. Unknown ones are ignored.
+	AddAttachments    []securestore.ID `json:"addAttachments"`
+	RemoveAttachments []securestore.ID `json:"removeAttachments"`
 }
 
 // Saved is the answer to a Save.
@@ -36,7 +39,8 @@ type Saved struct {
 	// Revision is 0 if the entry was not saved, because it is new and empty or the save was out of date.
 	Revision int64 `json:"revision"`
 	// Tags are those that the entry has now. They are missing if the save was out of date.
-	Tags []securestore.ID `json:"tags,omitzero"`
+	Tags        []securestore.ID `json:"tags,omitzero"`
+	Attachments []securestore.ID `json:"attachments,omitzero"` // the same for attachments
 	// OutOfDate means that the entry was changed elsewhere, for example in another tab, so this save did not change it.
 	OutOfDate bool `json:"outOfDate,omitzero"`
 	// Kept is where the text of an out-of-date save is now. It is zero if there was none.
@@ -99,7 +103,13 @@ func (v *view) change(entry *entryRecord, save Save) (created []*tag) {
 		entry.Text = *text
 	}
 	entry.Date = save.Date
-	entry.Tags = slices.DeleteFunc(slices.Clone(entry.Tags), func(id securestore.ID) bool { return slices.Contains(save.RemoveTags, id) })
+	entry.Tags = without(entry.Tags, save.RemoveTags)
+	entry.Attachments = without(entry.Attachments, save.RemoveAttachments)
+	for _, id := range save.AddAttachments {
+		if v.attachments[id] != nil && !slices.Contains(entry.Attachments, id) {
+			entry.Attachments = append(entry.Attachments, id)
+		}
+	}
 	add := func(id securestore.ID) {
 		if !slices.Contains(entry.Tags, id) {
 			entry.Tags = append(entry.Tags, id)
@@ -121,6 +131,10 @@ func (v *view) change(entry *entryRecord, save Save) (created []*tag) {
 		}
 	}
 	return created
+}
+
+func without(ids, removed []securestore.ID) []securestore.ID {
+	return slices.DeleteFunc(slices.Clone(ids), func(id securestore.ID) bool { return slices.Contains(removed, id) })
 }
 
 func (tx *transaction) putTags(tags []*tag) error {
@@ -152,9 +166,8 @@ func (j *Journal) Save(ctx context.Context, save Save, now time.Time) (Saved, er
 	}
 	err := j.update(ctx, now, func(tx *transaction) (err error) {
 		if j.isCurrent(save, next) {
-			var tags []securestore.ID
-			tags, err = j.edit(tx, save, &next, now)
-			next.answer = Saved{Revision: next.revision, Tags: tags}
+			err = j.edit(tx, save, &next, now)
+			next.answer.Revision = next.revision
 		} else {
 			err = j.keep(tx, save, &next, now)
 			next.answer = Saved{OutOfDate: true, Kept: next.kept}
@@ -181,8 +194,7 @@ func (j *Journal) isCurrent(save Save, last session) bool {
 	}
 }
 
-// edit returns the tags that the entry has afterwards.
-func (j *Journal) edit(tx *transaction, save Save, s *session, now time.Time) (tags []securestore.ID, err error) {
+func (j *Journal) edit(tx *transaction, save Save, s *session, now time.Time) (err error) {
 	stored := j.entries[save.Entry]
 	if stored != nil && stored.revision != s.revision {
 		*s = session{number: s.number, revision: stored.revision, openedOn: stored.Date, kept: s.kept, keptRevision: s.keptRevision}
@@ -190,7 +202,7 @@ func (j *Journal) edit(tx *transaction, save Save, s *session, now time.Time) (t
 	before := entryRecord{Kind: entryKind, written: written{Dialect: dialect}}
 	if stored != nil {
 		if before, err = tx.entry(save.Entry); err != nil {
-			return nil, err
+			return err
 		}
 	} else if s.emptied == nil {
 		s.isNew, s.openedOn = true, save.Date
@@ -201,25 +213,26 @@ func (j *Journal) edit(tx *transaction, save Save, s *session, now time.Time) (t
 		after = *s.emptied
 	}
 	created := j.change(&after, save)
-	tags = j.visible(after.Tags)
+	tags := j.visible(after.Tags)
 	for _, t := range created {
 		tags = append(tags, t.id)
 	}
+	s.answer = Saved{Tags: tags, Attachments: append([]securestore.ID{}, after.Attachments...)}
 
 	if after.isBare() && len(tags) == 0 {
 		if s.emptied == nil && stored != nil {
 			err = j.empty(tx, before, s, stored, now)
 		}
 		s.emptied = &after
-		return tags, err
+		return err
 	}
 	if s.emptied == nil && after.Date == before.Date && after.sameAs(before.written) {
-		return tags, nil
+		return nil
 	}
 	if stored != nil && !s.isNew && s.pastVersion == (securestore.ID{}) && !after.sameAs(before.written) {
 		s.pastVersion = securestore.NewID()
 		if err := tx.putPastVersion(s.pastVersion, pastVersionRecord{pastVersionKind, save.Entry, now.UTC(), before.written}); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if after.Created.IsZero() {
@@ -228,9 +241,9 @@ func (j *Journal) edit(tx *transaction, save Save, s *session, now time.Time) (t
 	after.Edited = now
 	s.emptied, s.revision = nil, tx.Version()
 	if err := tx.putTags(created); err != nil {
-		return nil, err
+		return err
 	}
-	return tags, tx.putEntry(save.Entry, s.revision, after)
+	return tx.putEntry(save.Entry, s.revision, after)
 }
 
 // empty removes an entry that the writer has emptied. An entry that is older than the session, or has past versions, goes to
@@ -255,11 +268,11 @@ func (j *Journal) empty(tx *transaction, before entryRecord, s *session, stored 
 	return tx.putEntry(stored.id, s.revision, before)
 }
 
-// keep stores the text of an out-of-date save as a past version, or as a new entry if the original was deleted. A save without
-// text is not kept: a tag can be added again, and a past version for each click would only hide those with text.
+// keep stores the text and new attachments of an out-of-date save as a past version, or as a new entry if the original was deleted. A
+// save without them is not kept: a tag can be added again, and a past version for each click would only hide those with text.
 func (j *Journal) keep(tx *transaction, save Save, s *session, now time.Time) (err error) {
 	text := save.Text.Reveal()
-	if text == nil || strings.TrimSpace(*text) == "" {
+	if (text == nil || strings.TrimSpace(*text) == "") && len(save.AddAttachments) == 0 {
 		return nil
 	}
 	original, earlier := j.entries[save.Entry], j.entries[s.kept.Entry]

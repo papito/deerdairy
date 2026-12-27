@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-func TestNamesThatWindowsRefusesAreAdjusted(t *testing.T) {
+func TestUnsafeNamesAreAdjusted(t *testing.T) {
 	long := strings.Repeat("é", 200)
 	for name, want := range map[string]string{
 		"2026-12-24.md":           "2026-12-24.md",
@@ -14,6 +14,7 @@ func TestNamesThatWindowsRefusesAreAdjusted(t *testing.T) {
 		`a<b>c:d"e/f\g|h?i*j.txt`: "a_b_c_d_e_f_g_h_i_j.txt",
 		"line\nbreak\tand\x00.md": "line_break_and_.md",
 		"not text \xff.md":        "not text _.md",
+		"lake\u202Egpj\u0085.exe": "lake_gpj_.exe",
 		"ends with a dot. . ":     "ends with a dot",
 		"":                        "_",
 		"..":                      "_",
@@ -28,7 +29,7 @@ func TestNamesThatWindowsRefusesAreAdjusted(t *testing.T) {
 		long + ".jpeg":            strings.Repeat("é", 117) + ".jpeg",
 		long + ". " + long:        strings.Repeat("é", 120),
 	} {
-		got := safeName(name)
+		got := SafeName(name)
 		if got != want || len(got) > 240 || !utf8.ValidString(got) {
 			t.Errorf("%q became %q, want %q", name, got, want)
 		}

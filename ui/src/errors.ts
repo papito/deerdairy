@@ -45,6 +45,10 @@ const fields: Record<string, string> = {
 };
 
 const texts: Record<string, (details: Details) => string> = {
+	attachment_too_large: m.error_attachment_too_large,
+	backup_attachments_gone: m.error_backup_attachments_gone,
+	backup_attachments_unreadable: m.error_backup_attachments_unreadable,
+	backup_copy_unusable: m.error_backup_copy_unusable,
 	backup_folder_missing: m.error_backup_folder_missing,
 	backup_folder_not_readable: m.error_backup_folder_not_readable,
 	backup_folder_not_writable: m.error_backup_folder_not_writable,

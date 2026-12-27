@@ -62,7 +62,7 @@ It runs on macOS, Windows and Linux, with one person, one passphrase and one jou
 - Files of any type can be attached, up to 500 MB each. The original is never changed, including photo metadata.
 - JPEG, PNG, GIF, WebP and AVIF images are shown, after checking the file's content and not just its name. HEIC is shown where the browser supports it. Images sit in the text, as `![description](attachments/<id>.jpg)`, or below it. The description is optional, and the size is not stored. A pasted image becomes an attachment.
 - Everything else, including video, audio, PDF, HTML and SVG, is shown as a card with its name, type, size and a Save button. Saving puts an ordinary, unencrypted copy in the downloads folder, and the app says so.
-- Several entries can use the same attachment. It is kept while any entry, past version or deleted entry uses it. When nothing uses it anymore, it is deleted for good at the next unlock. Nothing is deleted this way while the journal is damaged, or for 30 days after a repair.
+- Several entries can use the same attachment. It is kept while any entry, past version or deleted entry uses it. When nothing uses it anymore, it is deleted for good at the next unlock, or earlier if the writer deletes older backups. Nothing is deleted this way while the journal is damaged, or for 30 days after a repair, unless the writer deletes the copy from before the repair sooner.
 
 ### Browsing and search
 
@@ -148,6 +148,7 @@ This section fixes the design. The exact bytes are documented in `docs/format.md
   journal/
     journal.db
     attachments/<random>
+    checks.json           how far the attachments were checked, and which are damaged
   set-aside/<date>/       journals that were moved aside
   repair/<date>/          copies kept before a repair, for 30 days
   backups/                used when no backup folder is available
@@ -194,7 +195,7 @@ All but Argon2id come from Go's standard library.
 
 - Each attachment is one file with a random name, encrypted with its own random key in 1 MiB pieces. Each piece is authenticated with the attachment's identifier, its position and the number of pieces.
 - The key, original name, type, size and checksum are in an encrypted record.
-- Files are encrypted as they arrive and are never on disk unencrypted. Thumbnails are made in the browser and stored as encrypted files of their own. A damaged or missing thumbnail is made again and does not count as damage.
+- Files are encrypted as they arrive and are never on disk unencrypted. Thumbnails are made in the browser and stored as encrypted files of their own. They are at most 480 px wide and high. They are JPEGs, or PNGs if parts of the image are transparent. A damaged or missing thumbnail is made again and does not count as damage. If a thumbnail cannot be stored, the page shows the original.
 
 ### Writing safely
 
@@ -259,7 +260,7 @@ The journal locks when:
 - the window is closed
 - the last tab has been closed for a minute, or no tab has contacted the app for three minutes
 
-Recording speech counts as activity, and so does an export, restore, backup or repair the writer started. Lock, sleep and Quit stop such a job, which leaves nothing half finished.
+Recording speech counts as activity, and so does an export, restore, backup, check or repair the writer started. Lock, sleep and Quit stop such a job, which leaves nothing half finished.
 
 Locking happens in this order:
 
@@ -286,22 +287,28 @@ Locking happens in this order:
 ### Backups
 
 - Backups go to a folder the writer chooses, such as an external drive or a synced folder. Without one, they go to the data folder, with a reminder that this does not protect against losing the computer.
-- The app makes a backup after unlocking if the last one is more than a day old and the writer changed something, before every upgrade, and when asked. It checks the database and every newly copied attachment right away, and reads the older attachments in full once a month.
+- The app makes a backup after unlocking if the last one is more than a day old and the writer changed something, before every upgrade, and when asked. It checks the database and every newly copied attachment right away. Once a month, it reads the backups' copies of the journal's attachments in full. If a copy is damaged or missing, the app copies the attachment again. If that fails, it tells the writer. It does not check attachments that only older backups have.
 - It keeps the last 7 daily, 4 weekly and 3 monthly backups. The one made before an upgrade is kept for 30 days in addition.
-- A backup is a copy of the database. All backups in a folder share one set of encrypted attachments, each copied once.
+- A backup is a copy of the database. All backups in a folder share one set of encrypted attachments, each copied once. A backup that was stopped goes on with the attachments that are not copied yet.
+- A list beside each backup names the attachments it uses, so that the app can tell without old passphrases which files no backup needs. The app keeps such a file for at least a week after it was copied, because another computer or a sync service may still be adding the backup that needs it. Only "Remove from backups too" deletes it at once. If any list is missing or damaged, or a sync service has not downloaded a backup, nothing is deleted. The [format](format.md#backups) describes the lists.
+- A thumbnail that is damaged or missing is left out of a backup, and so is any file that a restore finds damaged. A file that a restore cannot read may still be intact, for example if the drive was disconnected meanwhile. In that case, the restore fails and changes nothing. The writer can then choose to restore without the files that cannot be read. The restored journal shows them as damaged attachments. The app refuses this while the folder itself cannot be read. A backup that has no attachments folder from the start is restored without attachments. If an attachment of the journal turns out to be damaged, there is no new backup.
 - Each backup carries the identifier of its journal. The journal remembers which backups should exist and says when one is missing, or when the folder has been unavailable for a week. It never deletes backups of another journal, and keeps backups this copy of the journal did not make, such as those found after a restore, for 30 days before the usual rules apply.
 - If the folder is unavailable, daily backups wait. A backup needed for an upgrade goes to the data folder.
-- "Remove from backups too" and the offer shown after changing a passphrase or key both make a new backup, then delete the older ones and any repair copies. The app first says if this removes the way back from an upgrade.
+- "Remove from backups too" and the offer shown after changing a passphrase or key both make a new backup, then delete the older ones with the files that only they used, and any repair copies. Before that, the app deletes the attachments that nothing uses anymore, so that they are not in the new backup. The app first says if this removes the way back from an upgrade.
 
 ### Damage and repair
 
-Every unlock checks every record and confirms that every attachment exists with the right size. Attachments are read in full once a month in the background, and when the writer chooses "Check journal now".
+Every unlock checks every record and confirms that every attachment exists with the right size. Attachments are read in full once a month in the background, and when the writer chooses "Check journal now", which also reads the records again.
+
+- The monthly check starts after unlocking and stops when the journal locks. The next one goes on after the last attachment that was read. It rests four times as long as it reads, so that it does not slow down writing.
+- `checks.json` remembers where to go on, when the last complete check was, and which attachments are damaged. It is not encrypted and has only times and random identifiers. It is beside the journal, and not in the settings, so that it stays with a journal that is set aside.
+- If a check or a backup finds damage while the journal is open, the app says so, but the journal can still be changed, so that no text is lost. The next unlock reads those attachments again. If they are still damaged, the app treats them like any other damage.
 
 When something is damaged:
 
 1. The journal opens for reading only. The app lists what is affected, for example "2 entries from March 2026 and 1 photo", and shows damaged items in place.
 2. **Repair from backup** brings back only those items from the newest backup that has them intact, and shows the date of each version first. Items from an older backup go through the same upgrades as the journal.
-3. **Continue without them** is offered when no backup has them or the backups cannot be reached. In the second case, the app suggests connecting the backup folder first.
+3. **Continue without them** is offered when no backup has them or the backups cannot be reached. In the second case, the app suggests connecting the backup folder first. Before the app deletes a damaged attachment, it looks for an intact copy in the backup folder and the data folder, and uses that instead. This needs no old passphrase, but the attachment's record must be intact. If the app loses access to such a folder during the repair, or cannot read some of its files, it deletes nothing and says so. If only some files cannot be read, the writer can then choose to continue without them too. The backups keep their copies until the usual rules delete them.
 4. Before repairing or continuing without the damaged items, the app keeps an exact copy of the damaged journal for 30 days, so a repair can be undone.
 5. If only the protected summary is damaged, the app rebuilds it from the records that pass their own check, and warns that it cannot rule out missing or older items.
 6. If an upgrade is waiting too, only the repair screen is shown until the damage is dealt with.
@@ -330,7 +337,8 @@ The writer picks a folder and a date, and enters the passphrase or recovery key 
 - API and file requests, including `GET`, must have `Sec-Fetch-Site: same-origin`. Go's `http.CrossOriginProtection` is a second layer.
 - There is no CORS and no WebSocket.
 - Visible pages read a stream of events with `fetch` to learn about locking. Hidden pages check once a minute instead, because browsers allow only six connections to one address. At the start of the stream and in the answer to each check, the server repeats the value that proves who it is. If the value is missing or wrong, the page treats the server as gone. Until the server has proved itself on the current stream or in a check, the page sends nothing that the writer typed.
-- Images load from `/files/<random>`, an address made for one session. It stops working when the journal locks, and never contains the attachment's identifier or name.
+- Images load from `/files/<random>`, an address made for one session. It stops working when the journal locks, and never contains the attachment's identifier or name. The address alone gives access to the file, because images and links cannot send the `Authorization` header.
+- Files are saved from `/files/<random>/save` with an ordinary link, so that a large file never fills the page's memory. The link has no `download` attribute, because Safari would then leave out `Sec-Fetch-Site`. If the server cannot send the whole file, it breaks the connection, and the browser reports a failed download.
 
 ```text
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';

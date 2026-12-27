@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -79,10 +80,15 @@ func TestBackupStoppedAtAnyStepIsCompleteOrNotListed(t *testing.T) {
 		folder := t.TempDir()
 		paths, root := newJournal(t, folder), filepath.Join(folder, "backups")
 		j := open(t, paths)
-		// The process deletes this backup after it has made another one on the same day.
+		entry, _ := addPhoto(t, j)
+		addPhoto(t, j)
+		// The process deletes this backup, and the files that only this one needs, after it has made another one on the same day.
 		if _, err := Make(t.Context(), j, root, now.Add(-time.Hour)); err != nil {
 			t.Fatal(err)
 		}
+		makeOld(t, root, j.ID())
+		deletePhoto(t, j, entry)
+		addPhoto(t, j)
 		if err := j.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -96,13 +102,17 @@ func TestBackupStoppedAtAnyStepIsCompleteOrNotListed(t *testing.T) {
 		if len(listed) == 0 || len(listed) > 2 || finished && len(listed) != 1 {
 			t.Errorf("step %d: listed %q", step, listed)
 		}
-		if _, err := Make(t.Context(), j, root, now.AddDate(0, 0, 1)); err != nil {
+		makeOld(t, root, j.ID())
+		if _, err := Make(t.Context(), j, root, now.AddDate(0, 0, 8)); err != nil {
 			t.Fatal(err)
 		}
-		want := append([]string{j.ID().String()}, checkBackups(t, root, j, recoveryKey)...)
-		slices.Sort(want)
-		if got := everythingIn(t, root); !slices.Equal(got, want) || len(want) != 3 {
-			t.Errorf("step %d: after the next backup, the root holds %q, want %q", step, got, want)
+		listed = checkBackups(t, root, j, recoveryKey)
+		files := len(attachmentsIn(t, root, j.ID()))
+		if withBoth := slices.Contains(listed, j.ID().String()+"/"+strings.Replace(names[0], "T14", "T13", 1)); len(listed) != 2 || files != map[bool]int{true: 6, false: 4}[withBoth] {
+			t.Errorf("step %d: after the next backup, there are %q with %d files", step, listed, files)
+		}
+		if got := everythingIn(t, root); len(got) != 1+2*len(listed)+1+files {
+			t.Errorf("step %d: after the next backup, the root holds %q", step, got)
 		}
 		if err := j.Close(); err != nil {
 			t.Error(err)
@@ -127,6 +137,7 @@ func TestMakeOnlyStoppedAtAnyStepLosesNoBackupBeforeThereIsANewOne(t *testing.T)
 		paths := newJournal(t, folder)
 		roots := []string{filepath.Join(folder, "drive"), filepath.Join(folder, "data")}
 		j := open(t, paths)
+		addPhoto(t, j)
 		for i := range 4 {
 			if _, err := Make(t.Context(), j, roots[i/2], now.AddDate(0, 0, i-10)); err != nil {
 				t.Fatal(err)
@@ -150,8 +161,8 @@ func TestMakeOnlyStoppedAtAnyStepLosesNoBackupBeforeThereIsANewOne(t *testing.T)
 		if err := MakeOnly(t.Context(), j, roots[0], now.AddDate(0, 0, 1), roots[1]); err != nil {
 			t.Fatal(err)
 		}
-		want := []string{j.ID().String(), j.ID().String() + "/" + names[1]}
-		if first, second := everythingIn(t, roots[0]), everythingIn(t, roots[1]); !slices.Equal(first, want) || !slices.Equal(second, want[:1]) {
+		first, second := everythingIn(t, roots[0]), everythingIn(t, roots[1])
+		if !slices.Equal(first[:len(first)-2], inRoot(j.ID(), names[1])) || len(attachmentsIn(t, roots[0], j.ID())) != 2 || !slices.Equal(second, inRoot(j.ID())) {
 			t.Errorf("step %d: when done again, left %q and %q", step, first, second)
 		}
 		if err := j.Close(); err != nil {

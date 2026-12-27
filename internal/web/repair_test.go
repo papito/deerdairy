@@ -25,7 +25,7 @@ func TestJournalOpenedWithTheRecoveryKeyIsRepairedBeforeItGetsANewPassphrase(t *
 	tab := s.getSecret("/api/unlock", first, keyBody(recoveryKey))
 	const newPassphrase = `{"newPassphrase":"another quiet passphrase"}`
 	s.expect("POST", "/api/passphrase", tab, newPassphrase, 409, `{"error":"damaged"}`)
-	s.expect("POST", "/api/repair", tab, "", 204, "")
+	s.expect("POST", "/api/repair", tab, "{}", 204, "")
 	s.expect("GET", "/api/settings", tab, "", 403, `{"error":"new_passphrase_needed"}`)
 	s.expect("POST", "/api/passphrase", tab, newPassphrase, 204, "")
 	s.expect("POST", "/api/settings", tab, `{"lockAfterMinutes":60}`, 204, "")
@@ -64,9 +64,9 @@ func TestRepairSaysThatTheJournalMustBeOpenedAgain(t *testing.T) {
 	if err := os.Chtimes(database, later, later); err != nil {
 		t.Fatal(err)
 	}
-	s.expect("POST", "/api/repair", tab, "", 409, `{"error":"changed_elsewhere"}`)
+	s.expect("POST", "/api/repair", tab, "{}", 409, `{"error":"changed_elsewhere"}`)
 	s.app.Lock(app.ReasonLock)
 	tab = s.sessions.unlock(s.unlock(), nil)
-	s.expect("POST", "/api/repair", tab, "", 204, "")
+	s.expect("POST", "/api/repair", tab, "{}", 204, "")
 	s.expect("POST", "/api/settings", tab, `{"lockAfterMinutes":60}`, 204, "")
 }

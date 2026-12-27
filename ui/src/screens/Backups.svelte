@@ -53,7 +53,7 @@
 {#if server.state.damage}
 	<p>{m.backups_damage()}</p>
 {:else if backups}
-	<p class="soft" role="status">{isBusy ? m.backups_working() : isDone ? m.backups_done() : ""}</p>
+	<p class="soft" role="status">{isBusy || backups.running ? m.backups_working() : isDone ? m.backups_done() : ""}</p>
 	<Button aria-disabled={isBusy} onclick={() => run(() => server.backUp())}>{m.backups_now()}</Button>
 	<BackupFolder onfinish={showSuccess} />
 	{#if backups.folder}

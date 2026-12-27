@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -148,6 +149,17 @@ func place(t *testing.T, root string, names ...string) {
 	}
 }
 
+// inRoot returns what a root holds that has backups with these names of one journal without attachments.
+func inRoot(id securestore.ID, names ...string) []string {
+	found := []string{id.String()}
+	for _, name := range names {
+		found = append(found, id.String()+"/"+name, id.String()+"/"+listName(name))
+	}
+	return append(found, id.String()+"/attachments")
+}
+
+func listName(backup string) string { return strings.TrimSuffix(backup, ".db") + ".files" }
+
 func describe(backups []Backup) (found []string) {
 	for _, b := range backups {
 		found = append(found, fmt.Sprint(b.Journal, " ", b.Made.Format(time.RFC3339Nano)))
@@ -155,7 +167,8 @@ func describe(backups []Backup) (found []string) {
 	return found
 }
 
-// checkBackups makes sure that every listed backup opens with a secret of the journal and is not damaged. It returns their files.
+// checkBackups makes sure that every listed backup opens with a secret of the journal, is not damaged, and has a list of its files. It
+// returns the paths of the databases.
 func checkBackups(t *testing.T, root string, j *journal.Journal, secret securestore.Secret) (files []string) {
 	t.Helper()
 	listed, err := List(root)
@@ -172,6 +185,12 @@ func checkBackups(t *testing.T, root string, j *journal.Journal, secret securest
 		}
 		if err := copied.Close(); err != nil {
 			t.Error(err)
+		}
+		if names, err := readList(b.list()); err != nil || slices.ContainsFunc(names, func(name securestore.ID) bool {
+			_, err := os.Stat(filepath.Join(b.Paths().Attachments, name.String()))
+			return err != nil
+		}) {
+			t.Errorf("the backup of %v lists the files %v, %v", b.Made, names, err)
 		}
 		file, err := filepath.Rel(root, b.Paths().Database)
 		if err != nil {
@@ -205,7 +224,7 @@ func TestPassphraseCanChangeBeforeTheBackupIsReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Restore(t.Context(), b, old, newPlace(t)); err != nil {
+	if err := Restore(t.Context(), b, old, newPlace(t), false); err != nil {
 		t.Errorf("the passphrase from that time does not open the backup: %v", err)
 	}
 }
@@ -245,14 +264,12 @@ func TestBackupsMadeDuringWritingOpenWithThePassphrase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := j.ID().String()
-	want := []string{id, id + "/" + names[0], id + "/" + names[1], id + "/" + names[2]}
-	if got := everythingIn(t, root); !slices.Equal(got, want) {
+	if got, want := everythingIn(t, root), inRoot(j.ID(), names...); !slices.Equal(got, want) {
 		t.Errorf("the root holds %q, want %q", got, want)
 	}
-	slices.Reverse(want)
-	if got := checkBackups(t, root, j, secret); !slices.Equal(got, want[:len(names)]) {
-		t.Errorf("listed %q, want %q", got, want[:len(names)])
+	id := j.ID().String()
+	if got, want := checkBackups(t, root, j, secret), []string{id + "/" + names[2], id + "/" + names[1], id + "/" + names[0]}; !slices.Equal(got, want) {
+		t.Errorf("listed %q, want %q", got, want)
 	}
 }
 
@@ -268,7 +285,7 @@ func TestJournalRemembersWhenItsLastBackupWasMade(t *testing.T) {
 		}
 	}
 	doAtSteps(t, func(step int) {
-		if step == 9 { // the new backup has its name
+		if step == 10 { // the new backup has its name
 			_ = j.Close()
 		}
 	})
@@ -313,7 +330,7 @@ func TestBackupThatFailsLeavesNoFile(t *testing.T) {
 			if _, err := Make(t.Context(), j, root, now); !errors.Is(err, test.want) {
 				t.Errorf("got %v, want %v", err, test.want)
 			}
-			want := []string{"backups", "backups/" + j.ID().String()}
+			want := []string{"backups", "backups/" + j.ID().String(), "backups/" + j.ID().String() + "/attachments"}
 			if test.parent != "" {
 				want = nil
 			}
@@ -327,7 +344,8 @@ func TestBackupThatFailsLeavesNoFile(t *testing.T) {
 func TestBackupWhoseContextEndsIsCompleteOrLeavesNoFile(t *testing.T) {
 	folder := t.TempDir()
 	j := open(t, newJournal(t, folder))
-	before := everythingIn(t, folder)
+	addPhoto(t, j)
+	before, partly := everythingIn(t, folder), false
 	for step, finished := 1, false; !finished; step++ {
 		root := filepath.Join(t.TempDir(), "backups")
 		ctx, end := context.WithCancel(t.Context())
@@ -347,24 +365,34 @@ func TestBackupWhoseContextEndsIsCompleteOrLeavesNoFile(t *testing.T) {
 		made, err := Make(ctx, j, root, now)
 		finished = ctx.Err() == nil
 		end()
-		want := []string{j.ID().String(), j.ID().String() + "/" + names[0]}
+		want := inRoot(j.ID(), names[0])
 		if err != nil {
-			want = want[:1]
+			want = inRoot(j.ID())
 		} else if got := filepath.Base(made.Paths().Database); got != names[0] {
 			t.Errorf("step %d: returned the backup %s, want %s", step, got, names[0])
 		}
 		if err != nil && (finished || !errors.Is(err, context.Canceled) || errors.Is(err, ErrDamaged)) {
 			t.Errorf("step %d: %v", step, err)
 		}
-		if got := everythingIn(t, root); !slices.Equal(got, want) {
-			t.Errorf("step %d: the root holds %q, want %q", step, got, want)
+		got, files := everythingIn(t, root), attachmentsIn(t, root, j.ID())
+		if !slices.Equal(got[:len(got)-len(files)], want) || strings.Contains(fmt.Sprint(files), ".tmp") || err == nil && len(files) != 2 {
+			t.Errorf("step %d: the root holds %q, want %q and complete files", step, got, want)
 		}
 		if got := everythingIn(t, folder); !slices.Equal(got, before) {
 			t.Errorf("step %d: next to the journal: %q, want %q", step, got, before)
 		}
-		if got := checkBackups(t, root, j, recoveryKey); len(got) != len(want)-1 {
+		if got := checkBackups(t, root, j, recoveryKey); len(got) != map[bool]int{true: 1, false: 0}[err == nil] {
 			t.Errorf("step %d: listed %q", step, got)
 		}
+		partly = partly || len(files) == 1
+		makeOld(t, root, j.ID())
+		if _, err := Make(t.Context(), j, root, now); err != nil {
+			t.Errorf("step %d: going on: %v", step, err)
+		}
+		checkNotCopiedAgain(t, root, j.ID(), files)
+	}
+	if !partly {
+		t.Error("was never stopped between two files")
 	}
 }
 

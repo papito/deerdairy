@@ -70,7 +70,11 @@ func TestCopiesOpenOnlyWithWhatOpenedTheJournalAtThatTime(t *testing.T) {
 		checkCopy(t, saved, saved.secret)
 	}
 	secretOf := func(store *Store) CopySecret {
-		return must(store.CopyTo(t.Context(), filepath.Join(t.TempDir(), "copy.db")))
+		secret, _, err := store.CopyTo(t.Context(), Paths{filepath.Join(t.TempDir(), "copy.db"), paths.Attachments})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return secret
 	}
 	current := secretOf(store)
 	checkCopy(t, copies[2], current)
@@ -288,7 +292,7 @@ func TestCopyMadeDuringSavesHoldsTheJournalAsItWasAtOneMoment(t *testing.T) {
 		defer close(stopped)
 		for copyErr == nil && writing.Err() == nil {
 			next := copied{paths: Paths{Database: filepath.Join(folder, fmt.Sprint(len(copies), ".db")), Attachments: paths.Attachments}}
-			next.secret, copyErr = store.CopyTo(t.Context(), next.paths.Database)
+			next.secret, _, copyErr = store.CopyTo(t.Context(), next.paths)
 			copies = append(copies, next)
 		}
 	}()
@@ -332,7 +336,7 @@ func TestCopyToASlowDriveDelaysNothingElse(t *testing.T) {
 		}
 	})
 	go func() {
-		_, err := store.CopyTo(t.Context(), slow.Database)
+		_, _, err := store.CopyTo(t.Context(), slow)
 		copied <- err
 	}()
 	<-reached
@@ -340,7 +344,7 @@ func TestCopyToASlowDriveDelaysNothingElse(t *testing.T) {
 	if number := lastNumber(t, store); number != 2 {
 		t.Errorf("read save %d", number)
 	}
-	if _, err := store.CopyTo(t.Context(), other.Database); err != nil {
+	if _, _, err := store.CopyTo(t.Context(), other); err != nil {
 		t.Error(err)
 	}
 	closeStore(t, store)
@@ -377,7 +381,7 @@ func TestCopyThatIsRefusedLeavesEverythingAsItWas(t *testing.T) {
 				return found
 			}
 			before := content()
-			if _, err := store.CopyTo(t.Context(), filepath.Join(folder, test.target)); !errors.Is(err, test.want) {
+			if _, _, err := store.CopyTo(t.Context(), Paths{filepath.Join(folder, test.target), paths.Attachments}); !errors.Is(err, test.want) {
 				t.Errorf("got %v, want %v", err, test.want)
 			}
 			checkNothingChanged(t, before, content())

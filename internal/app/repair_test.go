@@ -86,7 +86,7 @@ func TestRepairedJournalCanBeChangedAndItsCopyIsSetAside(t *testing.T) {
 				t.Fatalf("the damage is %+v, with %d entries", before, entries)
 			}
 			for range 2 { // the second time, there is nothing left to do
-				if err := h.Repair(t.Context()); err != nil {
+				if err := h.Repair(t.Context(), false); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -114,7 +114,7 @@ func TestRepairedJournalCanBeChangedAndItsCopyIsSetAside(t *testing.T) {
 			if again, found := a.damageOf(h); again != before || found != entries {
 				t.Errorf("the damage of the copy is %+v, with %d entries", again, found)
 			}
-			if err := h.Repair(t.Context()); err != nil {
+			if err := h.Repair(t.Context(), false); err != nil {
 				t.Error(err)
 			}
 			a.writeEntry(h)
@@ -130,7 +130,7 @@ func TestSeveralRepairsAtOnceSetOneCopyAside(t *testing.T) {
 	var running sync.WaitGroup
 	for range 5 {
 		running.Go(func() {
-			if err := h.Repair(t.Context()); err != nil {
+			if err := h.Repair(t.Context(), false); err != nil {
 				t.Error(err)
 			}
 		})
@@ -159,7 +159,7 @@ func (a *testApp) expectOldOrNew(damaged string) (repaired bool) {
 	if repaired = damage == (journal.Damage{}); repaired && len(aside) == 0 || !repaired && before != damaged {
 		a.t.Errorf("the damage is %+v, and these were set aside: %q", damage, aside)
 	}
-	if err := h.Repair(a.t.Context()); err != nil {
+	if err := h.Repair(a.t.Context(), false); err != nil {
 		a.t.Error(err)
 	}
 	a.writeEntry(h)
@@ -187,7 +187,7 @@ func TestLockOrQuitDuringARepairLeavesTheOldOrTheNewState(t *testing.T) {
 							<-h.End()
 						}
 					})
-					err := h.Repair(t.Context())
+					err := h.Repair(t.Context(), false)
 					atStep(t, func() {})
 					a.Lock(app.ReasonLock)
 					synctest.Wait()
@@ -272,7 +272,7 @@ func (a *testApp) runUntilStep(step int) (finished bool) {
 
 func TestRepairStoppedAtAnyStepLeavesTheOldOrTheNewState(t *testing.T) {
 	if h, second := unlockAndStopAtStep(t); second {
-		if err := h.Repair(t.Context()); err != nil {
+		if err := h.Repair(t.Context(), false); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -322,7 +322,7 @@ func TestFailedRepairLeavesTheJournalAsItWas(t *testing.T) {
 			before := a.allFiles()
 			h := a.unlock()
 			undo := test.prepare(a)
-			err := h.Repair(t.Context())
+			err := h.Repair(t.Context(), false)
 			undo()
 			if !errors.Is(err, test.want) {
 				t.Errorf("got %v, want %v", err, test.want)
@@ -330,7 +330,7 @@ func TestFailedRepairLeavesTheJournalAsItWas(t *testing.T) {
 			if text := log(); !strings.Contains(text, `msg="did not repair the journal" error=`) || strings.Contains(text, a.data()) {
 				t.Errorf("logged\n%s", text)
 			}
-			if err := h.Repair(t.Context()); err != nil {
+			if err := h.Repair(t.Context(), false); err != nil {
 				t.Errorf("another try: %v", err)
 			}
 			a.Lock(app.ReasonLock)
@@ -356,7 +356,7 @@ func TestCopyStaysIfItIsUnknownWhetherTheRepairWasSaved(t *testing.T) {
 			}
 		}
 	})
-	if err := h.Repair(t.Context()); !errors.Is(err, securestore.ErrUnsure) {
+	if err := h.Repair(t.Context(), false); !errors.Is(err, securestore.ErrUnsure) {
 		t.Errorf("got %v", err)
 	}
 	a.Lock(app.ReasonLock)

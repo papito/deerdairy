@@ -47,6 +47,11 @@ func withLimitedJournal(handle func(http.ResponseWriter, *http.Request, *app.Han
 	return guard{limitedJournal, handle}
 }
 
+// withFileAddress needs a pattern with {address}.
+func withFileAddress(handle func(http.ResponseWriter, *http.Request, *app.Handle) error) guard {
+	return guard{fileAddress, handle}
+}
+
 const tabPath = "/api/tab"
 
 func (s *Server) routes() []route {
@@ -84,6 +89,15 @@ func (s *Server) routes() []route {
 		{"POST /api/backups/make", withOpenJournal(s.makeBackup)},
 		{"GET /api/backups/older", withOpenJournal(s.olderCopies)},
 		{"POST /api/backups/delete-older", withOpenJournal(s.deleteOlderCopies)},
+		{"GET /api/check", withOpenJournal(s.lastCheck)},
+		{"POST /api/check", withOpenJournal(s.checkJournal)},
+
+		{"POST /api/attachments/add", withOpenJournal(addAttachment)},
+		{"POST /api/attachments/addresses", withOpenJournal(s.fileAddresses)},
+		{"POST /api/attachments/{id}/thumbnail", withOpenJournal(addThumbnail)},
+		{"GET /files/{address}", withFileAddress(s.showFile)},
+		{"GET /files/{address}/thumbnail", withFileAddress(s.showThumbnail)},
+		{"GET /files/{address}/save", withFileAddress(s.saveFile)},
 
 		{"POST /api/entries/save", withOpenJournal(s.saveEntry)},
 		{"POST /api/entries/read", askAboutOne((*journal.Journal).Entry)},

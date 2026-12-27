@@ -22,11 +22,23 @@ import (
 var ErrDamaged = errors.New("the backup is damaged")
 
 const (
-	nameLayout      = "2006-01-02T15-04-05Z.db"
-	temporarySuffix = ".tmp"
+	nameLayout        = "2006-01-02T15-04-05Z.db"
+	temporarySuffix   = ".tmp"
+	attachmentsFolder = "attachments"
 )
 
 var making = make(chan struct{}, 1)
+
+func beginMaking(ctx context.Context) error {
+	select {
+	case making <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func endMaking() { <-making }
 
 // atStep is called after each step of a change on disk. Tests replace it to act at that moment.
 var atStep = func() {}
@@ -43,7 +55,7 @@ func (b Backup) folder() string { return filepath.Join(b.root, b.Journal.String(
 func (b Backup) Paths() securestore.Paths {
 	return securestore.Paths{
 		Database:    filepath.Join(b.folder(), b.Made.Format(nameLayout)),
-		Attachments: filepath.Join(b.folder(), "attachments"),
+		Attachments: filepath.Join(b.folder(), attachmentsFolder),
 	}
 }
 
@@ -77,8 +89,7 @@ func listJournal(root string, id securestore.ID) (found []Backup, err error) {
 		return nil, securestore.ExplainFileError(err)
 	}
 	for _, file := range files {
-		made, err := time.Parse(nameLayout, file.Name())
-		if err == nil && file.Type().IsRegular() && made.Format(nameLayout) == file.Name() {
+		if made, ok := parseName(nameLayout, file); ok {
 			found = append(found, Backup{id, made, root})
 		}
 	}
@@ -98,15 +109,13 @@ func Make(ctx context.Context, j *journal.Journal, root string, now time.Time) (
 }
 
 // makeThen deletes older backups only after the new one is good. No other backup is made meanwhile.
-func makeThen(ctx context.Context, j *journal.Journal, root string, now time.Time, deleteOlder func(made Backup) (deleted int)) (Backup, error) {
+func makeThen(ctx context.Context, j *journal.Journal, root string, now time.Time, deleteOlder func(ctx context.Context, made Backup) (deleted int)) (Backup, error) {
 	start := time.Now()
-	select {
-	case making <- struct{}{}:
-		defer func() { <-making }()
-	case <-ctx.Done():
-		slog.Info("did not make a backup", "error", ctx.Err())
-		return Backup{}, ctx.Err()
+	if err := beginMaking(ctx); err != nil {
+		slog.Info("did not make a backup", "error", err)
+		return Backup{}, err
 	}
+	defer endMaking()
 	b := Backup{j.ID(), now.UTC().Truncate(time.Second), root}
 	if err := b.write(ctx, j); err != nil {
 		slog.Info("did not make a backup", "error", err)
@@ -116,13 +125,13 @@ func makeThen(ctx context.Context, j *journal.Journal, root string, now time.Tim
 		slog.Info("made a backup, but could not save its time", "error", err)
 		return Backup{}, err
 	}
-	deleted := deleteOlder(b)
+	deleted := deleteOlder(ctx, b)
 	slog.Info("made a backup", "took", time.Since(start), "deleted", deleted)
 	return b, nil
 }
 
 func (b *Backup) write(ctx context.Context, j *journal.Journal) error {
-	for _, folder := range []string{b.root, b.folder()} {
+	for _, folder := range []string{b.root, b.folder(), b.Paths().Attachments} {
 		if err := makeFolder(folder); err != nil {
 			return securestore.ExplainFileError(err)
 		}
@@ -132,12 +141,14 @@ func (b *Backup) write(ctx context.Context, j *journal.Journal) error {
 
 	unchecked := b.Paths()
 	unchecked.Database += temporarySuffix
-	secret, err := j.CopyTo(ctx, unchecked.Database)
-	if err != nil {
+	secret, files, err := j.CopyTo(ctx, unchecked)
+	if errors.Is(err, securestore.ErrCopyDamaged) {
+		return fmt.Errorf("%w: %w", ErrDamaged, err)
+	} else if err != nil {
 		return err
 	}
 	atStep()
-	if err := b.finish(ctx, unchecked, secret); err != nil {
+	if err := b.finish(ctx, unchecked, secret, files); err != nil {
 		_ = os.Remove(unchecked.Database)
 		return err
 	}
@@ -158,33 +169,49 @@ func makeFolder(path string) error {
 func removeUnfinished(folder string) error {
 	files, err := os.ReadDir(folder)
 	for _, file := range files {
-		if _, parseErr := time.Parse(nameLayout+temporarySuffix, file.Name()); parseErr == nil {
+		_, backupErr := time.Parse(nameLayout+temporarySuffix, file.Name())
+		_, listErr := time.Parse(listLayout+temporarySuffix, file.Name())
+		if backupErr == nil || listErr == nil {
 			err = errors.Join(err, os.Remove(filepath.Join(folder, file.Name())))
 		}
 	}
 	return securestore.ExplainFileError(err)
 }
 
-func (b *Backup) finish(ctx context.Context, unchecked securestore.Paths, secret securestore.CopySecret) error {
+func (b *Backup) finish(ctx context.Context, unchecked securestore.Paths, secret securestore.CopySecret, files []securestore.ID) error {
 	if err := check(ctx, unchecked, secret); err != nil {
 		return err
 	}
 	atStep()
 	for {
-		if _, err := os.Lstat(b.Paths().Database); errors.Is(err, fs.ErrNotExist) {
-			break
-		} else if err != nil {
+		if isFree, err := b.nameIsFree(); err != nil {
 			return securestore.ExplainFileError(err)
+		} else if isFree {
+			break
 		}
 		b.Made = b.Made.Add(time.Second)
 	}
+	if err := disk.Replace(b.list(), encodeList(files)); err != nil {
+		return securestore.ExplainFileError(err)
+	}
+	atStep()
 	return securestore.ExplainFileError(disk.Move(unchecked.Database, b.Paths().Database))
 }
 
+func (b Backup) nameIsFree() (bool, error) {
+	for _, path := range []string{b.Paths().Database, b.list()} {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// check accepts a backup without a thumbnail, because the journal itself may have lost it.
 func check(ctx context.Context, paths securestore.Paths, secret securestore.CopySecret) error {
 	copied, err := securestore.OpenCopy(ctx, paths, secret, journal.ContentVersion)
 	if err == nil {
-		damaged := len(copied.Damage())+len(copied.ReplaceableDamage()) > 0
+		damaged := len(copied.Damage()) > 0
 		if err = copied.Close(); err == nil && damaged {
 			return ErrDamaged
 		}

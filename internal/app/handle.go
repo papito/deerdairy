@@ -24,6 +24,9 @@ type Handle struct {
 
 	triedBackup chan struct{} // is closed when the backup after unlocking has succeeded or failed, or was not due
 
+	checks     *checks
+	stopChecks context.CancelFunc // those that run in the background
+
 	stopped context.Context // ends when everything that uses the journal has to stop
 	stop    context.CancelCauseFunc
 
@@ -39,6 +42,7 @@ func newHandle(app *App, j *journal.Journal) *Handle {
 	h := &Handle{
 		app: app, journal: j, id: j.ID(),
 		locking: make(chan struct{}), ended: make(chan struct{}), locked: make(chan struct{}), triedBackup: make(chan struct{}),
+		checks: newChecks(app, j),
 		active: now,
 		// This stands for the page that unlocks the journal, until it makes contact.
 		pages: map[securestore.ID]*page{{}: {last: now}},
@@ -110,8 +114,15 @@ func (h *Handle) Job(ctx context.Context, do func(context.Context, *journal.Jour
 // as locking begins, which leaves the time that locking takes for the removal. Quitting waits until it has returned, for up to
 // removingLimit.
 func (h *Handle) StoppableJob(ctx context.Context, do func(context.Context, *journal.Journal) error) error {
+	ctx, stop := h.untilLocking(ctx)
+	defer stop()
+	defer h.app.countStoppable()()
+	return h.Job(ctx, do)
+}
+
+// untilLocking returns a context that ends as soon as locking begins.
+func (h *Handle) untilLocking(ctx context.Context) (context.Context, context.CancelFunc) {
 	ctx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
 	go func() {
 		select {
 		case <-h.locking:
@@ -119,8 +130,7 @@ func (h *Handle) StoppableJob(ctx context.Context, do func(context.Context, *jou
 		case <-ctx.Done():
 		}
 	}()
-	defer h.app.countStoppable()()
-	return h.Job(ctx, do)
+	return ctx, func() { stop(nil) }
 }
 
 func (a *App) countStoppable() (done func()) {

@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { untrack, type Snippet } from "svelte";
 	import Button from "../controls/Button.svelte";
-	import Message from "../controls/Message.svelte";
+	import Failure from "../controls/Failure.svelte";
 	import { errorText, ServerError } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
 	import { server } from "../server.svelte.ts";
 
 	type Props = {
 		action: string;
-		onsubmit: () => Promise<void>;
+		onsubmit: (withoutUnreadable: boolean) => Promise<void>;
 		look?: "primary" | "danger";
 		/** The form contains a passphrase or recovery key that the server checks, so the writer may have to wait between tries. */
 		tries?: boolean;
@@ -38,13 +38,12 @@
 		return failure?.field === field ? errorText(failure) : "";
 	};
 
-	async function submit(event: SubmitEvent) {
-		event.preventDefault();
+	async function submit(withoutUnreadable = false) {
 		if (busy || waits) return;
 		busy = true;
 		failure = undefined;
 		try {
-			await onsubmit();
+			await onsubmit(withoutUnreadable);
 		} catch (error) {
 			failure = error instanceof ServerError ? error : new ServerError("");
 		}
@@ -52,9 +51,9 @@
 	}
 </script>
 
-<form onsubmit={submit} aria-busy={busy}>
+<form onsubmit={(event) => (event.preventDefault(), submit())} aria-busy={busy}>
 	{@render fields(errorOf)}
-	{#if failure && !shownFields.has(failure.field)}<Message kind="warning">{errorText(failure)}</Message>{/if}
+	{#if failure && !shownFields.has(failure.field)}<Failure error={failure} onwithout={() => submit(true)} />{/if}
 	<p class="screen-reader-only" role="status">{busy && working ? working : spoken}</p>
 	{#if busy && working}
 		<p class="soft" aria-hidden="true">{working}</p>

@@ -61,7 +61,8 @@ func (a *testApp) addJournal(minutes int) {
 	a.Lock(app.ReasonLock)
 }
 
-// allFiles returns the content of every file in the data folder, and the names of its folders.
+// allFiles returns the content of every file in the data folder, and the names of its folders. It leaves out checks.json, which can
+// change at any moment.
 func (a *testApp) allFiles() map[string]string {
 	a.t.Helper()
 	return filesIn(a.t, filepath.Dir(a.folder))
@@ -71,7 +72,7 @@ func filesIn(t *testing.T, folder string) map[string]string {
 	t.Helper()
 	found := make(map[string]string)
 	if err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
+		if err != nil || strings.HasPrefix(entry.Name(), "checks.json") {
 			return err
 		}
 		name := must(filepath.Rel(folder, path))

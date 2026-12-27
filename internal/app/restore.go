@@ -47,8 +47,9 @@ func isFolder(path string) bool {
 
 // Restore puts a backup in the place of the journal, which must be locked or missing, and unlocks it with the passphrase or
 // recovery key from that time. It sets the current journal aside, but only after it has checked the backup. If the app is stopped
-// in between, there is no current journal, and the previous one is among those that were set aside.
-func (a *App) Restore(ctx context.Context, chosen backup.Backup, secret securestore.Secret) (_ *Handle, err error) {
+// in between, there is no current journal, and the previous one is among those that were set aside. Attachments that cannot be read are an
+// error, unless the writer goes on without them: see [backup.Restore].
+func (a *App) Restore(ctx context.Context, chosen backup.Backup, secret securestore.Secret, withoutUnreadable bool) (_ *Handle, err error) {
 	defer a.countStoppable()()
 	restored := false
 	defer func() {
@@ -59,7 +60,7 @@ func (a *App) Restore(ctx context.Context, chosen backup.Backup, secret securest
 		}
 	}()
 	return a.open(ctx, func(ctx context.Context) (*journal.Journal, error) {
-		if err := a.restore(ctx, chosen, secret); err != nil {
+		if err := a.restore(ctx, chosen, secret, withoutUnreadable); err != nil {
 			return nil, err
 		}
 		restored = true
@@ -77,14 +78,14 @@ func (a *App) Restore(ctx context.Context, chosen backup.Backup, secret securest
 	}, func(context.Context, *Handle) error { return ErrJournalOpen })
 }
 
-func (a *App) restore(ctx context.Context, chosen backup.Backup, secret securestore.Secret) error {
+func (a *App) restore(ctx context.Context, chosen backup.Backup, secret securestore.Secret, withoutUnreadable bool) error {
 	start := time.Now()
 	folder, remove, err := a.temporaryFolder(restoringFolder)
 	defer remove()
 	if err != nil {
 		return err
 	}
-	if err := backup.Restore(ctx, chosen, secret, pathsIn(folder)); err != nil {
+	if err := backup.Restore(ctx, chosen, secret, pathsIn(folder), withoutUnreadable); err != nil {
 		return err
 	}
 	if err := a.replaceJournal(folder); err != nil {

@@ -43,10 +43,7 @@ func TestFullBackupDiskIsNotMistakenForAnotherProblem(t *testing.T) {
 	}
 	disktest.Fill(t, drive)
 	h := a.unlock()
-	found, err := h.Backups(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	found := a.awaitBackup(h)
 	for action, err := range map[string]error{"looking": found.Problem, "choosing": a.SetBackupFolder(drive), "backing up": h.BackUp(t.Context())} {
 		if !errors.Is(err, securestore.ErrDiskFull) {
 			t.Errorf("%s: %v", action, err)
@@ -62,7 +59,7 @@ func TestNoBackupIsRestoredToAFullDisk(t *testing.T) {
 	a.addJournal(10)
 	chosen := a.backUpAndChange()
 	free := disktest.Fill(t, data)
-	_, err := a.Restore(t.Context(), chosen, recoveryKey)
+	_, err := a.Restore(t.Context(), chosen, recoveryKey, false)
 	free()
 	if !errors.Is(err, securestore.ErrDiskFull) {
 		t.Errorf("got %v", err)
@@ -83,7 +80,7 @@ func TestNothingIsRepairedOnAFullDisk(t *testing.T) {
 	a.damage("one entry")
 	h, before := a.unlock(), a.allFiles()
 	free := disktest.Fill(t, data)
-	err := h.Repair(t.Context())
+	err := h.Repair(t.Context(), false)
 	free()
 	if !errors.Is(err, securestore.ErrDiskFull) {
 		t.Errorf("got %v", err)
@@ -93,7 +90,7 @@ func TestNothingIsRepairedOnAFullDisk(t *testing.T) {
 	if !mapsEqual(before, after) {
 		t.Errorf("files before: %q, after: %q", namesOf(before), namesOf(after))
 	}
-	if err := h.Repair(t.Context()); err != nil {
+	if err := h.Repair(t.Context(), false); err != nil {
 		t.Errorf("with enough space: %v", err)
 	}
 	a.Lock(app.ReasonLock)

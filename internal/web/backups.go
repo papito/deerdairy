@@ -22,7 +22,8 @@ func (s *Server) backups(w http.ResponseWriter, r *http.Request, handle *app.Han
 		Last    time.Time `json:"last,omitzero"`
 		Overdue bool      `json:"overdue,omitzero"`
 		Problem string    `json:"problem,omitzero"`
-	}{Folder: found.Folder, Last: found.Last, Overdue: found.Overdue}
+		Running bool      `json:"running,omitzero"`
+	}{Folder: found.Folder, Last: found.Last, Overdue: found.Overdue, Running: found.Running}
 	if found.Problem != nil {
 		answer.Problem = answerTo(found.Problem).Code
 	}

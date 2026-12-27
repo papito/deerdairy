@@ -35,7 +35,7 @@ func (a *testApp) addOlderCopies() (drive string) {
 		a.change(24 * time.Hour)
 		a.backUp()
 	}
-	if _, err := a.Restore(a.t.Context(), must(a.BackupsIn(drive))[0], recoveryKey); err != nil {
+	if _, err := a.Restore(a.t.Context(), must(a.BackupsIn(drive))[0], recoveryKey, false); err != nil {
 		a.t.Fatal(err)
 	}
 	a.Lock(app.ReasonLock)
@@ -162,7 +162,7 @@ func TestDeletedTextIsInNoBackupOrCopyOfTheJournal(t *testing.T) {
 	}
 }
 
-func TestNothingIsDeletedIfTheNewBackupFails(t *testing.T) {
+func TestNoOlderCopyIsDeletedAfterAFailure(t *testing.T) {
 	for name, test := range map[string]struct {
 		prepare func(a *testApp, drive string) (undo func())
 		want    error
@@ -173,7 +173,12 @@ func TestNothingIsDeletedIfTheNewBackupFails(t *testing.T) {
 			disktest.SetRights(a.t, folder, disktest.ReadingOnly)
 			return func() { disktest.SetRights(a.t, folder, disktest.AllRights) }
 		}, securestore.ErrNoPermission},
-		"because it cannot be read back": {func(a *testApp, drive string) func() {
+		"because unused attachments cannot be removed": {func(a *testApp, _ string) func() {
+			folder := filepath.Join(a.folder, "attachments")
+			disktest.SetRights(a.t, folder, disktest.NoRights)
+			return func() { disktest.SetRights(a.t, folder, disktest.AllRights) }
+		}, securestore.ErrNoPermission},
+		"because the new backup cannot be read back": {func(a *testApp, drive string) func() {
 			folder := filepath.Dir(must(a.BackupsIn(drive))[0].Paths().Database)
 			atBackupStep(a.t, 2, func() {
 				unchecked := must(filepath.Glob(filepath.Join(folder, "*.tmp")))
@@ -331,7 +336,7 @@ func TestCopyWhoseDeletionWasStoppedIsGoneAfterTheNextStart(t *testing.T) {
 	for step, finished := 1, false; !finished; step++ {
 		a := appWithJournal(t)
 		a.change(-time.Hour) // the second process uses the real time, and the backup must not be from after that
-		h, err := a.Restore(t.Context(), a.backUp(), recoveryKey)
+		h, err := a.Restore(t.Context(), a.backUp(), recoveryKey, false)
 		if err != nil {
 			t.Fatal(err)
 		}

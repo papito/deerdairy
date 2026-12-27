@@ -42,10 +42,13 @@ func (s *server) createJournal() *app.Handle {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	if _, err := handle.Backups(s.t.Context()); err != nil {
-		s.t.Fatal(err)
+	for {
+		if found, err := handle.Backups(s.t.Context()); err != nil {
+			s.t.Fatal(err)
+		} else if !found.Running {
+			return handle
+		}
 	}
-	return handle
 }
 
 func (s *server) unlock() *app.Handle {

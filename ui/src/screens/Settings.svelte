@@ -12,6 +12,7 @@
 	import { type JournalSettings, server, type Theme } from "../server.svelte.ts";
 	import Backups from "./Backups.svelte";
 	import ChangePassphrase from "./ChangePassphrase.svelte";
+	import CheckJournal from "./CheckJournal.svelte";
 	import DeleteOlderButton from "./DeleteOlderButton.svelte";
 	import Export from "./Export.svelte";
 	import Form from "./Form.svelte";
@@ -153,6 +154,7 @@
 			<Backups />
 
 			{#if !isDamaged}
+				<CheckJournal />
 				<h2>{m.passphrase()}</h2>
 				<Button onclick={() => (step = "passphrase")}>{m.passphrase_change()}</Button>
 			{/if}

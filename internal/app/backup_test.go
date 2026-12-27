@@ -129,11 +129,23 @@ func (a *testApp) writeEntry(h *app.Handle) {
 	}
 }
 
+// awaitBackup waits until the backup after unlocking has succeeded or failed.
+func (a *testApp) awaitBackup(h *app.Handle) app.Backups {
+	a.t.Helper()
+	for {
+		if found, err := h.Backups(a.t.Context()); err != nil {
+			a.t.Fatal(err)
+		} else if !found.Running {
+			return found
+		}
+	}
+}
+
 func (a *testApp) expectBackups(h *app.Handle, root string, count int, overdue bool) {
 	a.t.Helper()
-	found, stateErr := h.Backups(a.t.Context())
+	found := a.awaitBackup(h)
 	listed, err := backup.List(root)
-	if err := errors.Join(err, stateErr); err != nil || len(listed) != count || found.Overdue != overdue {
+	if err != nil || len(listed) != count || found.Overdue != overdue {
 		a.t.Errorf("%d backups, overdue: %v, %v, want %d, %v", len(listed), found.Overdue, err, count, overdue)
 	}
 	if len(listed) > 0 && (found.Last.Before(listed[0].Made) || found.Last.Sub(listed[0].Made) >= time.Second) {
@@ -207,7 +219,7 @@ func TestBackupsGoOnAfterARepair(t *testing.T) {
 						t.Fatal(err)
 					}
 					a.damage(name)
-					if err := a.unlock().Repair(t.Context()); err != nil {
+					if err := a.unlock().Repair(t.Context(), false); err != nil {
 						t.Fatal(err)
 					}
 					a.Lock(app.ReasonLock)
@@ -247,6 +259,10 @@ func TestUnpluggedDriveBlocksNothingAndLeadsToAWarning(t *testing.T) {
 		if took := time.Since(start); took != 0 {
 			t.Errorf("writing had to wait for %v", took)
 		}
+		if found, err := h.Backups(t.Context()); err != nil || !found.Running || found.Folder != drive || found.Last.IsZero() || found.Overdue {
+			t.Errorf("during the backup, the settings show %+v, %v", found, err)
+		}
+		start = time.Now()
 		a.Lock(app.ReasonLock)
 		if took := time.Since(start); took > time.Second { // what locking gives to anything that is running
 			t.Errorf("locking had to wait for %v", took)

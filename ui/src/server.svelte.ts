@@ -1,5 +1,6 @@
 import { flushSync } from "svelte";
 import { isUnsure, ServerError } from "./errors.ts";
+import { Files } from "./files.ts";
 import { newId } from "./ids.ts";
 import type { Page } from "./listing.svelte.ts";
 import type { Writing } from "./writing.svelte.ts";
@@ -44,8 +45,10 @@ export type JournalSettings = {
 /** Without a theme, the page follows the system. */
 export type Theme = "" | "light" | "dark";
 export type Settings = JournalSettings & { theme?: Theme; lockChoices: number[]; hasRecoveryKey: boolean };
-/** Without a folder, backups stay on this computer. The problem is an error code. */
-export type Backups = { folder?: string; last?: string; overdue?: boolean; problem?: string };
+/** Without a folder, backups stay on this computer. The problem is an error code. It is unknown while the backup after unlocking is running. */
+export type Backups = { folder?: string; last?: string; overdue?: boolean; problem?: string; running?: boolean };
+/** When all attachments were last read, and the damage that was found since the journal was unlocked. */
+export type Check = { finished?: string; database?: boolean; attachments?: number };
 
 /** What deleteOlderCopies would delete, and how many journals that were set aside are too damaged to tell whose copies they are. */
 export type OlderCopies = { backups: number; setAside: number; unidentified?: number; asideFolder?: string };
@@ -54,12 +57,26 @@ export type Backup = { journal: string; made: string };
 /** The newest first. The current journal is missing if there is none, or if it cannot be identified. */
 export type BackupList = { backups: Backup[]; current?: string };
 
+export type Attachment = {
+	id: string;
+	name: string;
+	type: string;
+	size: number;
+	/** The file cannot be read. If its record is lost too, name and type are empty. */
+	damaged?: boolean;
+	/** The file may be shown as an image, although not every browser can show every type. Any other file can only be saved. */
+	image?: boolean;
+	/** The image has a thumbnail: see Files.thumbnailOf. */
+	thumbnail?: boolean;
+};
+
 export type Entry = {
 	id: string;
 	revision: number;
 	text: string;
 	date: string;
 	tags?: string[];
+	attachments?: Attachment[];
 	created: string;
 	writtenOnAnotherDay?: boolean;
 } & Partial<InRecentlyDeleted>;
@@ -74,6 +91,7 @@ export type DeletedEntry = ListedEntry & InRecentlyDeleted;
 export type PastVersion = {
 	id: string;
 	tags: string[];
+	attachments: Attachment[];
 	/** When the text was written. */
 	edited: string;
 	/** The version stays at least until then. */
@@ -83,7 +101,7 @@ export type PastVersion = {
 	/** As in DeletedEntry. */
 	neededTag?: string;
 };
-export type ListedEntry = { id: string; firstLine: string; date: string; tags?: string[] };
+export type ListedEntry = { id: string; firstLine: string; date: string; tags?: string[]; attachments?: Attachment[] };
 /** Without a limit or a tag, a list is not narrowed by it. Both days are included. */
 export type Range = { from?: string; to?: string; tag?: string };
 export type EntryList = Page<ListedEntry> & { days?: number };
@@ -141,7 +159,7 @@ const saveLimit = 30_000;
 const presencePaths = ["/api/events", "/api/contact", "/api/goodbye"];
 
 /** Server is the only part of the page that talks to the server, and it decides what the page shows. */
-class Server {
+export class Server {
 	view = $state<View>("starting");
 	state = $state.raw<State>({ journal: "none" });
 	/**
@@ -162,11 +180,16 @@ class Server {
 	/** Known while the journal is open. */
 	settings = $state.raw<Settings>();
 	backups = $state.raw<Backups>();
+	check = $state.raw<Check>();
+	/** The writer has asked this tab for a check. */
+	isChecking = $state(false);
 	/** The page asks whether to delete older backups and copies. */
 	asksAboutOlderCopies = $state(false);
 
 	/** The writer locks the journal to restore a backup. */
 	wantsBackup = false;
+
+	files = new Files(this);
 
 	/** What the writer is changing. It is saved before the journal is closed in this page. */
 	writing?: Writing;
@@ -188,6 +211,7 @@ class Server {
 	#waitTimer?: number;
 	#settingsQueue: Promise<unknown> = Promise.resolve();
 	#settingsChanges = 0;
+	#backupsQuestions = 0;
 
 	async start() {
 		const token = location.hash.slice(1);
@@ -247,8 +271,8 @@ class Server {
 	}
 
 	/** Unlocks the restored journal in this tab. */
-	async restoreBackup(folder: string, backup: Backup, secret: Secret) {
-		await this.#open("/api/restore", { folder, ...backup, ...secret }, this.view === "none");
+	async restoreBackup(folder: string, backup: Backup, secret: Secret, withoutUnreadable: boolean) {
+		await this.#open("/api/restore", { folder, ...backup, ...secret, withoutUnreadable }, this.view === "none");
 	}
 
 	async suggestPassphrase(): Promise<string> {
@@ -339,10 +363,34 @@ class Server {
 		await this.#changeSettings("/api/theme", { theme });
 	}
 
+	/** Goes on until the backup after unlocking has finished, unless it is called again meanwhile. */
 	async loadBackups() {
 		const secret = this.#second;
-		const backups = await (await this.#send("/api/backups", { method: "GET" })).json();
-		if (secret === this.#second) this.backups = backups;
+		const question = ++this.#backupsQuestions;
+		let backups: Backups;
+		do {
+			backups = await (await this.#send("/api/backups", { method: "GET" })).json();
+			if (secret !== this.#second || question !== this.#backupsQuestions) return;
+			this.backups = backups;
+		} while (backups.running);
+	}
+
+	async loadCheck() {
+		const secret = this.#second;
+		const check = await (await this.#send("/api/check", { method: "GET" })).json();
+		if (secret === this.#second) this.check = check;
+	}
+
+	/** Reads the whole journal. This can take minutes. */
+	async checkNow() {
+		const secret = this.#second;
+		this.isChecking = true;
+		try {
+			const check = await this.#ask("/api/check");
+			if (secret === this.#second) this.check = check;
+		} finally {
+			this.isChecking = false;
+		}
 	}
 
 	/** An empty path keeps backups on this computer. */
@@ -355,7 +403,7 @@ class Server {
 		try {
 			await this.#send("/api/backups/make");
 		} finally {
-			await this.loadBackups().catch(() => {});
+			await Promise.allSettled([this.loadBackups(), this.loadCheck()]); // a backup can find damage
 		}
 	}
 
@@ -483,6 +531,20 @@ class Server {
 		return tag && { tag, replacement: tags.find(({ id }) => id === tag.replacedBy) };
 	}
 
+	async fileAddresses(ids: string[]): Promise<string[]> {
+		return await this.#ask("/api/attachments/addresses", { ids });
+	}
+
+	/** This is not a change by the writer, so it does not count in changes. */
+	async storeThumbnail(original: string, thumbnail: Blob) {
+		await this.#send(`/api/attachments/${original}/thumbnail`, { body: thumbnail });
+	}
+
+	/** Tells whether the server can send a file. */
+	async canLoad(address: string): Promise<boolean> {
+		return await fetch(address, { method: "HEAD" }).then(({ ok }) => ok, () => false);
+	}
+
 	/** Texts from out-of-date tabs that the writer has not been told about yet. */
 	async keptTexts(): Promise<Kept[]> {
 		return await (await this.#send("/api/kept", { method: "GET" })).json();
@@ -497,9 +559,12 @@ class Server {
 		return (await this.#ask("/api/export", { folder, offset: offset() }, { keepalive: false, signal })).folder;
 	}
 
-	/** Sets a copy of the damaged journal aside, and then deletes everything that is damaged. */
-	async repair() {
-		await this.#send("/api/repair");
+	/**
+	 * Sets a copy of the damaged journal aside, and then deletes everything that is damaged. Fails if the backups may still have a damaged
+	 * attachment, but it cannot be read there, unless the writer continues without it.
+	 */
+	async repair(withoutUnreadable: boolean) {
+		await this.#send("/api/repair", { body: { withoutUnreadable } });
 		this.repaired = this.state.damage;
 		this.#show("starting"); // the next screen can be the same one, but the journal can be changed there
 		await this.refresh();
@@ -784,8 +849,9 @@ class Server {
 		if (this.#left) return;
 		if (view !== "open" && this.writing?.stop() === false) this.notice = "text_unsaved";
 		if (view !== "open") {
-			this.settings = this.backups = undefined;
+			this.settings = this.backups = this.check = undefined;
 			this.asksAboutOlderCopies = false;
+			this.files = new Files(this);
 		}
 		if (this.#newKey && view !== this.view && view !== "open") this.notice = this.isNewKeyUseless ? "key_useless" : "key_unsure";
 		this.view = view;
@@ -808,8 +874,8 @@ class Server {
 		try {
 			response = await fetch(path, {
 				method: "POST",
-				headers: { Authorization: `Bearer ${secret}`, ...(body && { "Content-Type": "application/json" }), ...(id && { "Idempotency-Key": id }) },
-				body: body && JSON.stringify(body),
+				headers: { Authorization: `Bearer ${secret}`, ...(body && { "Content-Type": body instanceof Blob ? body.type : "application/json" }), ...(id && { "Idempotency-Key": id }) },
+				body: body instanceof Blob ? body : body && JSON.stringify(body),
 				...options,
 			});
 		} catch {

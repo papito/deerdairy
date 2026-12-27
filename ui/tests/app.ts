@@ -12,6 +12,7 @@ import { overwriteGetLocale, type Locale } from "../src/paraglide/runtime.js";
 const build = path.resolve(".build");
 export const program = path.join(build, process.platform === "win32" ? "deerdairy.exe" : "deerdairy");
 export const controlsFolder = path.join(build, "controls");
+export const journalFiles = path.join(build, "journal-files", "journal-files.js");
 
 export const passphrase = "seven quiet deer cross the road";
 
@@ -71,9 +72,13 @@ export class App {
 		return writeFile(path.join(this.#folder, name), content);
 	}
 
-	/** The names of the files and folders directly in the data folder. */
-	files() {
-		return readdir(this.#folder);
+	remove(name: string) {
+		return rm(path.join(this.#folder, name));
+	}
+
+	/** The names of the files and folders directly in the data folder, or in a folder there. */
+	files(folder = "") {
+		return readdir(path.join(this.#folder, folder));
 	}
 
 	#run(stderr: "inherit" | "ignore") {
@@ -235,6 +240,25 @@ export function ask(page: Page, path: string, body: object = {}): Promise<any> {
 		});
 		return response.status === 204 ? undefined : response.json();
 	}, [path, body] as const);
+}
+
+/** Puts a file into the journal without the page. Returns its identifier. */
+export async function addAttachment(page: Page, name: string, content: string | Buffer, type = ""): Promise<string> {
+	const { id } = await page.evaluate(async ({ name, content, type }) => {
+		const response = await fetch("/api/attachments/add", {
+			method: "POST",
+			headers: { Authorization: `Bearer ${sessionStorage.getItem("journal")}`, "X-File-Name": encodeURIComponent(name), "Content-Type": type },
+			body: Uint8Array.from(content),
+		});
+		return response.json();
+	}, { name, content: [...Buffer.from(content)], type });
+	return id;
+}
+
+/** Puts a file into the journal without the page. Returns its address. */
+export async function addFile(page: Page, name: string, content: string | Buffer, type = ""): Promise<string> {
+	const id = await addAttachment(page, name, content, type);
+	return (await ask(page, "/api/attachments/addresses", { ids: [id] }))[0];
 }
 
 type Tag = { id: string; name: string; color?: string; emoji?: string; entries: number };

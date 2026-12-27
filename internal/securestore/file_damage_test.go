@@ -73,7 +73,7 @@ func changeFile(t *testing.T, path string, change func(content []byte) []byte) {
 func fullCheck(t *testing.T, store *Store) []string {
 	t.Helper()
 	var found []Damage
-	if err := store.CheckFiles(t.Context(), ID{}, func(id ID, damage *Damage) {
+	if err := store.CheckFiles(t.Context(), ID{}, FullSpeed, func(id ID, damage *Damage) {
 		if damage == nil {
 			return
 		}
@@ -392,7 +392,7 @@ func TestFullCheckCanBeStoppedAndContinued(t *testing.T) {
 	var checked []ID
 	for range files {
 		ctx, cancel := context.WithCancel(t.Context())
-		if err := store.CheckFiles(ctx, last, func(id ID, _ *Damage) {
+		if err := store.CheckFiles(ctx, last, FullSpeed, func(id ID, _ *Damage) {
 			last = id
 			checked = append(checked, id)
 			cancel()
@@ -403,15 +403,15 @@ func TestFullCheckCanBeStoppedAndContinued(t *testing.T) {
 	if !slices.Equal(checked, files) {
 		t.Errorf("checked %v, want %v", checked, files)
 	}
-	if err := store.CheckFiles(t.Context(), last, func(id ID, _ *Damage) { t.Errorf("checked %v again", id) }); err != nil {
+	if err := store.CheckFiles(t.Context(), last, FullSpeed, func(id ID, _ *Damage) { t.Errorf("checked %v again", id) }); err != nil {
 		t.Error(err)
 	}
 
 	addFile(t, store, files[0], sampleContent(3*pieceSize))
-	if err := store.CheckFiles(&endingContext{t.Context(), 2}, ID{}, func(id ID, _ *Damage) { t.Errorf("finished %v", id) }); !errors.Is(err, context.Canceled) {
+	if err := store.CheckFiles(&endingContext{t.Context(), 2}, ID{}, FullSpeed, func(id ID, _ *Damage) { t.Errorf("finished %v", id) }); !errors.Is(err, context.Canceled) {
 		t.Errorf("stopped inside a file: %v", err)
 	}
-	if err := store.CheckFiles(t.Context(), ID{}, func(ID, *Damage) { closeStore(t, store) }); !errors.Is(err, ErrClosed) {
+	if err := store.CheckFiles(t.Context(), ID{}, FullSpeed, func(ID, *Damage) { closeStore(t, store) }); !errors.Is(err, ErrClosed) {
 		t.Errorf("after closing: %v", err)
 	}
 }
@@ -435,7 +435,7 @@ func TestJournalCanBeChangedDuringAFullCheck(t *testing.T) {
 	changeFile(t, path, func(content []byte) []byte { content[0] ^= 1; return content })
 	store := openJournal(t, paths, sampleKey)
 	var checked []ID
-	if err := store.CheckFiles(t.Context(), ID{}, func(id ID, damage *Damage) {
+	if err := store.CheckFiles(t.Context(), ID{}, FullSpeed, func(id ID, damage *Damage) {
 		checked = append(checked, id)
 		if id == photo {
 			deleteFile(t, store, otherPhoto)

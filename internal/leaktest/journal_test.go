@@ -2,6 +2,7 @@ package leaktest
 
 import (
 	"errors"
+	"io"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -30,9 +31,16 @@ func useJournal(t *testing.T, folder string) {
 
 	// The text does not fit in SQLite's cache, so SQLite writes to the database before a save is finished.
 	long := strings.Repeat("# The view from the "+recognizable+"\n", 100_000)
+	photo, err := j.AddAttachment(ctx, recognizable+".jpg", "image/"+recognizable, int64(len(long)), strings.NewReader(long))
+	must(err)
+	picture := "\xff\xd8\xff" + strings.Repeat(recognizable, 1000)
+	image, err := j.AddAttachment(ctx, recognizable+".jpg", "", int64(len(picture)), strings.NewReader(picture))
+	must(err, j.AddThumbnail(ctx, image.Reveal().ID, []byte(picture)))
+	slog.Info("added", "attachment", photo, "image", image)
 	save := func(entry securestore.ID, base int64, text string) journal.Saved {
 		t.Helper()
-		request := journal.Save{Entry: entry, Session: securestore.NewID(), Number: 1, Base: base, Text: securestore.Hide(&text), Date: "2026-12-25", NewTags: securestore.Hide([]string{recognizable, "In " + recognizable})}
+		request := journal.Save{Entry: entry, Session: securestore.NewID(), Number: 1, Base: base, Text: securestore.Hide(&text), Date: "2026-12-25", NewTags: securestore.Hide([]string{recognizable, "In " + recognizable}),
+			AddAttachments: []securestore.ID{photo.Reveal().ID, image.Reveal().ID}}
 		saved, err := j.Save(ctx, request, now)
 		must(err)
 		slog.Info("saved", "request", request, "answer", saved)
@@ -54,6 +62,13 @@ func useJournal(t *testing.T, folder string) {
 			must(err)
 			slog.Info("read", "past version", version)
 		}
+		file, err := j.OpenAttachment(photo.Reveal().ID)
+		must(err)
+		_, err = io.Copy(io.Discard, file)
+		must(err, file.Close())
+		thumbnail, err := j.OpenThumbnail(image.Reveal().ID)
+		must(err, thumbnail.Close())
+		slog.Info("read", "attachment", file, "thumbnail", thumbnail)
 		return versions.Reveal()
 	}
 	// tag finds a tag by its name, also in Recently deleted.
@@ -121,6 +136,7 @@ func useJournal(t *testing.T, folder string) {
 	must(j.DeleteTag(ctx, other, now), j.Close())
 	j, err = journal.Open(ctx, paths, key, now.Add(journal.KeepFor)) // cleans up
 	must(err)
+	must(j.RemoveUnusedAttachments(ctx))
 	awaitSearch(t, folder)
 	must(j.Close())
 }

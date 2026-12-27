@@ -45,7 +45,7 @@ const (
 	Missing    Problem = "missing"
 	Older      Problem = "older"      // replaced with an older version
 	Unexpected Problem = "unexpected" // for example a deleted record that was put back
-	Unreadable Problem = "unreadable" // the disk fails to read a part of the database or of a file. For files, only CheckFiles finds this
+	Unreadable Problem = "unreadable" // a part of the database or a file cannot be read. Opening the journal does not notice that a file cannot be read
 )
 
 func logDamage(damage []Damage) {
@@ -76,7 +76,7 @@ const lostSaves = longestStep << 16
 // would save it, together with the damage. It returns nil if nothing can be decrypted with these keys.
 //
 // What can be decrypted is genuine, but can be older than the rest. The versions show what is.
-func check(ctx context.Context, db querier, folder string, recordKey, summaryKey key) (*summary, error) {
+func check(ctx context.Context, db querier, folder string, isCopy bool, recordKey, summaryKey key) (*summary, error) {
 	s := &summary{damaged: make(map[ID]Damage), damagedFiles: make(map[ID]Damage)}
 	var err error
 	if s.sealed, err = sealedTop(ctx, db); err != nil {
@@ -123,7 +123,7 @@ func check(ctx context.Context, db querier, folder string, recordKey, summaryKey
 			problem = Changed
 		}
 		s.highest = max(s.highest, s.checkGroup(byte(number), listed, problem, records))
-		if err := s.checkFilesOfGroup(byte(number), folder, records); err != nil {
+		if err := s.checkFilesOfGroup(byte(number), folder, isCopy, records); err != nil {
 			return nil, err
 		}
 	}
@@ -212,7 +212,7 @@ func (s *summary) checkGroup(number byte, listed group, problem Problem, records
 }
 
 // checkFilesOfGroup looks only at whether each file is there and has the right size.
-func (s *summary) checkFilesOfGroup(number byte, folder string, records map[ID]*storedRecord) error {
+func (s *summary) checkFilesOfGroup(number byte, folder string, isCopy bool, records map[ID]*storedRecord) error {
 	for _, i := range s.groups[number].Items {
 		if _, damaged := s.damaged[i.ID]; damaged || i.Type.class() != typeFile {
 			continue
@@ -223,7 +223,9 @@ func (s *summary) checkFilesOfGroup(number byte, folder string, records map[ID]*
 			continue
 		}
 		problem, err := file.value().stored.problemIn(folder)
-		if err != nil {
+		if err != nil && isCopy {
+			problem = Unreadable
+		} else if err != nil {
 			return err
 		}
 		if problem != "" {

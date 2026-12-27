@@ -88,10 +88,11 @@ func (j *Journal) Day(day Date, after *Position) (none securestore.Hidden[DayPag
 
 // ListedEntry is what a list shows of an entry.
 type ListedEntry struct {
-	ID        securestore.ID   `json:"id"`
-	FirstLine string           `json:"firstLine"`
-	Date      Date             `json:"date"`
-	Tags      []securestore.ID `json:"tags"` // without deleted ones
+	ID          securestore.ID   `json:"id"`
+	FirstLine   string           `json:"firstLine"`
+	Date        Date             `json:"date"`
+	Tags        []securestore.ID `json:"tags"` // without deleted ones
+	Attachments []Attachment     `json:"attachments"`
 	inRecentlyDeleted
 }
 
@@ -105,7 +106,7 @@ type ListPage struct {
 func (j *Journal) listPage(list []*entry, compare func(a, b *entry) int, after *Position) (found ListPage, err error) {
 	found = ListPage{Entries: []ListedEntry{}, Total: len(list)}
 	found.Next, err = page(list, compare, after, func(e *entry) (int, error) {
-		listed := ListedEntry{ID: e.id, Date: e.Date, Tags: j.visible(e.Tags), inRecentlyDeleted: j.inRecentlyDeleted(e)}
+		listed := ListedEntry{ID: e.id, Date: e.Date, Tags: j.visible(e.Tags), Attachments: j.describeAttachments(e.Attachments), inRecentlyDeleted: j.inRecentlyDeleted(e)}
 		size := 0
 		if !e.bare {
 			read, err := readEntry(j.store.Record(e.id))

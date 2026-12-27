@@ -9,12 +9,12 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"iter"
 	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/papito/deerdairy/internal/disk"
 )
@@ -82,8 +82,10 @@ func (f storedFile) pieceSize(position int64) int64 { return min(f.Size-position
 func (f storedFile) key() key { return key{hide([32]byte(f.Key))} }
 
 // problemIn does not look at the content of the file.
-func (f storedFile) problemIn(folder string) (Problem, error) {
-	info, err := os.Stat(f.path(folder))
+func (f storedFile) problemIn(folder string) (Problem, error) { return f.problemAt(f.path(folder)) }
+
+func (f storedFile) problemAt(path string) (Problem, error) {
+	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Missing, nil
 	} else if err != nil {
@@ -246,6 +248,10 @@ func (f *NewFile) Discard() {
 // macOS it does not empty the drive's own cache.
 func (s *Store) removeLeftFiles(files map[ID]bool) {
 	maps.DeleteFunc(files, func(_ ID, used bool) bool { return used })
+	if s.copying > 0 {
+		maps.Copy(s.left, files)
+		return
+	}
 	if len(files) == 0 {
 		return
 	}
@@ -286,10 +292,7 @@ func (s *Store) RemoveUnusedFiles(ctx context.Context) error {
 	for _, name := range names {
 		used[name] = s.waiting[name]
 	}
-	read := groupReader(func(number byte, class recordType) ([]recordFields, error) {
-		return s.reader().group(ctx, number, class)
-	})
-	for file, err := range read.files() {
+	for file, err := range s.allFiles(ctx) {
 		if err != nil {
 			return s.explain(err)
 		}
@@ -297,6 +300,13 @@ func (s *Store) RemoveUnusedFiles(ctx context.Context) error {
 	}
 	s.removeLeftFiles(used)
 	return nil
+}
+
+// allFiles is Files for a caller that has locked s.mu.
+func (s *Store) allFiles(ctx context.Context) iter.Seq2[File, error] {
+	return groupReader(func(number byte, class recordType) ([]recordFields, error) {
+		return s.reader().group(ctx, number, class)
+	}).files()
 }
 
 // removeTemporaryFiles must not be called while a file is written.
@@ -359,14 +369,21 @@ func (s *Store) openFile(id ID) (*FileReader, Problem, error) {
 	} else if err != nil {
 		return nil, "", s.explain(err)
 	}
-	stored := file.value().stored
-	problem, err := stored.problemIn(s.folder)
-	if problem != "" || err != nil {
-		return nil, problem, ExplainFileError(err)
-	}
-	opened, err := os.Open(stored.path(s.folder))
+	reader, problem, err := s.openAt(file, file.value().stored.path(s.folder))
 	if err != nil {
-		return nil, "", ExplainFileError(err)
+		err = errors.Join(ErrFileUnreadable, ExplainFileError(err))
+	}
+	return reader, problem, err
+}
+
+// openAt opens the file itself or a copy of it. The reader is nil if there is a problem.
+func (s *Store) openAt(file File, path string) (*FileReader, Problem, error) {
+	if problem, err := file.value().stored.problemAt(path); problem != "" || err != nil {
+		return nil, problem, err
+	}
+	opened, err := os.Open(path)
+	if err != nil {
+		return nil, "", err
 	}
 	return &FileReader{File: file, store: s, opened: opened, sum: sha256.New()}, "", nil
 }
@@ -411,70 +428,3 @@ func (r *FileReader) nextPiece() error {
 }
 
 func (r *FileReader) Close() error { return ExplainFileError(r.opened.Close()) }
-
-// CheckFiles reads all files completely, in the order of their identifiers. It starts after the given one, or with
-// the first file if that is ID{}. The journal can be used meanwhile. After each file, it calls checked with the
-// identifier and with what is wrong with the file, or nil. To continue a check that the context has stopped, start
-// after the last identifier that checked was given.
-//
-// Damage found here is only reported. It is not added to Damage, and the journal can still be changed, because the
-// writer may be in the middle of a sentence. The caller decides what happens next.
-//
-// Files whose record is damaged are left out, because Damage or ReplaceableDamage already lists them.
-func (s *Store) CheckFiles(ctx context.Context, after ID, checked func(ID, *Damage)) (err error) {
-	start, files, damaged := time.Now(), 0, 0
-	defer func() {
-		slog.Info("checked files", "files", files, "damaged", damaged, "finished", err == nil, "took", time.Since(start))
-	}()
-	for {
-		file, problem, err := s.checkNextFile(ctx, after)
-		if errors.Is(err, io.EOF) {
-			return nil
-		} else if err != nil {
-			return err
-		}
-		files++
-		var damage *Damage
-		if problem != "" {
-			damaged++
-			damage = new(file.damage(problem))
-		}
-		checked(file.ID, damage)
-		after = file.ID
-	}
-}
-
-// checkNextFile returns io.EOF if there are no more files.
-func (s *Store) checkNextFile(ctx context.Context, after ID) (item, Problem, error) {
-	file, reader, problem, err := s.openNextFile(after)
-	if err != nil || problem != "" {
-		return file, problem, err
-	}
-	defer func() { _ = reader.Close() }()
-	for {
-		if err := s.stopped(ctx); err != nil {
-			return file, "", err
-		}
-		if err := reader.nextPiece(); errors.Is(err, io.EOF) {
-			return file, "", nil
-		} else if errors.Is(err, ErrDamaged) {
-			return file, Changed, nil
-		} else if err != nil {
-			return file, Unreadable, nil
-		}
-	}
-}
-
-func (s *Store) openNextFile(after ID) (item, *FileReader, Problem, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.settle(s.db); err != nil {
-		return item{}, nil, "", err
-	}
-	file, found := s.summary.nextFile(after)
-	if !found {
-		return item{}, nil, "", io.EOF
-	}
-	reader, problem, err := s.openFile(file.ID)
-	return file, reader, problem, err
-}

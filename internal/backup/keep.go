@@ -1,7 +1,10 @@
 package backup
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"time"
@@ -38,12 +41,15 @@ func outdated(newestFirst []Backup) (found []Backup) {
 	return found
 }
 
-func deleteOutdated(made Backup) (deleted int) {
+func deleteOutdated(ctx context.Context, made Backup) (deleted int) {
 	backups, err := listJournal(made.root, made.Journal)
 	if err != nil {
 		slog.Info("could not look for outdated backups", "error", err)
 	}
 	for _, b := range outdated(backups) {
+		if ctx.Err() != nil {
+			return deleted
+		}
 		if b == made { // after the clock was set back, other backups seem newer than this one
 			continue
 		}
@@ -53,13 +59,23 @@ func deleteOutdated(made Backup) (deleted int) {
 		}
 		deleted++
 	}
+	if err := deleteUnused(ctx, made.folder(), made.Made.Add(-unfinishedLimit)); err != nil {
+		slog.Info("could not delete all unused files of backups", "error", err)
+	}
 	return deleted
 }
 
+// Delete deletes a backup and the list of its files, but not the files, which other backups can use too.
 func Delete(b Backup) error {
-	if err := os.Remove(b.Paths().Database); err != nil {
-		return securestore.ExplainFileError(err)
+	for _, path := range []string{b.Paths().Database, b.list()} {
+		err := os.Remove(path)
+		if err != nil && (path != b.list() || !errors.Is(err, fs.ErrNotExist)) {
+			return securestore.ExplainFileError(err)
+		}
+		atStep()
+		if err := disk.FlushFolder(b.folder()); err != nil {
+			return securestore.ExplainFileError(err)
+		}
 	}
-	atStep()
-	return securestore.ExplainFileError(disk.FlushFolder(b.folder()))
+	return nil
 }

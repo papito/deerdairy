@@ -50,6 +50,8 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request, _ *app.Ha
 		Folder  string         `json:"folder"`
 		Journal securestore.ID `json:"journal"`
 		Made    time.Time      `json:"made"`
+		// WithoutUnreadable leaves out the attachments that cannot be read, instead of failing.
+		WithoutUnreadable bool `json:"withoutUnreadable"`
 	}
 	if err := receive(w, r, &body); err != nil {
 		return err
@@ -68,7 +70,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request, _ *app.Ha
 	}
 	var handle *app.Handle
 	if err := explainTry(given, s.tries.tryFor(r.Context(), body.Journal, func() (err error) {
-		handle, err = s.app.Restore(r.Context(), found[i], given)
+		handle, err = s.app.Restore(r.Context(), found[i], given, body.WithoutUnreadable)
 		return err
 	})); err != nil {
 		return err

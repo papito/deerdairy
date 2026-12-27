@@ -184,7 +184,7 @@ func useStorage(t *testing.T, folder string) {
 	must(err)
 	readAll(older)
 	must(older.Close())
-	current, err := store.CopyTo(ctx, filepath.Join(folder, "current copy.db"))
+	current, _, err := store.CopyTo(ctx, securestore.Paths{Database: filepath.Join(folder, "current copy.db"), Attachments: pathsIn("copy").Attachments})
 	must(err)
 	slog.Info("copied", "secret", current)
 	_, err = securestore.OpenCopy(ctx, pathsIn("copy"), current, journal.ContentVersion)
@@ -212,7 +212,7 @@ func useStorage(t *testing.T, folder string) {
 		return err
 	}))
 	readAll(store)
-	must(store.CheckFiles(ctx, securestore.ID{}, func(securestore.ID, *securestore.Damage) {}), store.RemoveUnusedFiles(ctx))
+	must(store.CheckFiles(ctx, securestore.ID{}, securestore.FullSpeed, func(securestore.ID, *securestore.Damage) {}), store.RemoveUnusedFiles(ctx))
 	must(save(func(tx *securestore.Tx) error { return errors.Join(tx.Delete(record), tx.Delete(photo)) }), store.Close())
 
 	overwrite(t, paths.Database, make([]byte, 4096), func(int64) int64 { return 4 * 32768 }) // the first page of the groups
