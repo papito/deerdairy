@@ -2,6 +2,7 @@ package securestore
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -104,19 +105,30 @@ func contentOfFolder(t *testing.T, folder string) map[string]string {
 		if err != nil {
 			return err
 		}
-		info, err := entry.Info()
+		info, err := os.Lstat(path) // on Windows, entry.Info can return an outdated time for a folder
 		if err != nil {
 			return err
 		}
 		found[path] = fmt.Sprint(info.Mode(), info.ModTime())
 		if !entry.IsDir() {
-			found[path] += string(readFile(t, path))
+			found[path] += fmt.Sprintf(", %d bytes, SHA-256 %x", info.Size(), sha256.Sum256(readFile(t, path)))
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	return found
+}
+
+func checkNothingChanged(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	all := maps.Clone(before)
+	maps.Copy(all, after)
+	for path := range all {
+		if before[path] != after[path] {
+			t.Errorf("%s was %q before, and is %q now", path, before[path], after[path])
+		}
+	}
 }
 
 func TestReadingACopyChangesNothing(t *testing.T) {
@@ -163,8 +175,9 @@ func TestReadingACopyChangesNothing(t *testing.T) {
 				damage, replaceable, content, checked := damageOf(store), describe(store.ReplaceableDamage()), everything(t, store), fullCheck(t, store)
 				restored := store.KeySlotRestored()
 				closeStore(t, store)
-				if !maps.Equal(contentOfFolder(t, folder), before) || restored {
-					t.Error("something was changed")
+				checkNothingChanged(t, before, contentOfFolder(t, folder))
+				if restored {
+					t.Error("a key slot was restored")
 				}
 
 				for _, path := range []string{folder, paths.Attachments} {
@@ -237,9 +250,7 @@ func TestCopyThatCannotBeOpenedIsLeftAsItIs(t *testing.T) {
 			if _, err := OpenCopy(t.Context(), paths, sampleKey, newestVersion); !errors.Is(err, test.want) {
 				t.Errorf("got %v, want %v", err, test.want)
 			}
-			if !maps.Equal(contentOfFolder(t, filepath.Dir(paths.Database)), before) {
-				t.Error("something was changed")
-			}
+			checkNothingChanged(t, before, contentOfFolder(t, filepath.Dir(paths.Database)))
 		})
 	}
 }
@@ -258,9 +269,7 @@ func TestSeveralCopiesShareAnAttachmentsFolder(t *testing.T) {
 	for _, saved := range copies {
 		checkCopy(t, saved, saved.secret)
 	}
-	if !maps.Equal(contentOfFolder(t, folder), before) {
-		t.Error("something was changed")
-	}
+	checkNothingChanged(t, before, contentOfFolder(t, folder))
 }
 
 func TestCopyMadeDuringSavesHoldsTheJournalAsItWasAtOneMoment(t *testing.T) {
@@ -371,9 +380,7 @@ func TestCopyThatIsRefusedLeavesEverythingAsItWas(t *testing.T) {
 			if _, err := store.CopyTo(t.Context(), filepath.Join(folder, test.target)); !errors.Is(err, test.want) {
 				t.Errorf("got %v, want %v", err, test.want)
 			}
-			if !maps.Equal(content(), before) {
-				t.Error("something was changed")
-			}
+			checkNothingChanged(t, before, content())
 		})
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -211,9 +210,7 @@ func TestNewerContentVersionIsRefusedWithoutChanges(t *testing.T) {
 					closeStore(t, store)
 				}
 			}
-			if !maps.Equal(contentOfFolder(t, folder), before) {
-				t.Error("something was changed")
-			}
+			checkNothingChanged(t, before, contentOfFolder(t, folder))
 			for name, open := range open {
 				if store, err := open(paths, newestVersion); err != nil {
 					t.Errorf("%s with a newer app: %v", name, err)

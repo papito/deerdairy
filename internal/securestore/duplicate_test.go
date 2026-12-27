@@ -76,9 +76,7 @@ func TestDuplicateThatFails(t *testing.T) {
 			t.Errorf("%s: got %v, want %v", name, err, test.want)
 		}
 	}
-	if !maps.Equal(contentOfFolder(t, filepath.Dir(paths.Database)), before) {
-		t.Error("the journal was changed")
-	}
+	checkNothingChanged(t, before, contentOfFolder(t, filepath.Dir(paths.Database)))
 }
 
 func TestJournalCanBeReadAndClosedWhileItIsDuplicated(t *testing.T) {
