@@ -30,6 +30,22 @@ var (
 	ok       = http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
 )
 
+func TestStartRemovesWhatACrashHasLeft(t *testing.T) {
+	folder := t.TempDir()
+	for _, name := range []string{"repairing", "restoring", "deleting"} {
+		if err := os.Mkdir(filepath.Join(folder, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(folder, name, "journal.db"), "a journal")
+	}
+	startApp(t, folder)
+	for name := range filesIn(t, folder) {
+		if filepath.Base(name) == "journal.db" {
+			t.Errorf("left %s", name)
+		}
+	}
+}
+
 func TestPort(t *testing.T) {
 	// These ports stay taken until a test needs one of them. Otherwise another test could get it.
 	take := func() (net.Listener, int) {

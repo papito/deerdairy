@@ -180,7 +180,7 @@ func TestLockOrQuitDuringARepairLeavesTheOldOrTheNewState(t *testing.T) {
 					damaged := read(t, a.database())
 					h, left := a.unlock(), step
 					finished = true
-					atRepairStep(t, func() {
+					atStep(t, func() {
 						if left--; left == 0 {
 							finished = false
 							go stop(a)
@@ -188,7 +188,7 @@ func TestLockOrQuitDuringARepairLeavesTheOldOrTheNewState(t *testing.T) {
 						}
 					})
 					err := h.Repair(t.Context())
-					atRepairStep(t, func() {})
+					atStep(t, func() {})
 					a.Lock(app.ReasonLock)
 					synctest.Wait()
 					disktest.CheckNothingOpen(t, a.data())
@@ -210,8 +210,8 @@ func TestLockOrQuitDuringARepairLeavesTheOldOrTheNewState(t *testing.T) {
 	}
 }
 
-// atRepairStep calls a function at each step of a repair, before and after each folder is moved too.
-func atRepairStep(t *testing.T, do func()) {
+// atStep calls a function at each step of writing a journal, and before and after each folder is moved.
+func atStep(t *testing.T, do func()) {
 	t.Helper()
 	storeStep = do
 	restore := app.ReplaceMoveFolder(func(from, to string) error {
@@ -233,23 +233,45 @@ const (
 	stoppingMessage = "stopping now"
 )
 
-// The test starts itself again as a second process, which is then stopped without any chance to clean up, as in a crash.
-func TestRepairStoppedAtAnyStepLeavesTheOldOrTheNewState(t *testing.T) {
-	if folder, second := os.LookupEnv(folderVariable); second {
-		left, key := must(strconv.Atoi(os.Getenv(stepVariable))), must(securestore.ParseRecoveryKey(os.Getenv(keyVariable)))
-		h, err := must(app.Start(folder, time.Now)).Unlock(t.Context(), key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		atRepairStep(t, func() {
-			if left--; left == 0 {
-				fmt.Println(stoppingMessage)
-				if err := must(os.FindProcess(os.Getpid())).Kill(); err != nil {
-					panic(err)
-				}
-				select {}
+// unlockAndStopAtStep tells whether this is the second process of a test that starts itself again. There, it unlocks the journal, and
+// makes the process stop at the step that the test chose, without any chance to clean up, as in a crash.
+func unlockAndStopAtStep(t *testing.T) (h *app.Handle, isSecond bool) {
+	t.Helper()
+	folder, isSecond := os.LookupEnv(folderVariable)
+	if !isSecond {
+		return nil, false
+	}
+	left, key := must(strconv.Atoi(os.Getenv(stepVariable))), must(securestore.ParseRecoveryKey(os.Getenv(keyVariable)))
+	h, err := must(app.Start(folder, time.Now)).Unlock(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atStep(t, func() {
+		if left--; left == 0 {
+			fmt.Println(stoppingMessage)
+			if err := must(os.FindProcess(os.Getpid())).Kill(); err != nil {
+				panic(err)
 			}
-		})
+			select {}
+		}
+	})
+	return h, true
+}
+
+// runUntilStep runs the current test in a second process. It returns true if the process has ended before that step.
+func (a *testApp) runUntilStep(step int) (finished bool) {
+	a.t.Helper()
+	command := exec.CommandContext(a.t.Context(), must(os.Executable()), "-test.run", "^"+a.t.Name()+"$")
+	command.Env = append(os.Environ(), folderVariable+"="+a.data(), stepVariable+"="+strconv.Itoa(step), keyVariable+"="+recoveryKey.Reveal())
+	output, err := command.CombinedOutput()
+	if err != nil && !bytes.Contains(output, []byte(stoppingMessage)) {
+		a.t.Fatalf("step %d: %v\n%s", step, err, output)
+	}
+	return err == nil
+}
+
+func TestRepairStoppedAtAnyStepLeavesTheOldOrTheNewState(t *testing.T) {
+	if h, second := unlockAndStopAtStep(t); second {
 		if err := h.Repair(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -261,12 +283,7 @@ func TestRepairStoppedAtAnyStepLeavesTheOldOrTheNewState(t *testing.T) {
 	states := make(map[bool]int)
 	for step, finished := 1, false; !finished; step++ {
 		a, damaged := appWithDamage(t, "a broken database")
-		command := exec.CommandContext(t.Context(), must(os.Executable()), "-test.run", "^"+t.Name()+"$")
-		command.Env = append(os.Environ(), folderVariable+"="+a.data(), stepVariable+"="+strconv.Itoa(step), keyVariable+"="+recoveryKey.Reveal())
-		output, err := command.CombinedOutput()
-		if finished = err == nil; !finished && !bytes.Contains(output, []byte(stoppingMessage)) {
-			t.Fatalf("step %d: %v\n%s", step, err, output)
-		}
+		finished = a.runUntilStep(step)
 		next := &testApp{must(app.Start(a.data(), a.now)), a.clock, t, a.folder}
 		repaired := next.expectOldOrNew(damaged)
 		if finished && !repaired {
@@ -328,7 +345,7 @@ func TestFailedRepairLeavesTheJournalAsItWas(t *testing.T) {
 func TestCopyStaysIfItIsUnknownWhetherTheRepairWasSaved(t *testing.T) {
 	a, damaged := appWithDamage(t, "a broken database")
 	h, away, isWritten := a.unlock(), filepath.Join(t.TempDir(), "journal.db"), false
-	atRepairStep(t, func() {
+	atStep(t, func() {
 		_, err := os.Stat(a.database() + ".tmp")
 		if err == nil {
 			isWritten = true

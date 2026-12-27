@@ -17,7 +17,7 @@ import (
 // OlderCopies counts what DeleteOlderCopies would delete.
 type OlderCopies struct {
 	Backups  int
-	SetAside int // copies of this journal
+	SetAside int // copies of this journal, including one that could not be deleted completely
 	// Unidentified journals were set aside too, but are too damaged or too new to tell whose copies they are. They are kept.
 	Unidentified int
 }
@@ -35,6 +35,9 @@ func (h *Handle) OlderCopies(ctx context.Context) (found OlderCopies, err error)
 	err = h.Use(ctx, func(context.Context, *journal.Journal) error {
 		aside, unidentified, err := h.app.copiesAside(h.id)
 		found = OlderCopies{len(backups), len(aside), unidentified}
+		if isFolder(filepath.Join(h.app.folder, deletingFolder)) {
+			found.SetAside++
+		}
 		return err
 	})
 	return found, err
@@ -89,7 +92,7 @@ func (a *App) deleteCopiesAside(ctx context.Context, id securestore.ID) (deleted
 	if ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
-	deleting := filepath.Join(a.folder, "deleting")
+	deleting := filepath.Join(a.folder, deletingFolder)
 	err = os.RemoveAll(deleting)
 	for _, unfinished := range []string{repairingFolder, restoringFolder} {
 		err = errors.Join(err, os.RemoveAll(filepath.Join(a.folder, unfinished)))

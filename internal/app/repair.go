@@ -61,10 +61,11 @@ func (a *App) repair(ctx context.Context, j *journal.Journal) error {
 	return err
 }
 
-// These folders hold a journal until it is complete.
+// These folders hold a journal until it is complete, or until it is deleted.
 const (
 	repairingFolder = "repairing"
 	restoringFolder = "restoring"
+	deletingFolder  = "deleting"
 )
 
 // temporaryFolder makes an empty folder in the data folder. The caller must always call remove.

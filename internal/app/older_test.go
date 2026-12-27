@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -127,7 +128,7 @@ func TestDeletedTextIsInNoBackupOrCopyOfTheJournal(t *testing.T) {
 		t.Fatalf("before, the text is in %v and %v, and %q belong to the other journal", before, onDrive, others)
 	}
 	files := a.allFiles()
-	if found, err := h.OlderCopies(t.Context()); err != nil || found != (app.OlderCopies{Backups: 3, SetAside: 1, Unidentified: 1}) {
+	if found, err := h.OlderCopies(t.Context()); err != nil || found != (app.OlderCopies{Backups: 3, SetAside: 2, Unidentified: 1}) {
 		t.Errorf("found %+v, %v", found, err)
 	}
 
@@ -275,6 +276,19 @@ func TestCopyThatIsLeftIsReported(t *testing.T) {
 		"because it cannot be moved": {func(*testApp) func() {
 			return app.ReplaceMoveFolder(func(string, string) error { return disk.ErrInUse })
 		}, disk.ErrInUse},
+		"because it cannot be deleted after it was moved": {func(a *testApp) func() {
+			moved := ""
+			restore := app.ReplaceMoveFolder(func(from, to string) error {
+				moved = to
+				err := disk.MoveFolder(from, to)
+				disktest.SetRights(a.t, to, disktest.ReadingOnly)
+				return err
+			})
+			return func() {
+				restore()
+				disktest.SetRights(a.t, moved, disktest.AllRights)
+			}
+		}, fs.ErrPermission},
 		"because it cannot be read": {func(a *testApp) func() {
 			database := filepath.Join(a.aside(must(a.JournalsAside())[0]), "journal.db")
 			disktest.SetRights(a.t, database, disktest.NoRights)
@@ -301,5 +315,41 @@ func TestCopyThatIsLeftIsReported(t *testing.T) {
 			}
 			a.Lock(app.ReasonLock)
 		})
+	}
+}
+
+func TestCopyWhoseDeletionWasStoppedIsGoneAfterTheNextStart(t *testing.T) {
+	if h, second := unlockAndStopAtStep(t); second {
+		if err := h.DeleteOlderCopies(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if testing.Short() {
+		t.Skip("starts a process for each step")
+	}
+	for step, finished := 1, false; !finished; step++ {
+		a := appWithJournal(t)
+		a.change(-time.Hour) // the second process uses the real time, and the backup must not be from after that
+		h, err := a.Restore(t.Context(), a.backUp(), recoveryKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.deleteEntries(h)
+		a.Lock(app.ReasonLock)
+		finished = a.runUntilStep(step)
+
+		a.change(2 * time.Hour)
+		next := &testApp{must(app.Start(a.data(), a.now)), a.clock, t, a.folder}
+		if left := next.allFiles()["deleting"]; left != "" {
+			t.Errorf("step %d: the copy that was being deleted is still there", step)
+		}
+		if err := next.unlock().DeleteOlderCopies(t.Context()); err != nil {
+			t.Error(err)
+		}
+		next.Lock(app.ReasonLock)
+		if left, _ := databasesIn(t, a.data()); len(left) != 2 || slices.Contains(slices.Collect(maps.Values(left)), true) {
+			t.Errorf("step %d: in the end, the deleted text is in %v", step, left)
+		}
 	}
 }

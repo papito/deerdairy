@@ -49,14 +49,14 @@ type App struct {
 // Now returns the time on the wall clock.
 func (a *App) Now() time.Time { return a.now() }
 
-// Start reads the settings, takes a port, and removes what a stopped repair or restore has left. The folder must be claimed. now returns the time on the wall clock.
+// Start reads the settings, takes a port, and removes what a stopped repair, restore or deletion has left. The folder must be claimed. now returns the time on the wall clock.
 func Start(folder string, now func() time.Time) (*App, error) {
 	file := settings.Open(folder)
 	listener, err := listen(file)
 	if err != nil {
 		return nil, err
 	}
-	for _, unfinished := range []string{repairingFolder, restoringFolder} {
+	for _, unfinished := range []string{repairingFolder, restoringFolder, deletingFolder} {
 		_ = os.RemoveAll(filepath.Join(folder, unfinished))
 	}
 	a := &App{folder: folder, settings: file, listener: listener, now: now, quitting: make(chan struct{})}
