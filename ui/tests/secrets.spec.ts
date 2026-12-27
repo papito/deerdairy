@@ -358,7 +358,9 @@ for (const [name, path, button, notice, fill] of [
 			await lockElsewhere(page);
 			await route.abort();
 		});
+		const lost = page.waitForEvent("requestfailed", (request) => request.url().endsWith(path));
 		await click(page, button());
+		await lost; // during a slow backup, the page can find out about locking before this
 		await expect(status(page, notice())).toBeVisible();
 		await expectLocked(page);
 	});
