@@ -36,7 +36,7 @@ CREATE VIRTUAL TABLE basic_forms_in_order USING fts5vocab(basic_forms, instance)
 var indexPause = 10 * time.Second
 
 func newIndex() (*index, error) {
-	// Without temp_store, SQLite can write parts of a large index to temporary files.
+	// Without temp_store, SQLite writes large sorts to temporary files, even for a database in memory.
 	db, err := sql.Open("sqlite", "file::memory:?_pragma=temp_store(MEMORY)")
 	if err != nil {
 		return nil, err

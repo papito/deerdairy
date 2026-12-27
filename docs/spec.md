@@ -214,15 +214,16 @@ At unlock, every record is decrypted and checked, and the app keeps what the cal
 
 ### Size and speed
 
-The app is designed for 50,000 entries averaging 300 words, with no hard limit. A trial on an Apple M5 Pro with that many entries and 10,000 past versions gave:
+The app is designed for 50,000 entries averaging 300 words, with no hard limit. Measured on an Apple M5 Pro with that many entries, 10,000 past versions, and 2,000 images with their thumbnails:
 
 | Step | Measured | Limit in tests |
 |---|---|---|
-| Read, decrypt and check every record | 0.18 s | 3 s |
-| Save an entry | 13 ms | 100 ms |
-| Search | under 60 ms | 200 ms |
-| Build the search index in the background | 4.3 s, 67 MB | – |
-| Re-encrypt every record | 2.5 s | – |
+| Read, decrypt and check every record, and confirm that every attachment exists | 0.7 s | 3 s |
+| Save an entry | 12 ms | 100 ms |
+| Search | 1 to 40 ms | 200 ms |
+| Build the search index in the background | 7.3 s, 84 MB | – |
+| Back up, with every attachment already copied | 0.5 s | – |
+| Re-encrypt every record, without attachments | 2.0 s | – |
 
 Saving mostly waits for the disk. If the disk is slow, the speed test lets a save take up to ten times the average time of flushing a new file, even if that is more than 100 ms.
 

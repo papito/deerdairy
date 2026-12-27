@@ -49,10 +49,19 @@ func soughtIn(text string) (found []sought) {
 			found = append(found, newSought(piece, words, isQuoted, isQuoted && isClosed))
 		}
 	}
-	for i := range max(len(found)-1, 0) {
-		found[i].isBeginning = found[i].endsPaired()
+	last := max(len(found)-1, 0)
+	var different []sought
+	for _, s := range found[:last] {
+		s.isBeginning = s.endsPaired()
+		if !slices.ContainsFunc(different, s.equals) {
+			different = append(different, s)
+		}
 	}
-	return found
+	return append(different, found[last:]...)
+}
+
+func (s sought) equals(other sought) bool {
+	return s.inAnyForm == other.inAnyForm && slices.Equal(s.words, other.words)
 }
 
 func cutQuote(text string) (before, after string, found bool) {

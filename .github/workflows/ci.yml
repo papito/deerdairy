@@ -36,7 +36,7 @@ jobs:
 
       # Runs alone, because other tests would slow it down.
       - name: Check the speed with a full-size journal
-        run: go test -count=1 -v ./internal/speed
+        run: go test -count=1 -v -timeout 20m ./internal/speed
 
       - name: Test with the race detector
         if: runner.os == 'Linux'

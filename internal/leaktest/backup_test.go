@@ -37,7 +37,7 @@ func useBackups(t *testing.T, folder string) {
 			t.Fatal(err)
 		}
 	}
-	paths := securestore.Paths{Database: filepath.Join(folder, "backed-up", "journal.db"), Attachments: filepath.Join(folder, "backed-up", "attachments")}
+	paths := pathsIn(folder, "backed-up")
 	chosen, err := journal.ChoosePassphrase("the quiet " + recognizable)
 	must(err)
 	key, err := securestore.ParseRecoveryKey(firstRecoveryKey)
@@ -70,7 +70,7 @@ func useBackups(t *testing.T, folder string) {
 	backupStep, storeStep = search, search
 	must(backup.CheckCopies(ctx, j, filepath.Join(folder, "backups"), securestore.ID{}, func(securestore.ID, bool) {}))
 	backupStep, storeStep = func() {}, func() {}
-	restored := securestore.Paths{Database: filepath.Join(folder, "restored", "journal.db"), Attachments: filepath.Join(folder, "restored", "attachments")}
+	restored := pathsIn(folder, "restored")
 	must(os.Mkdir(filepath.Dir(restored.Database), 0o700), backup.Restore(ctx, made, key, restored, false), os.RemoveAll(restored.Attachments))
 	damaged, err := journal.Open(ctx, restored, key, now)
 	must(err)
@@ -79,7 +79,7 @@ func useBackups(t *testing.T, folder string) {
 		t.Errorf("the damage is %+v", damage)
 	}
 	must(damaged.Close())
-	_, err = backup.Make(ctx, j, filepath.Join(folder, "unplugged", "backups"), now)
+	_, err = backup.Make(ctx, j, filepath.Join(folder, "unplugged "+recognizable, "backups"), now)
 	if err == nil {
 		t.Error("made a backup in a folder that is missing")
 	}

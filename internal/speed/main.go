@@ -1,5 +1,5 @@
-// Command speed measures how fast this computer opens, changes and exports a full-size journal. To build it for another
-// computer, set GOOS and GOARCH:
+// Command speed measures how fast this computer opens, changes, searches, backs up and exports a full-size journal. To build it for
+// another computer, set GOOS and GOARCH:
 //
 //	GOOS=windows GOARCH=amd64 go build -o speed.exe ./internal/speed
 package main
@@ -34,6 +34,7 @@ const (
 	checkLimit    = 3 * time.Second
 	saveLimit     = 100 * time.Millisecond
 	questionLimit = 50 * time.Millisecond
+	searchLimit   = 200 * time.Millisecond
 
 	// SQLite flushes its rollback journal twice, the database once and, except on Windows, the folder twice.
 	flushesPerSave = 5
@@ -77,6 +78,7 @@ type speed struct {
 	// stopExport is the time from stopping an export halfway until its files are gone.
 	stopExport time.Duration
 	inDays     []inDays
+	inUse      inUse
 }
 
 type timing struct{ median, average, slowest time.Duration }
@@ -106,6 +108,10 @@ several runs.
 			report += fmt.Sprintf("  %-40s %v\n", c.name, round(c.median))
 		}
 	}
+	report += fmt.Sprintf("With %d images and their thumbnails (limits: %v to open, %v to save, %v for a search)\n", images, checkLimit, saveLimit, searchLimit)
+	for _, step := range slices.Concat(s.inUse.steps, s.inUse.saves, s.inUse.searches) {
+		report += fmt.Sprintf("  %-62s %v, slowest %v\n", step.name, round(step.median), round(step.slowest))
+	}
 	return report
 }
 
@@ -120,50 +126,57 @@ func measure(ctx context.Context, folder string) (found speed, err error) {
 		}
 		found.inDays = append(found.inDays, answers)
 	}
-	return found, nil
+	found.inUse, err = measureInUse(ctx, filepath.Join(folder, "in use"))
+	return found, err
 }
 
 func pathsIn(folder string) securestore.Paths {
 	return securestore.Paths{Database: filepath.Join(folder, "journal.db"), Attachments: filepath.Join(folder, "attachments")}
 }
 
-func measureStorage(ctx context.Context, folder string) (found speed, err error) {
-	paths := pathsIn(folder)
+func create(ctx context.Context, paths securestore.Paths) (*securestore.Store, securestore.Passphrase, securestore.RecoveryKey, error) {
+	recoveryKey := securestore.NewRecoveryKey()
 	passphrase, err := securestore.NewPassphrase("a passphrase for measuring")
 	if err != nil {
-		return found, err
+		return nil, passphrase, recoveryKey, err
 	}
-	recoveryKey := securestore.NewRecoveryKey()
 	store, err := securestore.Create(ctx, paths, passphrase, &recoveryKey, journal.ContentVersion, time.Now())
+	return store, passphrase, recoveryKey, err
+}
+
+func openAndClose(ctx context.Context, paths securestore.Paths, secret securestore.Secret) func() error {
+	return func() error {
+		opened, err := journal.Open(ctx, paths, secret, time.Now())
+		if err != nil {
+			return err
+		}
+		return opened.Close()
+	}
+}
+
+func measureStorage(ctx context.Context, folder string) (found speed, err error) {
+	paths := pathsIn(folder)
+	store, passphrase, recoveryKey, err := create(ctx, paths)
 	if err != nil {
 		return found, err
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
-	open := func(secret securestore.Secret) func() error {
-		return func() error {
-			opened, err := journal.Open(ctx, paths, secret, time.Now())
-			if err != nil {
-				return err
-			}
-			return opened.Close()
-		}
-	}
 
 	// The journal is still empty, so nearly all of the time goes into making the key.
-	if err := repeat(3, task{&found.passphraseKey, open(passphrase)}); err != nil {
+	if err := repeat(3, task{&found.passphraseKey, openAndClose(ctx, paths, passphrase)}); err != nil {
 		return found, err
 	}
-	ids, err := fill(ctx, store, shapes[0])
+	ids, err := fill(ctx, store, shapes[0], nil)
 	if err != nil {
 		return found, err
 	}
 	// The recovery key avoids the slow step of turning a passphrase into a key.
-	if err := repeat(5, task{&found.check, open(recoveryKey)}); err != nil {
+	if err := repeat(5, task{&found.check, openAndClose(ctx, paths, recoveryKey)}); err != nil {
 		return found, err
 	}
 	save := func() error {
 		return store.Update(ctx, time.Now(), func(tx *securestore.Tx) error {
-			return tx.Put(ids[rand.IntN(entries)], "2026-12-24", shapes[0].entry(nil))
+			return tx.Put(ids[rand.IntN(entries)], "2026-12-24", shapes[0].entry(nil, nil))
 		})
 	}
 	if err := repeat(100, task{&found.save, save}, task{&found.flush, func() error { return flushNewFile(folder) }}); err != nil {
@@ -248,6 +261,20 @@ func repeat(times int, tasks ...task) error {
 	return nil
 }
 
+type named struct {
+	name string
+	timing
+}
+
+type measurements []named
+
+func (m *measurements) add(name string, times int, run func() error) error {
+	var taken timing
+	err := repeat(times, task{&taken, run})
+	*m = append(*m, named{name, taken})
+	return err
+}
+
 // shape says how the entries of a journal are spread. All of them have the first tag.
 type shape struct {
 	name      string
@@ -263,7 +290,7 @@ var shapes = []shape{
 }
 
 // fill returns the identifiers of the entries.
-func fill(ctx context.Context, store *securestore.Store, shape shape) (ids []securestore.ID, err error) {
+func fill(ctx context.Context, store *securestore.Store, shape shape, attachments []securestore.ID) (ids []securestore.ID, err error) {
 	tagIDs := make([]securestore.ID, tags)
 	err = store.Update(ctx, time.Now(), func(tx *securestore.Tx) error {
 		for i := range tagIDs {
@@ -272,14 +299,15 @@ func fill(ctx context.Context, store *securestore.Store, shape shape) (ids []sec
 				return err
 			}
 		}
-		for range entries {
+		attached := func(i int) []securestore.ID { return attachments[min(i, len(attachments)):min(i+1, len(attachments))] }
+		for i := range entries {
 			ids = append(ids, securestore.NewID())
-			if err := tx.Put(ids[len(ids)-1], "2026-12-24", shape.entry(tagIDs)); err != nil {
+			if err := tx.Put(ids[i], "2026-12-24", shape.entry(tagIDs, attached(i))); err != nil {
 				return err
 			}
 		}
 		for i := range pastVersions {
-			content := fmt.Appendf(nil, `{"kind":"past version","entry":"%s","kept":%q,%s}`, ids[i], time.Now().Format(time.RFC3339), shape.written(tagIDs))
+			content := fmt.Appendf(nil, `{"kind":"past version","entry":"%s","kept":%q,%s}`, ids[i], time.Now().Format(time.RFC3339), shape.written(tagIDs, attached(i)))
 			if err := tx.Put(securestore.NewID(), "past version", content); err != nil {
 				return err
 			}
@@ -289,19 +317,22 @@ func fill(ctx context.Context, store *securestore.Store, shape shape) (ids []sec
 	return ids, err
 }
 
-func (s shape) entry(tagIDs []securestore.ID) []byte {
+func (s shape) entry(tagIDs, attachments []securestore.ID) []byte {
 	day := lastDay.AddDate(0, 0, -rand.IntN(s.days))
 	created := day.Add(time.Duration(rand.IntN(24*60*60)) * time.Second)
-	return fmt.Appendf(nil, `{"kind":"entry","date":%q,"created":%q,%s}`, day.Format(time.DateOnly), created.Format(time.RFC3339), s.written(tagIDs))
+	return fmt.Appendf(nil, `{"kind":"entry","date":%q,"created":%q,%s}`, day.Format(time.DateOnly), created.Format(time.RFC3339), s.written(tagIDs, attachments))
 }
 
-func (s shape) written(tagIDs []securestore.ID) []byte {
-	words := strings.Fields("a quiet day at the lake with three herons and rain on the roof while we drink tea and wait for friends from the city")
-	content := []byte(`"text":"`)
+func (s shape) text() string {
+	var text strings.Builder
 	for range s.wordsEach/3 + rand.IntN(s.wordsEach*4/3+1) {
-		content = append(content, words[rand.IntN(len(words))]...)
-		content = append(content, ' ')
+		text.WriteString(nextWord())
+		text.WriteByte(' ')
 	}
+	return text.String()
+}
+
+func (s shape) written(tagIDs, attachments []securestore.ID) []byte {
 	var chosen []securestore.ID
 	if tagIDs != nil {
 		chosen = append(chosen, tagIDs[0])
@@ -311,9 +342,9 @@ func (s shape) written(tagIDs []securestore.ID) []byte {
 			}
 		}
 	}
-	list, err := json.Marshal(chosen)
+	lists, err := json.Marshal(map[string][]securestore.ID{"tags": chosen, "attachments": attachments})
 	if err != nil {
 		panic(err)
 	}
-	return fmt.Appendf(content, `","dialect":"commonmark-0.31.2+strikethrough+tasklist","tags":%s,"attachments":[],"edited":"2026-12-24T21:15:00-05:00"`, list)
+	return fmt.Appendf(nil, `"text":%q,"dialect":"commonmark-0.31.2+strikethrough+tasklist","edited":"2026-12-24T21:15:00-05:00",%s`, s.text(), lists[1:len(lists)-1])
 }

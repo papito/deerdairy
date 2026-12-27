@@ -1,10 +1,12 @@
 package leaktest
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
+	"math/rand/v2"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,26 @@ import (
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
+func search(t *testing.T, j *journal.Journal) {
+	t.Helper()
+	<-j.Indexed()
+	for _, text := range []string{recognizable, "the " + recognizable[:5], `"the ` + recognizable + `"`, `"` + recognizable + ` the`, recognizable + ".jpg", "not the " + recognizable, `"*` + recognizable + "^ OR"} {
+		within := journal.Range{From: "2026-12-25", Text: securestore.Hide(text)}
+		found, err := j.List(t.Context(), within, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slog.Info("searched", "range", within, "found", found)
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	_, err := j.List(stopped, journal.Range{Text: securestore.Hide(recognizable)}, nil)
+	if err == nil {
+		t.Error("a search that was given up has a result")
+	}
+	slog.Info("failed", "error", err)
+}
+
 func useJournal(t *testing.T, folder string) {
 	must := func(errs ...error) {
 		t.Helper()
@@ -20,7 +42,7 @@ func useJournal(t *testing.T, folder string) {
 			t.Fatal(err)
 		}
 	}
-	paths := securestore.Paths{Database: filepath.Join(folder, "entries", "journal.db"), Attachments: filepath.Join(folder, "entries", "attachments")}
+	paths := pathsIn(folder, "entries")
 	chosen, err := journal.ChoosePassphrase("the quiet " + recognizable)
 	must(err)
 	key, err := securestore.ParseRecoveryKey(firstRecoveryKey)
@@ -28,6 +50,11 @@ func useJournal(t *testing.T, folder string) {
 	ctx, now := t.Context(), time.Now()
 	j, err := journal.Create(ctx, paths, chosen, &key, now)
 	must(err)
+	_, err = j.List(ctx, journal.Range{Text: securestore.Hide(recognizable)}, nil)
+	if !errors.Is(err, journal.ErrNotSearchable) {
+		t.Errorf("a search without an index ended with: %v", err)
+	}
+	slog.Info("failed", "error", err)
 	indexStopped := make(chan error, 1)
 	go func(j *journal.Journal) { indexStopped <- j.KeepIndex(ctx) }(j)
 
@@ -50,16 +77,15 @@ func useJournal(t *testing.T, folder string) {
 	}
 	read := func(entry securestore.ID) []journal.PastVersion {
 		t.Helper()
+		search(t, j)
 		found, entryErr := j.Entry(entry)
 		day, dayErr := j.Day("2026-12-25", nil)
-		within := journal.Range{From: "2026-12-25", Text: securestore.Hide("the " + recognizable)}
-		list, listErr := j.List(ctx, within, nil)
 		days, daysErr := j.Days("2026-12-25", "2026-12-25")
 		deleted, deletedErr := j.RecentlyDeleted(nil)
 		versions, versionsErr := j.PastVersions(entry)
 		tags, tagsErr := j.Tags()
-		must(entryErr, dayErr, listErr, daysErr, deletedErr, versionsErr, tagsErr)
-		slog.Info("read", "journal", j, "entry", found, "day", day, "range", within, "list", list, "days", days, "deleted", deleted, "past versions", versions, "tags", tags)
+		must(entryErr, dayErr, daysErr, deletedErr, versionsErr, tagsErr)
+		slog.Info("read", "journal", j, "entry", found, "day", day, "days", days, "deleted", deleted, "past versions", versions, "tags", tags)
 		if len(versions.Reveal()) > 0 {
 			version, err := j.PastVersion(versions.Reveal()[0].ID)
 			must(err)
@@ -143,7 +169,69 @@ func useJournal(t *testing.T, folder string) {
 	}
 	j, err = journal.Open(ctx, paths, key, now.Add(journal.KeepFor)) // cleans up
 	must(err)
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if err := j.RemoveUnusedAttachments(stopped); !errors.Is(err, context.Canceled) {
+		t.Errorf("removing unused attachments was stopped, but ended with: %v", err)
+	}
 	must(j.RemoveUnusedAttachments(ctx))
 	awaitSearch(t, folder)
 	must(j.Close())
+}
+
+func TestFullSizeIndexIsNeverWrittenToAFile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a large index")
+	}
+	watch(t, useLargeIndex, func(found, _ map[string]bool) {
+		for place := range found {
+			t.Errorf("readable: %s", place)
+		}
+	})
+}
+
+func useLargeIndex(t *testing.T, folder string) {
+	// SQLite uses temporary files only for something large. This is more text than in 50,000 entries of the usual length.
+	const entries, wordsEach = 70, 300_000
+	chosen, err := journal.ChoosePassphrase("the quiet " + recognizable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := journal.Create(t.Context(), pathsIn(folder, "entries"), chosen, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func() {
+		var text strings.Builder
+		for range wordsEach {
+			fmt.Fprintf(&text, "%s%x ", []string{recognizable, "", "", ""}[rand.IntN(4)], rand.IntN(300)*rand.IntN(300))
+		}
+		written := text.String()
+		if _, err := j.Save(t.Context(), journal.Save{Entry: securestore.NewID(), Session: securestore.NewID(), Number: 1, Text: securestore.Hide(&written), Date: "2026-12-25"}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range entries {
+		save()
+	}
+	indexing, stop := context.WithCancel(t.Context())
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		for ; indexing.Err() == nil; time.Sleep(time.Millisecond) {
+			if found := temporaryFiles(); len(found) > 0 {
+				t.Errorf("there are %d temporary files, one with %d bytes", len(found), len(found[0]))
+				return
+			}
+		}
+	}()
+	go func() { _ = j.KeepIndex(indexing) }()
+	search(t, j)
+	save()
+	search(t, j)
+	stop()
+	<-watched
+	if err := j.Close(); err != nil {
+		t.Error(err)
+	}
 }

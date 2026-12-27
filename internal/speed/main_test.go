@@ -26,8 +26,23 @@ func TestFullSizeJournalStaysWithinTheSpeedLimits(t *testing.T) {
 	}
 	// A save mostly waits for the disk. On a shared computer, the disk can stop for a moment after every few flushes, so
 	// only their average shows how slow it is.
-	if limit := max(saveLimit, 2*flushesPerSave*found.flush.average); found.save.median > limit {
-		t.Errorf("saving an entry took longer than %v", limit)
+	limit := max(saveLimit, 2*flushesPerSave*found.flush.average)
+	for _, save := range append(measurements{{"save an entry directly in the storage", found.save}}, found.inUse.saves...) {
+		if save.median > limit {
+			t.Errorf("%q took longer than %v", save.name, limit)
+		}
+	}
+	// If saves waited for the search index, only the first one would be slow, and the median would not show it.
+	if saves := found.inUse.saves[len(found.inUse.saves)-1]; saves.slowest > found.inUse.buildIndex.median/2 {
+		t.Error("a save waited until the search index was built")
+	}
+	if found.inUse.open.median > checkLimit {
+		t.Error("opening a journal with attachments took longer than the limit")
+	}
+	for _, search := range found.inUse.searches {
+		if search.median > searchLimit {
+			t.Errorf("searching for %s took longer than %v", search.name, searchLimit)
+		}
 	}
 	for _, found := range found.inDays {
 		for _, q := range found.questions {
