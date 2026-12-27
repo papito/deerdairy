@@ -717,6 +717,25 @@ func TestLockingTakesNoLongerThanNeeded(t *testing.T) {
 	}
 }
 
+func TestWorkIsStoppedWhenTheJournalIsLocked(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1)) // the work then goes on before any goroutine that locking starts without waiting for it
+	inBubble(t, func(t *testing.T, a *testApp) {
+		h, locked, result := a.unlock(), make(chan struct{}), make(chan error, 1)
+		go func() {
+			result <- h.Use(t.Context(), func(ctx context.Context, _ *journal.Journal) error {
+				<-locked
+				return ctx.Err()
+			})
+		}()
+		synctest.Wait()
+		a.Lock(app.ReasonLock)
+		close(locked)
+		if err := <-result; !errors.Is(err, app.ErrLocked) {
+			t.Errorf("after locking, the work returned %v", err)
+		}
+	})
+}
+
 func TestStoppableJobLearnsAtOnceThatLockingBegins(t *testing.T) {
 	inBubble(t, func(t *testing.T, a *testApp) {
 		const removal = 800 * time.Millisecond // how long the job takes to remove what it has made

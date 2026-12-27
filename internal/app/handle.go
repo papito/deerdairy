@@ -69,10 +69,10 @@ func (h *Handle) Use(ctx context.Context, use func(context.Context, *journal.Jou
 		return err
 	}
 	defer h.end()
-	ctx, stop := context.WithCancelCause(ctx)
+	using, stop := context.WithCancelCause(h.stopped)
 	defer stop(nil)
-	defer context.AfterFunc(h.stopped, func() { stop(ErrLocked) })()
-	err := use(ctx, h.journal)
+	defer context.AfterFunc(ctx, func() { stop(context.Cause(ctx)) })()
+	err := use(using, h.journal)
 	if err != nil && h.stopped.Err() != nil {
 		return fmt.Errorf("%w: %w", ErrLocked, err)
 	}
