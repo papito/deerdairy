@@ -248,6 +248,14 @@ export function ask(page: Page, path: string, body: object = {}): Promise<any> {
 	}, [path, body] as const);
 }
 
+/** The first backup slows down the disk, and until it has finished, there are no older backups. */
+export const awaitBackup = (page: Page) =>
+	expect.poll(() => page.evaluate(async () => {
+		const response = await fetch("/api/backups", { headers: { Authorization: `Bearer ${sessionStorage.getItem("journal")}` } });
+		const { last, running } = await response.json();
+		return !!last && !running;
+	})).toBe(true);
+
 /** Puts a file into the journal without the page. Returns its identifier. */
 export async function addAttachment(page: Page, name: string, content: string | Buffer, type = ""): Promise<string> {
 	const { id } = await page.evaluate(async ({ name, content, type }) => {

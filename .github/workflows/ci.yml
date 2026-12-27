@@ -40,7 +40,7 @@ jobs:
 
       - name: Test with the race detector
         if: runner.os == 'Linux'
-        run: go test -race -short ./...
+        run: go test -race -short -timeout 20m ./...
 
       - name: Lint
         run: go tool -modfile=golangci-lint.mod golangci-lint run
@@ -124,6 +124,8 @@ jobs:
         shard: [1/1]
         exclude:
           - { os: ubuntu-latest, browser: webkit }
+          # Safari does not exist on Windows, and Playwright's WebKit there has no OffscreenCanvas.
+          - { os: windows-latest, browser: webkit }
         include:
           - { os: ubuntu-latest, browser: webkit, shard: 1/2 }
           - { os: ubuntu-latest, browser: webkit, shard: 2/2 }

@@ -480,7 +480,7 @@ Most tests are integration tests on a real journal in a temporary folder. All of
 - **Recovery works:** the recovery key opens the journal after a passphrase change, old secrets do not open the current journal, and nothing encrypted with old keys is left in it.
 - **Backups can be restored,** including on another operating system.
 - **The server refuses strangers:** wrong `Host`, other sites and ports, no session, used and expired tokens, a locked journal.
-- **The UI works** in Chromium, Firefox and WebKit under the real security policy, including pasted HTML with remote images and scripts. Accessibility checks and a test language for untranslated text run too.
+- **The UI works** in Chromium, Firefox and, except on Windows, WebKit under the real security policy, including pasted HTML with remote images and scripts. Accessibility checks and a test language for untranslated text run too.
 
 **On every release**
 

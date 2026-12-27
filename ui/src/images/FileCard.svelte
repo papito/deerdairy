@@ -52,9 +52,6 @@
 		gap: 0 calc(var(--unit) * 3);
 		align-items: baseline;
 		min-width: 0;
-	}
-
-	bdi {
 		overflow-wrap: anywhere;
 	}
 

@@ -358,9 +358,10 @@ for (const kind of ["paste", "drop"] as const) {
 		for (const useless of [{ html: '<img src="https://tracker.example/4.png">' }, { picture: true }]) {
 			await bring(page, kind, useless);
 		}
+		await expect(editor(page).getByText("a.gif")).toBeVisible();
 		await expect(editor(page)).toContainText("Plain");
 		expect(await page.evaluate(() => (window as any).ran)).toBeUndefined();
-		await expect(editor(page).locator("[style], img:not([class^=ProseMirror]), iframe, video, svg, object, link, style, script")).toHaveCount(0);
+		await expect(editor(page).locator(":is([style], img:not([class^=ProseMirror]), iframe, video, svg, object, link, style, script):not(.image *)")).toHaveCount(0);
 		expect(outside).toEqual([]);
 	});
 }

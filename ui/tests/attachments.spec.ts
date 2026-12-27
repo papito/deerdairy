@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, ask, attached, bring, checkScreen, click, createJournal, editor, entries, expect, expectLocked, expectOpen, expectSaved, goBack, hold, lock, looks, openEntry, showAll, startEntry,
+	addEntry, alert, ask, attached, awaitBackup, bring, checkScreen, click, createJournal, editor, entries, expect, expectLocked, expectOpen, expectSaved, goBack, hold, lock, looks, openEntry, showAll, startEntry,
 	storedTexts, tabTo, test, unlock,
 } from "./app.ts";
 
@@ -147,6 +147,7 @@ for (const [name, { leave, isOver, asks }] of Object.entries(exits)) {
 		const other = await openTab();
 		await unlock(other);
 		await expectOpen(other);
+		await awaitBackup(other);
 		const reopen = async () => {
 			if (await other.getByLabel(m.passphrase(), { exact: true }).isVisible()) await unlock(other);
 			await expectOpen(other);
