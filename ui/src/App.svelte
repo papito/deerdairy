@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { flushSync } from "svelte";
 	import { on } from "svelte/events";
 	import { m } from "./paraglide/messages.js";
 	import Gone from "./screens/Gone.svelte";
@@ -39,6 +40,7 @@
 
 	function closeOlderCopies() {
 		server.asksAboutOlderCopies = false;
+		flushSync(); // WebKit can leave the focus in a closed dialog until the dialog is removed
 		// What had the focus before can be deleted by now.
 		if (document.activeElement === document.body) document.querySelector("h1")?.focus({ preventScroll: true });
 	}
