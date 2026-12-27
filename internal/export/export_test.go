@@ -280,7 +280,7 @@ func TestExportThatStopsOrFailsLeavesNothing(t *testing.T) {
 	}{
 		"stopped halfway": {func(_ *desk, stop context.CancelCauseFunc) { stop(stopped) }, stopped},
 		"a file that cannot be written": {func(d *desk, _ context.CancelCauseFunc) {
-			d.must(os.Mkdir(filepath.Join(d.folder, d.files(d.folder)[0], "2026", "2026-12-25.md"), 0o700))
+			d.must(os.WriteFile(filepath.Join(d.folder, d.files(d.folder)[0], "2026", "2026-12-25.md"), nil, 0o600))
 		}, fs.ErrExist},
 		"a journal that is closed first": {func(d *desk, _ context.CancelCauseFunc) { d.must(d.Close()) }, securestore.ErrClosed},
 	} {
