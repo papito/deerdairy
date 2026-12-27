@@ -103,11 +103,11 @@ func (h *Handle) useBackupFolder(ctx context.Context, use func(root string) erro
 }
 
 func (a *App) changedSinceBackup(j *journal.Journal, limit time.Duration) bool {
-	last, now := j.LastBackup(), a.now()
+	last, now, changed := j.LastBackup(), a.now(), j.LastChange()
 	if last.After(now) { // the clock was wrong then
 		last = time.Time{}
 	}
-	return j.LastChange().After(last) && now.Sub(last) > limit
+	return (changed.IsZero() || changed.After(last)) && now.Sub(last) > limit
 }
 
 func (h *Handle) backUpIfDue() {

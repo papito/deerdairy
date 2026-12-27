@@ -197,6 +197,35 @@ func TestBackupsGoOnAfterTheClockWasWrong(t *testing.T) {
 	})
 }
 
+func TestBackupsGoOnAfterARepair(t *testing.T) {
+	for name := range damages {
+		for day, isOverdue := range map[string]bool{"2026-12-26": false, "2027-01-01": true} { // the last backup is from 2026-12-24
+			t.Run(name+", on "+day, func(t *testing.T) {
+				inBubble(t, func(t *testing.T, a *testApp) {
+					drive := filepath.Join(t.TempDir(), "drive")
+					if err := errors.Join(os.Mkdir(drive, 0o700), a.SetBackupFolder(drive), os.Remove(drive)); err != nil {
+						t.Fatal(err)
+					}
+					a.damage(name)
+					if err := a.unlock().Repair(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					a.Lock(app.ReasonLock)
+
+					a.at(day)
+					root := filepath.Join(drive, "Deer Dairy backups")
+					a.expectBackups(a.unlock(), root, 0, isOverdue)
+					a.Lock(app.ReasonLock)
+					if err := os.Mkdir(drive, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					a.expectBackups(a.unlock(), root, 1, false)
+				})
+			})
+		}
+	}
+}
+
 func TestUnpluggedDriveBlocksNothingAndLeadsToAWarning(t *testing.T) {
 	inBubble(t, func(t *testing.T, a *testApp) {
 		drive := filepath.Join(t.TempDir(), "drive")
