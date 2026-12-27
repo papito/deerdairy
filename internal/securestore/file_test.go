@@ -372,7 +372,7 @@ func TestLargeFileIsNotHeldInMemory(t *testing.T) {
 	var finished atomic.Bool
 	go func() {
 		defer finished.Store(true)
-		if err := store.CheckFiles(t.Context(), ID{}, func(_ ID, damage *Damage) {
+		if err := store.CheckFiles(t.Context(), ID{}, FullSpeed, func(_ ID, damage *Damage) {
 			if damage != nil {
 				t.Errorf("found damage: %s", damage.Problem)
 			}
@@ -566,7 +566,7 @@ func TestSeveralGoroutinesCanUseFiles(t *testing.T) {
 			if err := store.RemoveUnusedFiles(t.Context()); err != nil {
 				t.Error(err)
 			}
-			if err := store.CheckFiles(t.Context(), ID{}, func(_ ID, damage *Damage) {
+			if err := store.CheckFiles(t.Context(), ID{}, FullSpeed, func(_ ID, damage *Damage) {
 				if damage != nil {
 					t.Errorf("found damage: %s", damage.Problem)
 				}

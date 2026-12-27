@@ -176,12 +176,14 @@ func logNumbers(folder string) (numbers []int, err error) {
 var constant = []error{
 	ErrJournalOpen, ErrLocked, ErrQuitting, ErrRunning, errCrashed, errRunningFile,
 	ErrBackupFolderMissing, ErrBackupFolderNotReadable, ErrBackupFolderNotWritable, backup.ErrDamaged,
-	backup.ErrMissing, backup.ErrNotAllDeleted, backup.ErrUnusable,
+	backup.ErrAttachmentsGone, backup.ErrAttachmentsUnreadable, backup.ErrCopyUnusable, backup.ErrListUnusable, backup.ErrMissing, backup.ErrNotAllDeleted, backup.ErrUnusable,
 	disk.ErrInUse,
+	journal.ErrAttachmentTooLarge, journal.ErrFileNameUnusable, journal.ErrNotAThumbnail,
 	journal.ErrInvalidSave, journal.ErrInvalidSettings, journal.ErrNoSuchColor, journal.ErrNotAnEmoji, journal.ErrTagNameTooLong,
 	journal.ErrTagNameUnusable, journal.ErrPassphraseCommon, journal.ErrPassphraseRepeats,
 	journal.ErrPassphraseSequence, journal.ErrPassphraseTooShort,
-	securestore.ErrChangedElsewhere, securestore.ErrClosed, securestore.ErrDamaged, securestore.ErrDiskFull,
+	securestore.ErrChangedElsewhere, securestore.ErrClosed, securestore.ErrCopyDamaged, securestore.ErrDamaged, securestore.ErrDiskFull,
+	securestore.ErrFileUnreadable, securestore.ErrFolderUnreadable,
 	securestore.ErrJournalExists, securestore.ErrKeySlotsDamaged, securestore.ErrNoPermission, securestore.ErrNotFound,
 	securestore.ErrReadOnly, securestore.ErrUnreadable, securestore.ErrUnsure, securestore.ErrWrongSecret, securestore.ErrWrongSize,
 	settings.ErrUnreadable,
@@ -198,7 +200,7 @@ func describe(err error) string {
 	switch kind {
 	case "syscall.Errno":
 		return err.Error()
-	case "*fmt.wrapError", "*fs.PathError", "*os.LinkError", "*os.SyscallError", "*net.OpError", "*strconv.NumError", "*exec.Error":
+	case "*fmt.wrapError", "*fs.PathError", "*os.LinkError", "*os.SyscallError", "*net.OpError", "*strconv.NumError", "*exec.Error", "*securestore.DamagedFilesError":
 		return describe(errors.Unwrap(err))
 	}
 	if several, ok := err.(interface{ Unwrap() []error }); ok {

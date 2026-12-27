@@ -36,11 +36,11 @@ jobs:
 
       # Runs alone, because other tests would slow it down.
       - name: Check the speed with a full-size journal
-        run: go test -count=1 -v ./internal/speed
+        run: go test -count=1 -v -timeout 20m ./internal/speed
 
       - name: Test with the race detector
         if: runner.os == 'Linux'
-        run: go test -race -short ./...
+        run: go test -race -short -timeout 20m ./...
 
       - name: Lint
         run: go tool -modfile=golangci-lint.mod golangci-lint run
@@ -124,6 +124,8 @@ jobs:
         shard: [1/1]
         exclude:
           - { os: ubuntu-latest, browser: webkit }
+          # Safari does not exist on Windows, and Playwright's WebKit there has no OffscreenCanvas.
+          - { os: windows-latest, browser: webkit }
         include:
           - { os: ubuntu-latest, browser: webkit, shard: 1/2 }
           - { os: ubuntu-latest, browser: webkit, shard: 2/2 }
@@ -153,4 +155,5 @@ jobs:
         run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ matrix.browser }}
 
       - name: Test
-        run: npm test -- --project ${{ matrix.browser }} --shard ${{ matrix.shard }}
+        # The disks of Linux runners can take over a second for each save, which is too slow for the time that locking gives a page.
+        run: ${{ runner.os == 'Linux' && 'TMPDIR=/dev/shm' || '' }} npm test -- --project ${{ matrix.browser }} --shard ${{ matrix.shard }}

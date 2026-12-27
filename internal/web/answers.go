@@ -67,6 +67,9 @@ var known = []struct {
 	{app.ErrBackupFolderMissing, &problem{status: http.StatusConflict, Code: "backup_folder_missing"}},
 	{app.ErrBackupFolderNotReadable, &problem{status: http.StatusConflict, Code: "backup_folder_not_readable"}},
 	{app.ErrBackupFolderNotWritable, &problem{status: http.StatusConflict, Code: "backup_folder_not_writable"}},
+	{backup.ErrAttachmentsGone, &problem{status: http.StatusConflict, Code: "backup_attachments_gone"}},
+	{backup.ErrAttachmentsUnreadable, &problem{status: http.StatusConflict, Code: "backup_attachments_unreadable"}},
+	{backup.ErrCopyUnusable, &problem{status: http.StatusConflict, Code: "backup_copy_unusable"}},
 	{backup.ErrDamaged, &problem{status: http.StatusConflict, Code: "backup_not_readable"}},
 	{backup.ErrMissing, &problem{status: http.StatusNotFound, Code: "backup_missing"}},
 	{backup.ErrUnusable, &problem{status: http.StatusConflict, Code: "backup_unusable"}},
@@ -75,9 +78,13 @@ var known = []struct {
 	{journal.ErrPassphraseCommon, &problem{status: http.StatusBadRequest, Code: "passphrase_common"}},
 	{journal.ErrPassphraseRepeats, &problem{status: http.StatusBadRequest, Code: "passphrase_repeats"}},
 	{journal.ErrPassphraseSequence, &problem{status: http.StatusBadRequest, Code: "passphrase_sequence"}},
+	{journal.ErrAttachmentTooLarge, &problem{status: http.StatusRequestEntityTooLarge, Code: "attachment_too_large"}},
+	{journal.ErrFileNameUnusable, errBadRequest},
+	{journal.ErrNotAThumbnail, errBadRequest},
 	{journal.ErrInvalidSettings, errBadRequest},
 	{journal.ErrInvalidSave, errBadRequest},
 	{journal.ErrNoSuchColor, errBadRequest},
+	{journal.ErrNotSearchable, &problem{status: http.StatusServiceUnavailable, Code: "not_searchable"}},
 	{journal.ErrNotAnEmoji, &problem{status: http.StatusBadRequest, Code: "not_an_emoji"}},
 	{journal.ErrTagNameTooLong, &problem{status: http.StatusBadRequest, Code: "tag_name_too_long"}},
 	{journal.ErrTagNameUnusable, &problem{status: http.StatusBadRequest, Code: "tag_name_unusable"}},
@@ -88,6 +95,7 @@ var known = []struct {
 	{securestore.ErrUnreadable, &problem{status: http.StatusConflict, Code: "unreadable"}},
 	{securestore.ErrNoPermission, &problem{status: http.StatusConflict, Code: "no_permission"}},
 	{securestore.ErrDiskFull, errDiskFull},
+	{securestore.ErrWrongSize, errBadRequest},
 	{settings.ErrUnreadable, &problem{status: http.StatusConflict, Code: "settings_unreadable"}},
 }
 
@@ -189,15 +197,19 @@ func receiveUpTo(w http.ResponseWriter, r *http.Request, limit int64, into any) 
 	if types := r.Header["Content-Type"]; len(types) != 1 || types[0] != "application/json" {
 		return errNotJSON
 	}
-	err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, limit), into, json.RejectUnknownMembers(true))
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, limit), into, json.RejectUnknownMembers(true)); err != nil {
+		slog.Debug("received JSON that cannot be used", "error", err)
+		return notReceived(r, limit, err)
+	}
+	return nil
+}
+
+func notReceived(r *http.Request, limit int64, err error) error {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		// A browser that cannot send the rest may never read the answer.
 		_, _ = io.CopyN(io.Discard, r.Body, 10*limit)
 		return errTooLarge
-	} else if err != nil {
-		slog.Debug("received JSON that cannot be used", "error", err)
-		return errBadRequest
 	}
-	return nil
+	return errBadRequest
 }

@@ -15,6 +15,7 @@ type Shortcut = { keys: string; label: () => string };
 /** Single keys that work while the writer is not typing. */
 export const pageShortcuts = [
 	{ keys: "N", label: m.entry_new },
+	{ keys: "/", label: m.search },
 	{ keys: "T", label: m.today },
 	{ keys: "L", label: m.lock },
 	{ keys: "?", label: m.shortcuts_show },
@@ -41,23 +42,29 @@ export const editorKeys: Shortcut[] = [
 	{ keys: isSafari ? "Mod+Alt+Shift+V" : "Mod+Shift+V", label: m.key_paste_plain },
 	{ keys: "Mod+Z", label: m.key_undo },
 	{ keys: "Mod+Shift+Z", label: m.key_redo },
+	{ keys: "Enter", label: m.key_image },
 	{ keys: "Escape", label: m.key_leave },
 ];
 
 /** For the key that ends the composition of a character, Safari reports only this. */
 const composing = 229;
 
+/** Tells whether the key belongs to an input method. */
+export const isComposing = (event: KeyboardEvent) => event.isComposing || event.keyCode === composing;
+
 /** Fields, menus and dialogs need the letters for themselves. */
 const busy = "input:not([type='checkbox']), select, textarea, [contenteditable='true'], [role='listbox'], [role='menu'], dialog";
+
+/** These need Shift on some keyboards but not on others, and look different on a few. */
+const signs: Record<string, PageShortcut> = { "/": "/", "／": "/", "?": "?", "？": "?", "؟": "?" };
 
 /** Returns the shortcut that was pressed, unless the key belongs to something else on the page. */
 export function pressedShortcut(event: KeyboardEvent): PageShortcut | undefined {
 	const { key, code, target } = event;
-	if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === composing) return;
+	if (event.defaultPrevented || event.repeat || isComposing(event)) return;
 	if (event.ctrlKey || event.metaKey || event.altKey || event.getModifierState("AltGraph")) return;
 	if ((target as Element).closest?.(busy) || document.querySelector("dialog[open]")) return;
-	if (["?", "？", "؟"].includes(key)) return "?";
-	if (event.shiftKey) return;
+	if (signs[key] || event.shiftKey) return signs[key];
 	// On a keyboard for another alphabet, the place of the key counts, because it has no Latin letter.
 	const isOther = /^\p{L}$/u.test(key) && !/^\p{Script=Latin}$/u.test(key);
 	const letter = (isOther ? code.replace("Key", "") : key).toUpperCase();

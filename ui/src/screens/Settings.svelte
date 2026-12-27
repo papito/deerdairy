@@ -9,8 +9,9 @@
 	import Text from "../editor/Text.svelte";
 	import { errorText } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
-	import { type JournalSettings, server, type Theme } from "../server.svelte.ts";
-	import Backups from "./Backups.svelte";
+	import { type JournalSettings, server, type Tag, type Theme } from "../server.svelte.ts";
+	import type { Trail } from "../trail.svelte.ts";
+	import BackupsAndCheck from "./BackupsAndCheck.svelte";
 	import ChangePassphrase from "./ChangePassphrase.svelte";
 	import DeleteOlderButton from "./DeleteOlderButton.svelte";
 	import Export from "./Export.svelte";
@@ -19,7 +20,14 @@
 	import Result from "./Result.svelte";
 	import Screen from "./Screen.svelte";
 
-	const { onback }: { onback: () => void } = $props();
+	type Props = {
+		/** What the writer looked at last. */
+		list: Trail["list"];
+		tags: Map<string, Tag>;
+		onback: () => void;
+	};
+
+	const { list, tags, onback }: Props = $props();
 
 	let step = $state<"list" | "passphrase" | "new_key" | "key_made" | "check_key" | "key_checked" | "remove_key" | "key_removed" | "export">("list");
 	const settings = $derived(server.settings);
@@ -150,8 +158,6 @@
 			<h2>{m.settings_lock_title()}</h2>
 			{@render select("lockAfterMinutes", m.settings_lock(), settings.lockChoices.map((minutes) => ({ value: minutes, text: m.settings_lock_choice({ minutes }) })))}
 
-			<Backups />
-
 			{#if !isDamaged}
 				<h2>{m.passphrase()}</h2>
 				<Button onclick={() => (step = "passphrase")}>{m.passphrase_change()}</Button>
@@ -171,6 +177,8 @@
 			<Button onclick={() => (step = "export")}>{m.export_title()}</Button>
 			<h2>{m.settings_privacy_title()}</h2>
 			<p>{m.settings_privacy_text()}</p>
+
+			<BackupsAndCheck />
 		{/if}
 		<div class="back"><Button look="quiet" onclick={onback}>{m.back()}</Button></div>
 	</Screen>
@@ -212,7 +220,7 @@
 		<Button look="quiet" onclick={showList}>{m.back()}</Button>
 	</Screen>
 {:else if step === "export"}
-	<Export onback={showList} />
+	<Export {list} {tags} onback={showList} />
 {:else}
 	<Result title={m.key_removed_title()} ondone={showList}>
 		<p>{m.key_removed_text()}</p>
@@ -230,6 +238,12 @@
 		display: grid;
 		padding-block: calc(var(--unit) * 2);
 		background: var(--paper);
+	}
+
+	/* With space below it, the way back would move when the page gets longer at its end. */
+	:global(main:has(> .card > .back)),
+	:global(main > .card:has(> .back)) {
+		padding-bottom: 0;
 	}
 
 	:global(.card:has(> .back)) :global(:is(button, input, select)) {

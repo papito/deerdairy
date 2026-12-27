@@ -72,6 +72,9 @@ func TestBackupIsRestoredFromTheListOfAFolder(t *testing.T) {
 	if got := answerTo(fmt.Errorf("%w: %w", backup.ErrUnusable, &securestore.NewerVersionError{OldestApp: "4.1.0"})); got.Code != "backup_unusable" {
 		t.Errorf("a backup from a newer version: %s", got.Code)
 	}
+	if got := answerTo(fmt.Errorf("%w: %w", backup.ErrAttachmentsGone, securestore.ErrNotFound)); got.Code != "backup_attachments_gone" {
+		t.Errorf("a drive that was disconnected meanwhile: %s", got.Code)
+	}
 	if err := errors.Join(os.WriteFile(database, content, 0o600), os.RemoveAll(filepath.Join(s.folder, "journal"))); err != nil {
 		t.Fatal(err)
 	}

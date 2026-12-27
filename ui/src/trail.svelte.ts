@@ -4,12 +4,14 @@ import { server } from "./server.svelte.ts";
 export type Place =
 	/** Without a day, it is today, also after midnight. */
 	| { screen: "day"; day?: string }
-	/** Without a limit or a tag, the list is not narrowed by it. */
-	| { screen: "list"; from?: string; to?: string; tag?: string }
+	| List
 	/** Without an identifier, it is a new entry on this date. */
 	| { screen: "entry"; id?: string; date: string }
 	| { screen: "deleted" }
 	| { screen: "settings" };
+
+/** Without limits, tags and text, the list has all entries. The text is as the writer typed it in the search field. */
+export type List = { screen: "list"; from?: string; to?: string; tags: string[]; text: string };
 
 export type Screen = {
 	/** Keeps the place in a list for when the writer comes back. */
@@ -18,6 +20,8 @@ export type Screen = {
 	goBackWithin?: () => boolean;
 	/** Something is unfinished inside the screen, so a shortcut must not leave it. */
 	isBusy?: () => boolean;
+	/** Moves the focus to the first entry, as soon as there is one. */
+	enter?: () => void;
 };
 
 type Step = { number: number; place: Place };
@@ -42,7 +46,7 @@ export class Trail {
 	/** The browser goes back a moment after it is told to. Until then, a new place has to wait. */
 	#isGoingBack = false;
 	#waiting?: Place;
-	#listings = new Map<string, Listing<any>>();
+	#listings = new Map<string, Listing<any, any, any>>();
 	/** What is on the right side now. */
 	screen = $state.raw<Screen>();
 	/** The entry that the writer left last. */
@@ -59,7 +63,7 @@ export class Trail {
 	}
 
 	/** The last day or list before the current place, or the current place itself. */
-	get list(): Extract<Place, { screen: "day" | "list" }> {
+	get list(): Extract<Place, { screen: "day" }> | List {
 		for (let i = this.#at; i >= 0; i--) {
 			const { place } = this.#steps[i]!;
 			if (place.screen === "day" || place.screen === "list") return place;
@@ -129,9 +133,9 @@ export class Trail {
 		});
 	}
 
-	/** Returns the list of a place as the writer left it, or makes a new one. */
-	listing<Made extends Listing<any>>(place: Place, make: () => Made): Made {
-		const key = `${this.current.number} ${JSON.stringify(place)}`;
+	/** Returns a list of the current place as the writer left it, or makes a new one. */
+	listing<Made extends Listing<any, any, any>>(name: string, make: () => Made): Made {
+		const key = `${this.current.number} ${name}`;
 		const found = (this.#listings.get(key) as Made | undefined) ?? make();
 		this.#listings.delete(key);
 		this.#listings.set(key, found);

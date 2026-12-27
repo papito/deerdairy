@@ -27,6 +27,8 @@ var (
 const (
 	dueAfter     = 24 * time.Hour
 	overdueAfter = 7 * 24 * time.Hour
+
+	backupPatience = 2 * time.Second
 )
 
 func (a *App) backupRoot(chosen string) string {
@@ -94,6 +96,10 @@ func (h *Handle) useBackupFolder(ctx context.Context, use func(root string) erro
 		return ErrBackupFolderMissing
 	}
 	err := use(h.app.backupRoot(chosen))
+	var damaged *securestore.DamagedFilesError
+	if errors.As(err, &damaged) {
+		h.checks.setDamaged(damaged.Files, true)
+	}
 	if err != nil && ctx.Err() == nil {
 		if problem := h.app.checkBackupFolder(chosen); problem != nil {
 			return fmt.Errorf("%w: %w", problem, err)
@@ -127,22 +133,31 @@ type Backups struct {
 	Last   time.Time // when the last good backup was made. Zero if there was none
 	// Overdue means that the last good backup is too old, although the writer has changed something since.
 	Overdue bool
-	Problem error // what is wrong with the chosen folder now
+	Problem error // what is wrong with the chosen folder now, or with the attachments in it
+	// Running means that the backup that follows unlocking has not finished yet. Then Overdue and Problem are not known.
+	Running bool
 }
 
-// Backups first waits until the backup that follows unlocking has succeeded or failed, if one was due.
+// Backups first waits a moment for the backup that follows unlocking, if one was due.
 func (h *Handle) Backups(ctx context.Context) (found Backups, err error) {
 	select {
 	case <-h.triedBackup:
+	case <-time.After(backupPatience):
+		found.Running = true
 	case <-h.ended:
 		return Backups{}, ErrLocked
 	case <-ctx.Done():
 		return Backups{}, context.Cause(ctx)
 	}
-	folder := h.app.chosenBackupFolder()
-	problem := h.app.checkBackupFolder(folder)
+	found.Folder = h.app.chosenBackupFolder()
+	if !found.Running {
+		found.Problem = h.app.checkBackupFolder(found.Folder)
+		if found.Problem == nil && h.checks.hasUnusableCopy(found.Folder) {
+			found.Problem = backup.ErrCopyUnusable
+		}
+	}
 	err = h.Use(ctx, func(_ context.Context, j *journal.Journal) error {
-		found = Backups{folder, j.LastBackup(), h.app.changedSinceBackup(j, overdueAfter), problem}
+		found.Last, found.Overdue = j.LastBackup(), !found.Running && h.app.changedSinceBackup(j, overdueAfter)
 		return nil
 	})
 	return found, err

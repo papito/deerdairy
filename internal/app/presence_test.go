@@ -29,13 +29,21 @@ func (a *testApp) openTab(h *app.Handle) *tab {
 	go func() {
 		defer close(hidden)
 		defer stop()
-		_ = a.Follow(ctx, opened.id, h, func() {}, func(app.Event) {
+		_ = a.Follow(ctx, opened.id, h, func() {}, exceptSearchable(func(app.Event) {
 			_ = a.Goodbye(opened.id, h)
 			stop()
-		})
+		}))
 	}()
 	synctest.Wait()
 	return opened
+}
+
+func exceptSearchable(tell func(app.Event)) func(app.Event) {
+	return func(event app.Event) {
+		if event != app.EventSearchable {
+			tell(event)
+		}
+	}
 }
 
 func (p *tab) goodbye() {
@@ -320,6 +328,23 @@ func TestAppQuitsWhenItIsNotUsed(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestPageIsToldWhenTheJournalIsSearchable(t *testing.T) {
+	inBubble(t, func(t *testing.T, a *testApp) {
+		h := a.unlock()
+		for _, page := range []string{"a page that waits for the index", "a page that comes later"} {
+			told := make(chan app.Event, 2)
+			ctx, stop := context.WithTimeout(t.Context(), time.Second)
+			if err := a.Follow(ctx, securestore.NewID(), h, func() {}, func(event app.Event) { told <- event }); err != nil {
+				t.Error(err)
+			}
+			stop()
+			if len(told) != 1 || <-told != app.EventSearchable {
+				t.Errorf("%s was not told exactly once that the journal is searchable", page)
+			}
+		}
+	})
 }
 
 func TestLockedPageIsToldNothingAboutTheJournal(t *testing.T) {

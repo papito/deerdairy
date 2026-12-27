@@ -7,8 +7,8 @@
 	import Confirm from "../controls/Confirm.svelte";
 	import Message from "../controls/Message.svelte";
 	import { dateAndTime } from "../dates.ts";
-	import Text from "../editor/Text.svelte";
 	import { errorText } from "../errors.ts";
+	import EntryContent from "../images/EntryContent.svelte";
 	import { m } from "../paraglide/messages.js";
 	import { type DeletedTag, type PastVersion, server, type Tag, type TagToRestore } from "../server.svelte.ts";
 	import type { Writing } from "../writing.svelte.ts";
@@ -90,7 +90,7 @@
 {/if}
 
 {#if viewed}
-	{const { text, fromOutdatedTab, restores } = $derived(viewed)}
+	{const { text, attachments, fromOutdatedTab, restores } = $derived(viewed)}
 	<Confirm
 		title={m.version_title({ date: writtenAt(viewed) })}
 		action={canChange ? m.version_restore() : undefined}
@@ -107,7 +107,7 @@
 			</Message>
 		{/if}
 		<EntryTags ids={tagsOf(viewed)} {tags} />
-		{#if text.trim()}<Text {text} />{/if}
+		<EntryContent {text} {attachments} />
 	</Confirm>
 {/if}
 

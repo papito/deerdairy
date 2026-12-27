@@ -47,6 +47,11 @@ func withLimitedJournal(handle func(http.ResponseWriter, *http.Request, *app.Han
 	return guard{limitedJournal, handle}
 }
 
+// withFileAddress needs a pattern with {address}.
+func withFileAddress(handle func(http.ResponseWriter, *http.Request, *app.Handle) error) guard {
+	return guard{fileAddress, handle}
+}
+
 const tabPath = "/api/tab"
 
 func (s *Server) routes() []route {
@@ -84,6 +89,15 @@ func (s *Server) routes() []route {
 		{"POST /api/backups/make", withOpenJournal(s.makeBackup)},
 		{"GET /api/backups/older", withOpenJournal(s.olderCopies)},
 		{"POST /api/backups/delete-older", withOpenJournal(s.deleteOlderCopies)},
+		{"GET /api/check", withOpenJournal(s.lastCheck)},
+		{"POST /api/check", withOpenJournal(s.checkJournal)},
+
+		{"POST /api/attachments/add", withOpenJournal(addAttachment)},
+		{"POST /api/attachments/addresses", withOpenJournal(s.fileAddresses)},
+		{"POST /api/attachments/{id}/thumbnail", withOpenJournal(addThumbnail)},
+		{"GET /files/{address}", withFileAddress(s.showFile)},
+		{"GET /files/{address}/thumbnail", withFileAddress(s.showThumbnail)},
+		{"GET /files/{address}/save", withFileAddress(s.saveFile)},
 
 		{"POST /api/entries/save", withOpenJournal(s.saveEntry)},
 		{"POST /api/entries/read", askAboutOne((*journal.Journal).Entry)},
@@ -189,6 +203,10 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 	}
 	state.Settings, state.BackupFolder = s.app.Settings().Problem(), s.app.BackupFolder()
 	_, err := s.app.InspectJournal(r.Context())
+	if !errors.Is(err, securestore.ErrNotFound) {
+		// Browsers keep the images of a page in memory, even with no-store, and show them again without asking the server.
+		w.Header().Set("Clear-Site-Data", `"cache"`)
+	}
 	switch {
 	case r.Context().Err() != nil:
 		return context.Cause(r.Context())

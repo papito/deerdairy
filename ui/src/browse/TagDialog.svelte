@@ -154,17 +154,10 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(7.5em, 1fr));
 		gap: calc(var(--unit) * 1);
-		min-width: 0;
-		margin: 0;
-		padding: 0;
-		border: 0;
 	}
 
 	legend {
 		grid-column: 1 / -1; /* for Safari */
-		margin-bottom: var(--unit);
-		padding: 0;
-		font-weight: 600;
 	}
 
 	label {

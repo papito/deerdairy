@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { countFiles } from "../attachments.ts";
 	import { timeLeft } from "../clock.svelte.ts";
 	import Button from "../controls/Button.svelte";
 	import Message from "../controls/Message.svelte";
@@ -25,7 +26,7 @@
 	const { trail, tags, deletedTags }: Props = $props();
 
 	// svelte-ignore state_referenced_locally
-	const listing = trail.listing({ screen: "deleted" }, () => new Listing<DeletedEntry>((after) => server.listDeleted(after)));
+	const listing = trail.listing("deleted", () => new Listing<DeletedEntry>((after) => server.listDeleted(after)));
 	const { answer } = $derived(listing);
 	const canChange = !server.state.damage;
 	const about = $derived([
@@ -44,7 +45,7 @@
 	const tagsOf = ({ tags = [], neededTag }: DeletedEntry) => (neededTag ? [neededTag] : tags);
 
 	/** What an entry is called where its tags cannot be shown. */
-	const nameOf = (entry: DeletedEntry) => entry.firstLine || tagsOf(entry).map((id) => tags.get(id)?.name).join(", ") || day(entry.date);
+	const nameOf = (entry: DeletedEntry) => entry.firstLine || countFiles(entry.attachments) || tagsOf(entry).map((id) => tags.get(id)?.name).join(", ") || day(entry.date);
 
 	const open = ({ id, date }: DeletedEntry) => trail.go({ screen: "entry", id, date });
 
@@ -81,7 +82,7 @@
 				{#each entries as entry (entry.id)}
 					<article data-entry={entry.id}>
 						<div class="what">
-							<EntryLine firstLine={entry.firstLine} ids={tagsOf(entry)} {tags} onopen={() => open(entry)} />
+							<EntryLine firstLine={entry.firstLine} attachments={entry.attachments} ids={tagsOf(entry)} {tags} onopen={() => open(entry)} />
 							<p class="soft"><span translate="no">{day(entry.date)}{" · "}</span>{deletedOn(entry.deleted)}<span translate="no">{" · "}</span>{timeLeft(entry.until)}</p>
 						</div>
 						{#if canChange}

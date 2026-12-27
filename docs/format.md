@@ -44,7 +44,7 @@ A journal is an SQLite database, `journal.db`, and a folder, `attachments`, with
 
 If there is a file `journal.db-journal` next to `journal.db`, a save is running or was interrupted. After an interruption, SQLite needs that file to undo the save, and does so when it opens the database. Close the app first, always copy these two files together, and let SQLite write to the copy. The database never uses a write-ahead log, so there is no `journal.db-wal`.
 
-Files whose names start with `journal.db.tmp` are left over from an unfinished repair. Files whose names are 32 hexadecimal digits followed by `.tmp` or `.tmp-journal` are left over from an unfinished backup. None of them is part of the journal.
+Files whose names start with `journal.db.tmp` are left over from an unfinished repair. Files whose names are 32 hexadecimal digits followed by `.tmp` or `.tmp-journal` are left over from an unfinished backup. `checks.json` is where the app notes how far it has checked the attachments. None of them is part of the journal.
 
 ## Keys
 
@@ -317,10 +317,10 @@ Both an `entry` and a `past version` have these fields:
 
 | Field | Meaning |
 |---|---|
-| `text` | The text, exactly as it was written. Line ends can be of any kind. It can be empty if there are tags or attachments |
+| `text` | The text, exactly as it was written. Line ends can be of any kind. It can be empty if there are tags or attachments. An image in it has the address `attachments/<identifier>.<extension>`, with an identifier from `attachments`. The extension only helps people who read the text. The type of the file is in the attachment's [record](#attachments) |
 | `dialect` | How to read the text. It is always `commonmark-0.31.2+strikethrough+tasklist`: Markdown as in CommonMark 0.31.2, with strikethrough and task lists as in GitHub Flavored Markdown |
 | `tags` | A list with the identifiers of the [tags](#tags), in hex. The list can include deleted tags, which the app does not show, and identifiers without a `tag` record, which you can ignore |
-| `attachments` | A list with the identifiers of the [attachments](#attachments), in hex |
+| `attachments` | A list with the identifiers of the [attachments](#attachments), in hex. An identifier without a record belongs to a deleted attachment. Either a repair deleted it because it was damaged, or the app deleted it because nothing used it, before its image was pasted into this text |
 | `edited` | When this content was last changed. The offset is that of the place where the writer was |
 | `writerNotTold` | `true` if this text was written in a browser tab that was out of date, and the app has not told the writer yet where it kept the text. Otherwise missing |
 
@@ -423,6 +423,10 @@ Each attachment is a file of its own in the folder `attachments`. Files that the
 | `file` | An attachment |
 | `replaceable file` | A file that can be made again, such as a thumbnail. The journal is still complete if this file or its record is damaged or missing |
 
+The `description` of an attachment's record is its original name. That of a thumbnail's record is the identifier of the image's record, in hex. The [group](#groups) has a copy of it, so the app knows which image a damaged thumbnail belongs to. The `name` of a thumbnail is empty.
+
+The app deletes an attachment that no entry or past version uses, not even a deleted entry, when it opens the journal, or before the older backups are deleted. It does not do this while the journal is damaged, or for 30 days after a repair, unless the copy from before the repair is deleted sooner. At the same time, it deletes the thumbnails whose image is gone, and any replaceable file that is not a thumbnail. When a thumbnail is made again, the new one has another identifier, and the same save deletes the old one.
+
 The `content` of such a record has these fields:
 
 | Field | Meaning |
@@ -458,6 +462,25 @@ file on disk = d0d1d2d3d4d5d6d7d8d9dadb47a35da1647c357a12233be4709d2190c48d6b7e5
 A file in `attachments` never changes. If an attachment is replaced, the new file has another name and another key.
 
 The folder can contain files that no record refers to, for example because a save was interrupted, or because the file was still being read when it was deleted. They are not part of the journal. Neither are files whose name ends in `.tmp`, which can be incomplete.
+
+## Backups
+
+A backup is a complete copy of a journal at one moment, which can be read like any other journal. All backups of a journal are in one folder, which is named after the [identifier of the journal](#header):
+
+| Name | Contents |
+|---|---|
+| `2026-12-26T14-25-03Z.db` | The database of the backup that was made at that time, in UTC |
+| `2026-12-26T14-25-03Z.files` | The list of the files that this backup uses |
+| `attachments` | The [files](#attachments) of all these backups |
+
+The list is not encrypted. It has the name of each file on a line of its own, in ascending order. The last line is `sha256`, a space and the SHA-256 of all lines before it, in hex. Each line ends with the byte `0a`. The list can leave out thumbnails that were damaged or missing in the journal.
+
+```text
+list without files =
+  sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+```
+
+A backup without its files is not complete, so the app writes the files first, then the list, and gives the database its name last. When it deletes a backup, it deletes the database first and the files last. A list without a database therefore belongs to a backup that is not complete yet or was deleted. The app deletes a file only if no list names it and there is an undamaged list for every database. It deletes none while the name of a database or a list has another ending, such as `.db.icloud`, because some sync services rename a file whose content is only online. A file whose name ends in `.tmp` can be incomplete.
 
 ## Changing the passphrase or recovery key
 

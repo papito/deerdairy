@@ -2,7 +2,7 @@ import { connect, createServer, type AddressInfo } from "node:net";
 import type { Page, Route } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	type App, ask, checkScreen, choosePassphrase, click, createJournal, createJournalWithKey, expect, expectError, expectGone, expectLocked, expectOpen,
+	type App, ask, awaitBackup, checkScreen, choosePassphrase, click, createJournal, createJournalWithKey, expect, expectError, expectGone, expectLocked, expectOpen,
 	expectScreen, field, looks, openAddress, passphrase, recordRequests, setVisibility, shownKey, test, typeGroup, unlock, unlockWithKey,
 } from "./app.ts";
 
@@ -422,6 +422,7 @@ test("a writer who has taken a new recovery key is told that it will never work 
 test("locking the journal closes the question about older backups", async ({ openTab }) => {
 	const page = await openTab();
 	await createJournal(page);
+	await awaitBackup(page);
 	await openSettings(page);
 	await click(page, m.older_delete());
 	await expect(page.getByRole("dialog")).toContainText(m.older_text());

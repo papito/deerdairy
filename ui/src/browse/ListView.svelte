@@ -1,21 +1,22 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import { dayName } from "../clock.svelte.ts";
 	import Button from "../controls/Button.svelte";
 	import Tag from "../controls/Tag.svelte";
 	import { addDays, addMonths, firstDay, fullDay, lastDay, monthOf } from "../dates.ts";
 	import { Listing } from "../listing.svelte.ts";
 	import { m } from "../paraglide/messages.js";
-	import { type EntryList as Answer, type ListedEntry, server, type Tag as TagData } from "../server.svelte.ts";
-	import type { Place, Trail } from "../trail.svelte.ts";
+	import { type EntryList as Answer, type ListedEntry, type Range, server, type Tag as TagData } from "../server.svelte.ts";
+	import type { List, Trail } from "../trail.svelte.ts";
 	import DateLimit from "./DateLimit.svelte";
 	import EntryLine from "./EntryLine.svelte";
 	import EntryList from "./EntryList.svelte";
 	import Heading from "./Heading.svelte";
-	import { thisMonth, titleOf } from "./places.ts";
+	import { hasWords, rangeOf, thisMonth, titleOf } from "./places.ts";
 	import TagDialog from "./TagDialog.svelte";
 
 	type Props = {
-		place: Extract<Place, { screen: "list" }>;
+		place: List;
 		today: string;
 		trail: Trail;
 		tags: Map<string, TagData>;
@@ -23,15 +24,50 @@
 
 	const { place, today, trail, tags }: Props = $props();
 
-	const { from, to, tag: tagId } = $derived(place);
-	const tag = $derived(tags.get(tagId ?? ""));
-	const listing = $derived.by(() => {
-		const { from, to, tag } = place;
-		return trail.listing(place, () => new Listing<ListedEntry, Answer>((after) => server.listEntries({ from, to, tag }, after)));
-	});
+	/** How long the writer must have stopped typing before a screen reader says how many entries there are. */
+	const quietTime = 1000;
+
+	const { from, to } = $derived(place);
+	const isSearch = $derived(hasWords(place.text));
+	const chosen = $derived(place.tags.flatMap((id) => tags.get(id) ?? []));
+	const onlyTag = $derived(!isSearch && chosen.length === 1 ? chosen[0] : undefined);
+	const range = $derived(rangeOf(place));
+	// svelte-ignore state_referenced_locally
+	const listing = trail.listing("list", () => new Listing<ListedEntry, Answer, Range>((after, range, signal) => server.listEntries(range, after, signal), range));
 	const answer = $derived(listing.answer);
-	const about = $derived(answer ? [answer.total ? m.entries_on_days({ entries: answer.total, days: answer.days! }) : m.entries_none()] : []);
+	const count = $derived(answer && (answer.total ? m.entries_on_days({ entries: answer.total, days: answer.days! }) : m.entries_none()));
+	const isPreparing = $derived(isSearch && !server.isSearchable && !listing.failure);
+	let announcement = $state("");
 	let isEditing = $state(false);
+	/** What had the focus when the writer wanted to go to the first entry. */
+	let entersFrom = $state.raw<Element | null>(null);
+
+	$effect(() => {
+		const asked = range;
+		untrack(() => listing.change(asked));
+	});
+
+	$effect(() => {
+		if (isPreparing) untrack(() => listing.answer && listing.restart());
+	});
+
+	$effect(() => () => listing.stop());
+
+	$effect(() => {
+		void place;
+		const news = isPreparing ? m.search_preparing() : listing.isChanging ? "" : count;
+		announcement = ""; // so that the same number is announced again after another search
+		const timer = setTimeout(() => (announcement = news ?? ""), quietTime);
+		return () => clearTimeout(timer);
+	});
+
+	$effect(() => {
+		if (!entersFrom || listing.isChanging || !(answer || listing.failure)) return;
+		if (document.activeElement === entersFrom) (list.firstButton() ?? document.querySelector("h1"))?.focus();
+		entersFrom = null;
+	});
+
+	export const enter = () => (entersFrom = document.activeElement);
 
 	let list = $state<EntryList<ListedEntry>>()!;
 	export const remember = () => list.remember();
@@ -51,15 +87,17 @@
 	const byDay = (entries: ListedEntry[]) => [...Map.groupBy(entries, ({ date }) => date)];
 </script>
 
-<Heading title={titleOf(place, tags)!} isContent={from && to ? true : !from && !to && !!tag} {about}>
-	{#if tag && !server.state.damage}<Button icon="pencil" onclick={() => (isEditing = true)}>{m.tag_edit()}</Button>{/if}
+<Heading title={titleOf(place, tags)!} isContent={!isSearch && (from && to ? true : !from && !to && chosen.length > 0)} about={count ? [count] : []} {announcement}>
+	{#if onlyTag && !server.state.damage}<Button icon="pencil" onclick={() => (isEditing = true)}>{m.tag_edit()}</Button>{/if}
 	<Button icon="close" label={m.list_close()} look="quiet" onclick={() => trail.go({ screen: "day" })} />
 </Heading>
 
 <div class="narrowing">
 	<DateLimit label={m.range_from()} day={from} onchange={(from) => change({ from })} />
 	<DateLimit label={m.range_to()} day={to} onchange={(to) => change({ to })} />
-	{#if tag}<Tag {...tag} onremove={() => change({ tag: undefined })} />{/if}
+	{#each chosen as tag (tag.id)}
+		<Tag {...tag} onremove={() => change({ tags: place.tags.filter((id) => id !== tag.id) })} />
+	{/each}
 </div>
 <div class="choices" role="group" aria-label={m.range_choices()}>
 	{#each choices as { name, ...days } (name)}
@@ -68,31 +106,42 @@
 </div>
 <p class="hint">{m.range_hint()}</p>
 
-{#if answer?.total === 0}
-	<p>{from && to && from > to ? m.range_reversed() : tag ? m.list_tag_empty() : m.list_empty()}</p>
+{#if isPreparing}
+	<p>{m.search_preparing()}</p>
+{:else if answer?.total === 0}
+	{#if from && to && from > to}
+		<p>{m.range_reversed()}</p>
+	{:else if !isSearch}
+		<p>{chosen.length ? m.list_tags_empty({ number: chosen.length }) : m.list_empty()}</p>
+	{:else if from || to || chosen.length}
+		<div class="empty">
+			<p>{m.search_empty_filtered()}</p>
+			<Button onclick={() => change({ from: undefined, to: undefined, tags: [] })}>{m.search_unfiltered()}</Button>
+		</div>
+	{:else}
+		<p>{m.search_empty()}</p>
+	{/if}
 {/if}
 
-{#key listing}
-	<EntryList {listing} opened={trail.lastEntry} bind:this={list}>
-		{#snippet children(entries: ListedEntry[], before: string | undefined)}
-			{#each byDay(entries) as [day, listed] (day)}
-				<section aria-label={fullDay(day)} translate="no">
-					{#if day !== before}
-						<h2>{dayName(day)}{#if day === today}<span translate="yes">{" · "}{m.today()}</span>{/if}</h2>
-					{/if}
-					{#each listed as { id, firstLine, tags: ids } (id)}
-						<article data-entry={id}>
-							<EntryLine {firstLine} {ids} {tags} onopen={() => trail.go({ screen: "entry", id, date: day })} />
-						</article>
-					{/each}
-				</section>
-			{/each}
-		{/snippet}
-	</EntryList>
-{/key}
+<EntryList {listing} opened={trail.lastEntry} bind:this={list}>
+	{#snippet children(entries: ListedEntry[], before: string | undefined)}
+		{#each byDay(entries) as [day, listed] (day)}
+			<section aria-label={fullDay(day)} translate="no">
+				{#if day !== before}
+					<h2>{dayName(day)}{#if day === today}<span translate="yes">{" · "}{m.today()}</span>{/if}</h2>
+				{/if}
+				{#each listed as { id, date, tags: ids, ...entry } (id)}
+					<article data-entry={id}>
+						<EntryLine {...entry} {ids} {tags} onopen={() => trail.go({ screen: "entry", id, date })} />
+					</article>
+				{/each}
+			</section>
+		{/each}
+	{/snippet}
+</EntryList>
 
-{#if isEditing && tag}
-	<TagDialog {tag} onclose={() => (isEditing = false)} onmerge={(into) => change({ tag: into })} ondelete={() => trail.change({ screen: "day" })} />
+{#if isEditing && onlyTag}
+	<TagDialog tag={onlyTag} onclose={() => (isEditing = false)} onmerge={(into) => change({ tags: [into] })} ondelete={() => trail.change({ screen: "day" })} />
 {/if}
 
 <style>
@@ -121,6 +170,12 @@
 		.hint {
 			display: none; /* the calendar is not beside the list */
 		}
+	}
+
+	.empty {
+		display: grid;
+		justify-items: start;
+		gap: calc(var(--unit) * 4);
 	}
 
 	section {

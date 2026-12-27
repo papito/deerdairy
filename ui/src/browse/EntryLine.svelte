@@ -1,23 +1,51 @@
 <script lang="ts">
-	import type { DeletedTag, Tag } from "../server.svelte.ts";
+	import { countFiles, shownName } from "../attachments.ts";
+	import Icon from "../controls/Icon.svelte";
+	import Marked from "../controls/Marked.svelte";
+	import Picture from "../images/Picture.svelte";
+	import { m } from "../paraglide/messages.js";
+	import { type Attachment, type DeletedTag, type ListedEntry, server, type Tag } from "../server.svelte.ts";
 	import EntryTags from "./EntryTags.svelte";
 
-	type Props = {
+	type Props = Pick<ListedEntry, "firstLineMarks" | "excerpt" | "matchingNames" | "otherMatchingNames"> & {
 		firstLine: string;
-		/** They are the only content if there is no first line. */
+		attachments?: Attachment[];
+		/** They are the only content if there is neither text nor attachments. */
 		ids?: string[];
 		tags: Map<string, Tag | DeletedTag>;
 		onopen: () => void;
 	};
 
 	/** What a list shows of an entry. The card around it must have a position, so that all of it can be clicked. */
-	const { firstLine, ids, tags, onopen }: Props = $props();
+	const { firstLine, firstLineMarks, excerpt, matchingNames, otherMatchingNames, attachments, ids, tags, onopen }: Props = $props();
+
+	const id = $props.id();
+	const mostImages = 4;
+
+	const files = $derived(countFiles(attachments));
+	const images = $derived((attachments ?? []).filter(server.files.canShow));
+	const shown = $derived(images.length > mostImages ? images.slice(0, mostImages - 1) : images);
 </script>
 
-<button type="button" onclick={onopen}>
-	{#if firstLine}<span class="line" translate="no">{firstLine}</span>{:else}<EntryTags {ids} {tags} />{/if}
+<button type="button" aria-describedby={excerpt || matchingNames ? id : undefined} onclick={onopen}>
+	{#if firstLine}<span class={["line", { whole: firstLineMarks }]} translate="no"><Marked text={firstLine} marks={firstLineMarks} /></span>{:else if files}<span class="line" translate="yes">{files}</span>{:else}<EntryTags {ids} {tags} />{/if}
 </button>
-{#if firstLine}<EntryTags {ids} {tags} />{/if}
+{#if excerpt || matchingNames}
+	<div {id} class="found" translate="no">
+		{#if excerpt}<p dir="auto"><Marked {...excerpt} /></p>{/if}
+		{#each matchingNames as { text, marks }, i (i)}
+			<p class="name"><Icon name="clip" /><bdi><Marked text={shownName(text)} {marks} /></bdi></p>
+		{/each}
+		{#if otherMatchingNames}<p class="others" translate="yes">{m.search_other_names({ number: otherMatchingNames })}</p>{/if}
+	</div>
+{/if}
+{#if images.length}
+	<span class="images" role={firstLine ? "img" : undefined} aria-label={firstLine ? files : undefined} aria-hidden={firstLine ? undefined : true}>
+		{#each shown as file (file.id)}<Picture {file} kind="tile" />{/each}
+		{#if images.length > shown.length}<span class="more" translate="no">+{images.length - shown.length}</span>{/if}
+	</span>
+{/if}
+{#if firstLine || files}<EntryTags {ids} {tags} />{/if}
 
 <style>
 	button {
@@ -46,6 +74,41 @@
 		outline-offset: 2px;
 	}
 
+	/* With columns of minmax(0, 1fr), WebKit needs half a second for a hundred results. */
+	.found {
+		display: grid;
+		gap: var(--unit);
+		color: var(--ink-soft);
+		overflow-wrap: anywhere;
+	}
+
+	.name {
+		display: flex;
+		align-items: center;
+		gap: calc(var(--unit) * 1.5);
+	}
+
+	.name,
+	.others {
+		font-size: var(--small-size);
+	}
+
+	.images {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, calc(var(--unit) * 24)));
+		gap: calc(var(--unit) * 1.5);
+	}
+
+	.more {
+		display: grid;
+		place-items: center;
+		border-radius: calc(var(--corner) / 2);
+		background: var(--hover);
+		color: var(--ink-soft);
+		font-size: var(--small-size);
+		font-weight: 600;
+	}
+
 	.line {
 		display: -webkit-box;
 		overflow: hidden;
@@ -54,5 +117,10 @@
 		-webkit-box-orient: vertical;
 		line-clamp: 2;
 		-webkit-line-clamp: 2;
+	}
+
+	/* A match can be further down. */
+	.whole {
+		display: block;
 	}
 </style>

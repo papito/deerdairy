@@ -121,7 +121,7 @@ test("shortcuts work with the letters on the keyboard, also if they are not Lati
 		["German", { key: "?", code: "Minus", shiftKey: true }, true],
 		["Russian", { key: "?", code: "Digit7", shiftKey: true }, true],
 		["Arabic", { key: "؟", code: "Slash", shiftKey: true }, true],
-		["the key without Shift", { key: "/", code: "Slash" }, false],
+		["Russian, in the place of an English slash", { key: ".", code: "Slash" }, false],
 	] as const) expect(await isListed(init), name).toBe(expected);
 
 	for (const [name, init, expected] of [

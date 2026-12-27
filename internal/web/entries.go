@@ -112,26 +112,28 @@ func markTold(ctx context.Context, j *journal.Journal, body toldAbout, _ time.Ti
 	return j.MarkTold(ctx, body.Kept)
 }
 
-func question[Body, Answer any](ask func(*journal.Journal, Body) (securestore.Hidden[Answer], error)) guard {
+func question[Body, Answer any](ask func(context.Context, *journal.Journal, Body) (securestore.Hidden[Answer], error)) guard {
 	return withOpenJournal(func(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
 		var body Body
 		if err := receive(w, r, &body); err != nil {
 			return err
 		}
-		return answer(w, r, handle, func(j *journal.Journal) (securestore.Hidden[Answer], error) { return ask(j, body) })
+		return answer(w, r, handle, func(ctx context.Context, j *journal.Journal) (securestore.Hidden[Answer], error) {
+			return ask(ctx, j, body)
+		})
 	})
 }
 
 func questionWithoutBody[Answer any](ask func(*journal.Journal) (securestore.Hidden[Answer], error)) guard {
 	return withOpenJournal(func(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
-		return answer(w, r, handle, ask)
+		return answer(w, r, handle, func(_ context.Context, j *journal.Journal) (securestore.Hidden[Answer], error) { return ask(j) })
 	})
 }
 
-func answer[Answer any](w http.ResponseWriter, r *http.Request, handle *app.Handle, ask func(*journal.Journal) (securestore.Hidden[Answer], error)) error {
+func answer[Answer any](w http.ResponseWriter, r *http.Request, handle *app.Handle, ask func(context.Context, *journal.Journal) (securestore.Hidden[Answer], error)) error {
 	var found securestore.Hidden[Answer]
-	if err := handle.Use(r.Context(), func(_ context.Context, j *journal.Journal) (err error) {
-		found, err = ask(j)
+	if err := handle.Use(r.Context(), func(ctx context.Context, j *journal.Journal) (err error) {
+		found, err = ask(ctx, j)
 		return err
 	}); err != nil {
 		return notThere(err)
@@ -141,7 +143,9 @@ func answer[Answer any](w http.ResponseWriter, r *http.Request, handle *app.Hand
 
 // askAboutOne is for a question that needs only the identifier of an entry or a past version.
 func askAboutOne[Answer any](ask func(*journal.Journal, securestore.ID) (securestore.Hidden[Answer], error)) guard {
-	return question(func(j *journal.Journal, body oneThing) (securestore.Hidden[Answer], error) { return ask(j, body.ID) })
+	return question(func(_ context.Context, j *journal.Journal, body oneThing) (securestore.Hidden[Answer], error) {
+		return ask(j, body.ID)
+	})
 }
 
 type nextPage struct {
@@ -153,7 +157,7 @@ type dayAsked struct {
 	nextPage
 }
 
-func readDay(j *journal.Journal, body dayAsked) (none securestore.Hidden[journal.DayPage], _ error) {
+func readDay(_ context.Context, j *journal.Journal, body dayAsked) (none securestore.Hidden[journal.DayPage], _ error) {
 	if body.Date == "" {
 		return none, errBadRequest
 	}
@@ -165,11 +169,11 @@ type listAsked struct {
 	nextPage
 }
 
-func listEntries(j *journal.Journal, body listAsked) (securestore.Hidden[journal.ListPage], error) {
-	return j.List(body.Range, body.After)
+func listEntries(ctx context.Context, j *journal.Journal, body listAsked) (securestore.Hidden[journal.ListPage], error) {
+	return j.List(ctx, body.Range, body.After)
 }
 
-func listDeleted(j *journal.Journal, body nextPage) (securestore.Hidden[journal.ListPage], error) {
+func listDeleted(_ context.Context, j *journal.Journal, body nextPage) (securestore.Hidden[journal.ListPage], error) {
 	return j.RecentlyDeleted(body.After)
 }
 
@@ -178,7 +182,7 @@ type calendarAsked struct {
 	To   journal.Date `json:"to"`
 }
 
-func showCalendar(j *journal.Journal, body calendarAsked) (securestore.Hidden[[]journal.DaySummary], error) {
+func showCalendar(_ context.Context, j *journal.Journal, body calendarAsked) (securestore.Hidden[[]journal.DaySummary], error) {
 	return j.Days(body.From, body.To)
 }
 

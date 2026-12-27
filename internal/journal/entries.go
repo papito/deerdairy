@@ -15,11 +15,12 @@ const KeepFor = 30 * 24 * time.Hour
 
 // Entry is a whole entry. Methods return it hidden, because it is content.
 type Entry struct {
-	ID       securestore.ID   `json:"id"`
-	Revision int64            `json:"revision"`
-	Text     string           `json:"text"`
-	Date     Date             `json:"date"`
-	Tags     []securestore.ID `json:"tags"` // without deleted ones
+	ID          securestore.ID   `json:"id"`
+	Revision    int64            `json:"revision"`
+	Text        string           `json:"text"`
+	Date        Date             `json:"date"`
+	Tags        []securestore.ID `json:"tags"` // without deleted ones
+	Attachments []Attachment     `json:"attachments"`
 	// Created and Edited are in the time zone where the writer was.
 	Created time.Time `json:"created"`
 	Edited  time.Time `json:"edited"`
@@ -37,11 +38,12 @@ type inRecentlyDeleted struct {
 }
 
 type PastVersion struct {
-	ID     securestore.ID   `json:"id"`
-	Tags   []securestore.ID `json:"tags"`
-	Edited time.Time        `json:"edited"`
-	Kept   time.Time        `json:"kept"`  // when it became a past version
-	Until  time.Time        `json:"until"` // it is kept at least until then
+	ID          securestore.ID   `json:"id"`
+	Tags        []securestore.ID `json:"tags"`
+	Attachments []Attachment     `json:"attachments"`
+	Edited      time.Time        `json:"edited"`
+	Kept        time.Time        `json:"kept"`  // when it became a past version
+	Until       time.Time        `json:"until"` // it is kept at least until then
 	// FromOutdatedTab means that this was never the current text of the entry: it became a past version as soon as it was saved.
 	FromOutdatedTab bool `json:"fromOutdatedTab,omitzero"`
 	// NeededTag is a deleted tag that is restored together with the past version, because that has nothing else.
@@ -74,8 +76,8 @@ func (j *Journal) read(id securestore.ID) (Entry, error) {
 	}
 	found, err := readEntry(j.store.Record(id))
 	return Entry{
-		ID: id, Revision: e.revision, Text: found.Text, Date: found.Date, Tags: j.visible(found.Tags), Created: found.Created, Edited: found.Edited,
-		WrittenOnAnotherDay: Date(found.Created.Format(time.DateOnly)) != found.Date, inRecentlyDeleted: j.inRecentlyDeleted(e),
+		ID: id, Revision: e.revision, Text: found.Text, Date: found.Date, Tags: j.visible(found.Tags), Attachments: j.describeAttachments(found.Attachments),
+		Created: found.Created, Edited: found.Edited, WrittenOnAnotherDay: Date(found.Created.Format(time.DateOnly)) != found.Date, inRecentlyDeleted: j.inRecentlyDeleted(e),
 	}, err
 }
 
@@ -165,7 +167,10 @@ func (j *Journal) PastVersions(id securestore.ID) (none securestore.Hidden[[]Pas
 }
 
 func (v *view) describePastVersion(p *pastVersion) PastVersion {
-	return PastVersion{p.id, v.visible(p.Tags), p.Edited, p.Kept, p.Kept.Add(KeepFor), p.Edited.Equal(p.Kept), v.neededTagID(p.bare, p.Tags)}
+	return PastVersion{
+		p.id, v.visible(p.Tags), v.describeAttachments(p.Attachments),
+		p.Edited, p.Kept, p.Kept.Add(KeepFor), p.Edited.Equal(p.Kept), v.neededTagID(p.bare, p.Tags),
+	}
 }
 
 func (j *Journal) PastVersion(id securestore.ID) (none securestore.Hidden[PastVersionText], _ error) {

@@ -71,9 +71,13 @@ export class App {
 		return writeFile(path.join(this.#folder, name), content);
 	}
 
-	/** The names of the files and folders directly in the data folder. */
-	files() {
-		return readdir(this.#folder);
+	remove(name: string) {
+		return rm(path.join(this.#folder, name));
+	}
+
+	/** The names of the files and folders directly in the data folder, or in a folder there. */
+	files(folder = "") {
+		return readdir(path.join(this.#folder, folder));
 	}
 
 	#run(stderr: "inherit" | "ignore") {
@@ -151,6 +155,13 @@ export async function openAddress(page: Page, address: string) {
 
 export const click = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
 export const lock = (page: Page) => click(page, m.lock());
+/** Locks the journal, and waits until nothing uses its files or its backups anymore. The page shows the locked screen a moment earlier. */
+export async function lockAndClose(page: Page) {
+	const closed = page.waitForResponse("**/api/lock");
+	await lock(page);
+	await closed;
+	await expectLocked(page);
+}
 export const field = (page: Page, label: string) => page.getByLabel(label, { exact: true });
 
 export async function choosePassphrase(page: Page, text = passphrase, repeated = text) {
@@ -237,6 +248,44 @@ export function ask(page: Page, path: string, body: object = {}): Promise<any> {
 	}, [path, body] as const);
 }
 
+/** The first backup slows down the disk, and until it has finished, there are no older backups. */
+export const awaitBackup = (page: Page) =>
+	expect.poll(() => page.evaluate(async () => {
+		const response = await fetch("/api/backups", { headers: { Authorization: `Bearer ${sessionStorage.getItem("journal")}` } });
+		const { last, running } = await response.json();
+		return !!last && !running;
+	})).toBe(true);
+
+/** Puts a file into the journal without the page. Returns its identifier. */
+export async function addAttachment(page: Page, name: string, content: string | Buffer, type = ""): Promise<string> {
+	const { id } = await page.evaluate(async ({ name, content, type }) => {
+		const response = await fetch("/api/attachments/add", {
+			method: "POST",
+			headers: { Authorization: `Bearer ${sessionStorage.getItem("journal")}`, "X-File-Name": encodeURIComponent(name), "Content-Type": type },
+			body: Uint8Array.from(content),
+		});
+		return response.json();
+	}, { name, content: [...Buffer.from(content)], type });
+	return id;
+}
+
+/** Like addAttachment, and also returns the path of the file in the data folder. */
+export async function addStored(app: App, page: Page, name: string, content: string | Buffer) {
+	const folder = "journal/attachments";
+	const before = await app.files(folder);
+	const id = await addAttachment(page, name, content);
+	return { id, path: `${folder}/${(await app.files(folder)).find((file) => !before.includes(file))}` };
+}
+
+/** Only Safari shows this kind of image, and it cannot show this one either. */
+export const heic = Buffer.from("0000001c667479706865696300000000", "hex");
+
+/** Puts a file into the journal without the page. Returns its address. */
+export async function addFile(page: Page, name: string, content: string | Buffer, type = ""): Promise<string> {
+	const id = await addAttachment(page, name, content, type);
+	return (await ask(page, "/api/attachments/addresses", { ids: [id] }))[0];
+}
+
 type Tag = { id: string; name: string; color?: string; emoji?: string; entries: number };
 export type Tags = { tags: Tag[]; deleted: Tag[] };
 
@@ -268,6 +317,9 @@ export async function addEntry(page: Page, text: string, more: object = {}): Pro
 }
 
 export const editor = (page: Page) => page.getByRole("textbox", { name: m.editor_label() });
+
+/** The attachments of the open entry. */
+export const attached = (page: Page) => page.getByRole("region", { name: m.attachments() });
 
 export const tagField = (page: Page) => page.getByRole("combobox", { name: m.tag_add() });
 /** A message that the page shows by itself. */
@@ -439,15 +491,17 @@ function findProblems(): string[] {
 	return problems;
 }
 
-/** The next save reaches the server only when the test lets it. */
-export async function holdNextSave(page: Page) {
+/** Requests to an address reach the server only when the test lets them. */
+export async function hold(page: Page, url: string | RegExp, options?: { times: number }) {
 	const [started, released] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-	await page.route("**/api/entries/save", async (route) => {
+	await page.route(url, async (route) => {
 		started.resolve();
 		await released.promise;
-		await route.continue();
-	}, { times: 1 });
+		await route.continue().catch(() => {}); // the page may have stopped it
+	}, options);
 	return { started: started.promise, release: released.resolve };
 }
+
+export const holdNextSave = (page: Page) => hold(page, "**/api/entries/save", { times: 1 });
 
 export { expect };

@@ -31,8 +31,8 @@
 		if (own) groups.unshift({ title: m.restore_current(), backups: own });
 	}
 
-	async function restore() {
-		await server.restoreBackup(folder, chosen!, usesKey ? { recoveryKey: secret } : { passphrase: secret });
+	async function restore(withoutUnreadable: boolean) {
+		await server.restoreBackup(folder, chosen!, usesKey ? { recoveryKey: secret } : { passphrase: secret }, withoutUnreadable);
 	}
 
 	function choose(backup?: Backup) {

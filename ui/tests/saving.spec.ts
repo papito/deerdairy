@@ -1,7 +1,7 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, alert, allTags, answerOf, type App, ask, breakConnections, bring, click, type Clipboard, createJournal, editor, entries, expect, expectGone, expectLocked,
+	addEntry, alert, allTags, answerOf, type App, ask, awaitBackup, breakConnections, bring, click, type Clipboard, createJournal, editor, entries, expect, expectGone, expectLocked,
 	expectOpen, expectSaved, goBack, holdNextSave, isCovered, lock, makeBreakable, openAddress, openEntry, recordRequests, setVisibility, startEntry, staysInHistory, storedTexts, tagField, test, today, unlock,
 } from "./app.ts";
 
@@ -16,6 +16,7 @@ async function openTwo(openTab: () => Promise<Page>) {
 	const other = await openTab();
 	await unlock(other);
 	await expectOpen(other);
+	await awaitBackup(other);
 	return [page, other] as const;
 }
 

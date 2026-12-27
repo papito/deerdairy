@@ -1,5 +1,6 @@
 import { flushSync } from "svelte";
 import { isUnsure, ServerError } from "./errors.ts";
+import { Files } from "./files.ts";
 import { newId } from "./ids.ts";
 import type { Page } from "./listing.svelte.ts";
 import type { Writing } from "./writing.svelte.ts";
@@ -44,8 +45,10 @@ export type JournalSettings = {
 /** Without a theme, the page follows the system. */
 export type Theme = "" | "light" | "dark";
 export type Settings = JournalSettings & { theme?: Theme; lockChoices: number[]; hasRecoveryKey: boolean };
-/** Without a folder, backups stay on this computer. The problem is an error code. */
-export type Backups = { folder?: string; last?: string; overdue?: boolean; problem?: string };
+/** Without a folder, backups stay on this computer. The problem is an error code. It is unknown while the backup after unlocking is running. */
+export type Backups = { folder?: string; last?: string; overdue?: boolean; problem?: string; running?: boolean };
+/** When all attachments were last read, and the damage that was found since the journal was unlocked. */
+export type Check = { finished?: string; database?: boolean; attachments?: number };
 
 /** What deleteOlderCopies would delete, and how many journals that were set aside are too damaged to tell whose copies they are. */
 export type OlderCopies = { backups: number; setAside: number; unidentified?: number; asideFolder?: string };
@@ -54,12 +57,26 @@ export type Backup = { journal: string; made: string };
 /** The newest first. The current journal is missing if there is none, or if it cannot be identified. */
 export type BackupList = { backups: Backup[]; current?: string };
 
+export type Attachment = {
+	id: string;
+	name: string;
+	type: string;
+	size: number;
+	/** The file cannot be read. If its record is lost too, name and type are empty. */
+	damaged?: boolean;
+	/** The file may be shown as an image, although not every browser can show every type. Any other file can only be saved. */
+	image?: boolean;
+	/** The image has a thumbnail: see Files.thumbnailOf. */
+	thumbnail?: boolean;
+};
+
 export type Entry = {
 	id: string;
 	revision: number;
 	text: string;
 	date: string;
 	tags?: string[];
+	attachments?: Attachment[];
 	created: string;
 	writtenOnAnotherDay?: boolean;
 } & Partial<InRecentlyDeleted>;
@@ -74,6 +91,7 @@ export type DeletedEntry = ListedEntry & InRecentlyDeleted;
 export type PastVersion = {
 	id: string;
 	tags: string[];
+	attachments: Attachment[];
 	/** When the text was written. */
 	edited: string;
 	/** The version stays at least until then. */
@@ -83,9 +101,25 @@ export type PastVersion = {
 	/** As in DeletedEntry. */
 	neededTag?: string;
 };
-export type ListedEntry = { id: string; firstLine: string; date: string; tags?: string[] };
-/** Without a limit or a tag, a list is not narrowed by it. Both days are included. */
-export type Range = { from?: string; to?: string; tag?: string };
+/** Where a text matches a search, as positions in the string. */
+export type Mark = { start: number; end: number };
+type MarkedText = { text: string; marks: Mark[] };
+/** Only a search returns the last four. The excerpt is there if the first line does not have every match. */
+export type ListedEntry = {
+	id: string;
+	firstLine: string;
+	date: string;
+	tags?: string[];
+	attachments?: Attachment[];
+	firstLineMarks?: Mark[];
+	excerpt?: MarkedText;
+	/** The names of attachments, at most three. */
+	matchingNames?: MarkedText[];
+	/** How many more names match. */
+	otherMatchingNames?: number;
+};
+/** Without a limit, a tag or a text, a list is not narrowed by it. Both days are included. An entry must have all the tags. */
+export type Range = { from?: string; to?: string; tags?: string[]; text?: string };
 export type EntryList = Page<ListedEntry> & { days?: number };
 /** The neighbors are the nearest days with entries. */
 export type DayEntries = Page<Entry> & { previousDay?: string; nextDay?: string };
@@ -121,13 +155,25 @@ export type Save = {
 	addTags: string[];
 	removeTags: string[];
 	newTags: string[];
+	addAttachments: string[];
+	removeAttachments: string[];
 };
 /** Where the text of an out-of-date save is now: in a past version, or in a new entry if the original was deleted. */
 export type Kept = { entry: string; pastVersion?: string };
-export type Saved = { revision: number; tags?: string[]; outOfDate?: boolean; kept?: Kept };
+export type Saved = { revision: number; tags?: string[]; attachments?: string[]; outOfDate?: boolean; kept?: Kept };
 
 /** What the next screen must say about something that ended after its own screen was gone. */
-export type Notice = `${SecretName}_${"changed" | "kept" | "unsure"}` | "key_useless" | "aside" | "text_unsaved";
+export type Notice = `${SecretName}_${"changed" | "kept" | "unsure"}` | "key_useless" | "aside" | "text_unsaved" | "files_unsaved";
+
+type Options = {
+	secret?: string | null;
+	body?: object;
+	id?: string;
+	headers?: Record<string, string>;
+	/** Gets how much of the body has been sent, from 0 to 1. */
+	onprogress?: (progress: number) => void;
+} & Omit<RequestInit, "body" | "headers">;
+type UploadRequest = { method: string; headers: Record<string, string>; body?: Blob | string; signal?: AbortSignal | null };
 
 const contactEvery = 60_000;
 const activityEvery = 30_000;
@@ -137,11 +183,13 @@ const contactPauses = [100, 300, 600, 1000];
 /** A server that needs longer for a save may still do it, but the page tries again. */
 const saveLimit = 30_000;
 
+const saveFailures: Record<number, string> = { 401: "locked", 404: "gone", 409: "attachment_damaged" };
+
 /** Only these can go to a server that has not proved yet that it is Deer Dairy. They contain nothing from the writer. */
 const presencePaths = ["/api/events", "/api/contact", "/api/goodbye"];
 
 /** Server is the only part of the page that talks to the server, and it decides what the page shows. */
-class Server {
+export class Server {
 	view = $state<View>("starting");
 	state = $state.raw<State>({ journal: "none" });
 	/**
@@ -156,17 +204,24 @@ class Server {
 	notice = $state<Notice>();
 	/** Goes up when what the page shows of the journal may be out of date. */
 	changes = $state(0);
+	/** Until the search index is ready, a search takes longer. */
+	isSearchable = $state(false);
 	/** How many seconds are left before a passphrase or recovery key can be tried again. */
 	wait = $state(0);
 
 	/** Known while the journal is open. */
 	settings = $state.raw<Settings>();
 	backups = $state.raw<Backups>();
+	check = $state.raw<Check>();
+	/** The writer has asked this tab for a check. */
+	isChecking = $state(false);
 	/** The page asks whether to delete older backups and copies. */
 	asksAboutOlderCopies = $state(false);
 
 	/** The writer locks the journal to restore a backup. */
 	wantsBackup = false;
+
+	files = new Files(this);
 
 	/** What the writer is changing. It is saved before the journal is closed in this page. */
 	writing?: Writing;
@@ -176,8 +231,11 @@ class Server {
 	#second = sessionStorage.getItem("journal"); // only while the journal is unlocked in this tab
 	/** The server repeats this to prove that it is still the same one. It must never be sent, because another program could receive it. */
 	#proof = sessionStorage.getItem("proof");
+	/** The page is about to follow a link that saves a file, and stays open. */
+	#isSavingFile = false;
 	#left = false; // the page was closed, or the browser keeps it for the Back button
 	#stream?: AbortController;
+	#broken = failure();
 	#contactTimer?: number;
 	#confirming?: Promise<void>;
 	#activityTimer?: number;
@@ -188,6 +246,7 @@ class Server {
 	#waitTimer?: number;
 	#settingsQueue: Promise<unknown> = Promise.resolve();
 	#settingsChanges = 0;
+	#backupsQuestions = 0;
 
 	async start() {
 		const token = location.hash.slice(1);
@@ -204,7 +263,8 @@ class Server {
 			this.#attend();
 		});
 		addEventListener("beforeunload", (event) => {
-			if (this.writing && !this.writing.mayClosePage()) event.preventDefault();
+			if (this.#isSavingFile) this.#isSavingFile = false;
+			else if (this.writing && !this.writing.mayClosePage()) event.preventDefault();
 		});
 		for (const type of ["input", "keydown", "pointerdown", "scroll"]) {
 			addEventListener(type, () => this.#noteActivity(), { capture: true, passive: true });
@@ -247,8 +307,8 @@ class Server {
 	}
 
 	/** Unlocks the restored journal in this tab. */
-	async restoreBackup(folder: string, backup: Backup, secret: Secret) {
-		await this.#open("/api/restore", { folder, ...backup, ...secret }, this.view === "none");
+	async restoreBackup(folder: string, backup: Backup, secret: Secret, withoutUnreadable: boolean) {
+		await this.#open("/api/restore", { folder, ...backup, ...secret, withoutUnreadable }, this.view === "none");
 	}
 
 	async suggestPassphrase(): Promise<string> {
@@ -339,10 +399,34 @@ class Server {
 		await this.#changeSettings("/api/theme", { theme });
 	}
 
+	/** Goes on until the backup after unlocking has finished, unless it is called again meanwhile. */
 	async loadBackups() {
 		const secret = this.#second;
-		const backups = await (await this.#send("/api/backups", { method: "GET" })).json();
-		if (secret === this.#second) this.backups = backups;
+		const question = ++this.#backupsQuestions;
+		let backups: Backups;
+		do {
+			backups = await (await this.#send("/api/backups", { method: "GET" })).json();
+			if (secret !== this.#second || question !== this.#backupsQuestions) return;
+			this.backups = backups;
+		} while (backups.running);
+	}
+
+	async loadCheck() {
+		const secret = this.#second;
+		const check = await (await this.#send("/api/check", { method: "GET" })).json();
+		if (secret === this.#second) this.check = check;
+	}
+
+	/** Reads the whole journal. This can take minutes. */
+	async checkNow() {
+		const secret = this.#second;
+		this.isChecking = true;
+		try {
+			const check = await this.#ask("/api/check");
+			if (secret === this.#second) this.check = check;
+		} finally {
+			this.isChecking = false;
+		}
 	}
 
 	/** An empty path keeps backups on this computer. */
@@ -355,7 +439,7 @@ class Server {
 		try {
 			await this.#send("/api/backups/make");
 		} finally {
-			await this.loadBackups().catch(() => {});
+			await Promise.allSettled([this.loadBackups(), this.loadCheck()]); // a backup can find damage
 		}
 	}
 
@@ -395,8 +479,18 @@ class Server {
 		return await this.#ask("/api/entries/read", { id });
 	}
 
-	async listEntries(range: Range, after?: object): Promise<EntryList> {
-		return await this.#ask("/api/entries/list", { ...range, after });
+	/** With a text, this waits until the search index is ready. */
+	async listEntries(range: Range, after: object | undefined, signal: AbortSignal): Promise<EntryList> {
+		for (;;) {
+			try {
+				const list = await this.#ask("/api/entries/list", { ...range, after }, { signal });
+				if (range.text) this.isSearchable = true;
+				return list;
+			} catch (error) {
+				if (!(error instanceof ServerError && error.code === "not_searchable")) throw error;
+				this.isSearchable = false; // it can be built again
+			}
+		}
 	}
 
 	async readDay(date: string, after?: object): Promise<DayEntries> {
@@ -483,6 +577,46 @@ class Server {
 		return tag && { tag, replacement: tags.find(({ id }) => id === tag.replacedBy) };
 	}
 
+	/** Adds a file to the journal. After that, it can be added to an entry. */
+	async addAttachment(file: File, signal: AbortSignal, onprogress: (progress: number) => void): Promise<Attachment> {
+		const headers = { "X-File-Name": encodeURIComponent(file.name.toWellFormed()) };
+		return await (await this.#send("/api/attachments/add", { body: file, headers, signal, onprogress })).json();
+	}
+
+	async fileAddresses(ids: string[]): Promise<string[]> {
+		return await this.#ask("/api/attachments/addresses", { ids });
+	}
+
+	/** This is not a change by the writer, so it does not count in changes. */
+	async storeThumbnail(original: string, thumbnail: Blob) {
+		await this.#send(`/api/attachments/${original}/thumbnail`, { body: thumbnail });
+	}
+
+	/** Fails when the stream breaks. The page's other requests have probably broken too, but Firefox does not report that for images. */
+	get broken(): Promise<never> {
+		return this.#broken.promise;
+	}
+
+	/** Tells whether the server can send a file. */
+	async canLoad(address: string): Promise<boolean> {
+		return (await statusOf(address)) === 200;
+	}
+
+	/**
+	 * Makes the browser save a file. The page asks first whether the server can send it, because an error would replace the page.
+	 * When a page follows a link, Firefox and Safari end all its other requests, so files that are being added would have to start over.
+	 */
+	async saveFile(id: string) {
+		const link = document.createElement("a");
+		link.href = `${await this.files.addressOf(id)}/save`;
+		if (this.covered) await this.#confirm();
+		const status = await statusOf(link.href);
+		if (status !== 200) throw new ServerError(saveFailures[status] ?? "");
+		if (this.writing?.uploads.isBusy) throw new ServerError("files_not_added");
+		this.#isSavingFile = true;
+		link.click();
+	}
+
 	/** Texts from out-of-date tabs that the writer has not been told about yet. */
 	async keptTexts(): Promise<Kept[]> {
 		return await (await this.#send("/api/kept", { method: "GET" })).json();
@@ -492,14 +626,17 @@ class Server {
 		await this.#send("/api/kept/told", { body: { kept, offset: offset() } });
 	}
 
-	/** Returns the path of the new folder. Aborting the signal stops the export, and the server then removes what it has written. */
-	async exportJournal(folder: string, signal: AbortSignal): Promise<string> {
-		return (await this.#ask("/api/export", { folder, offset: offset() }, { keepalive: false, signal })).folder;
+	/** The answer has the path of the new folder. Aborting the signal stops the export, and the server then removes what it has written. */
+	async exportJournal(folder: string, range: Range, signal: AbortSignal): Promise<{ folder: string; attachmentsMissing?: true }> {
+		return this.#ask("/api/export", { folder, ...range, offset: offset() }, { keepalive: false, signal });
 	}
 
-	/** Sets a copy of the damaged journal aside, and then deletes everything that is damaged. */
-	async repair() {
-		await this.#send("/api/repair");
+	/**
+	 * Sets a copy of the damaged journal aside, and then deletes everything that is damaged. Fails if the backups may still have a damaged
+	 * attachment, but it cannot be read there, unless the writer continues without it.
+	 */
+	async repair(withoutUnreadable: boolean) {
+		await this.#send("/api/repair", { body: { withoutUnreadable } });
 		this.repaired = this.state.damage;
 		this.#show("starting"); // the next screen can be the same one, but the journal can be changed there
 		await this.refresh();
@@ -546,7 +683,7 @@ class Server {
 		}
 	}
 
-	async #ask(path: string, body?: object, options?: { keepalive: boolean; signal: AbortSignal }): Promise<any> {
+	async #ask(path: string, body?: object, options?: { keepalive?: boolean; signal: AbortSignal }): Promise<any> {
 		return await (await this.#send(path, { body, ...options })).json();
 	}
 
@@ -660,11 +797,17 @@ class Server {
 					this.covered = false;
 					continue;
 				}
+				if (event === "searchable") {
+					this.isSearchable = true;
+					continue;
+				}
 				await this.#saveLast();
 				if (signal.aborted) return;
 				return event === "lock" ? this.#closeJournal() : this.#endSession("gone");
 			}
 			if (signal.aborted) return;
+			this.#broken.reject(new ServerError("interrupted"));
+			this.#broken = failure();
 			this.covered = true;
 			await this.#confirm();
 		} catch (error) {
@@ -782,10 +925,11 @@ class Server {
 
 	#show(view: View) {
 		if (this.#left) return;
-		if (view !== "open" && this.writing?.stop() === false) this.notice = "text_unsaved";
 		if (view !== "open") {
-			this.settings = this.backups = undefined;
-			this.asksAboutOlderCopies = false;
+			this.notice = this.writing?.stop() ?? this.notice;
+			this.settings = this.backups = this.check = undefined;
+			this.asksAboutOlderCopies = this.isSearchable = false;
+			this.files = new Files(this);
 		}
 		if (this.#newKey && view !== this.view && view !== "open") this.notice = this.isNewKeyUseless ? "key_useless" : "key_unsure";
 		this.view = view;
@@ -801,17 +945,18 @@ class Server {
 	 * request was sent but not answered in time, even if the server is gone or the journal is locked by now. If id is given, the
 	 * server notices when the browser sends the request again by itself.
 	 */
-	async #send(path: string, { secret = this.#secret, body, id, ...options }: { secret?: string | null; body?: object; id?: string } & Omit<RequestInit, "body"> = {}) {
+	async #send(path: string, { secret = this.#secret, body, id, headers, onprogress, ...options }: Options = {}) {
 		this.#refuseIfGone();
 		if (body && this.covered && !presencePaths.includes(path)) await this.#confirm();
 		let response: Response;
 		try {
-			response = await fetch(path, {
+			const request = {
 				method: "POST",
-				headers: { Authorization: `Bearer ${secret}`, ...(body && { "Content-Type": "application/json" }), ...(id && { "Idempotency-Key": id }) },
-				body: body && JSON.stringify(body),
+				headers: { Authorization: `Bearer ${secret}`, ...(body && { "Content-Type": body instanceof Blob ? body.type : "application/json" }), ...(id && { "Idempotency-Key": id }), ...headers },
+				body: body instanceof Blob ? body : body && JSON.stringify(body),
 				...options,
-			});
+			};
+			response = await (onprogress ? fetchWithProgress(path, request, onprogress) : fetch(path, request));
 		} catch {
 			if (!this.#left && !options.signal?.aborted && path !== "/api/contact") {
 				this.covered = true;
@@ -839,8 +984,33 @@ class Server {
 
 const sleep = (time: number) => new Promise<void>((resolve) => setTimeout(resolve, time));
 
+/** With fetch, a page cannot see how much of the body has been sent. */
+function fetchWithProgress(path: string, { method, headers, body, signal }: UploadRequest, onprogress: (progress: number) => void): Promise<Response> {
+	signal?.throwIfAborted();
+	const { promise, resolve, reject } = Promise.withResolvers<Response>();
+	const request = new XMLHttpRequest();
+	request.open(method, path);
+	for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
+	request.upload.onprogress = ({ loaded, total }) => onprogress(loaded / (total || 1));
+	request.onload = () => resolve(new Response(request.responseText, { status: request.status }));
+	request.onloadend = () => reject(new TypeError("the request was interrupted")); // does nothing after onload
+	signal?.addEventListener("abort", () => request.abort());
+	request.send(body);
+	return promise;
+}
+
+/** Returns 0 if there is no answer. */
+const statusOf = (address: string) => fetch(address, { method: "HEAD" }).then(({ status }) => status, () => 0);
+
 /** How many minutes the time here is ahead of UTC. */
 const offset = () => -new Date().getTimezoneOffset();
+
+/** A promise that only fails. Browsers do not report that as an error if nothing is waiting for it. */
+function failure() {
+	const failure = Promise.withResolvers<never>();
+	failure.promise.catch(() => {});
+	return failure;
+}
 
 async function* lines(body: ReadableStream<BufferSource>) {
 	const reader = body.pipeThrough(new TextDecoderStream()).getReader();

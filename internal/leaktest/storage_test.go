@@ -43,6 +43,8 @@ func TestNothingReadableReachesTheDisk(t *testing.T) {
 		if err := log.Close(); err != nil {
 			t.Fatal(err)
 		}
+		requireLogged(t, folder, "an attachment is missing from the export", "an attachment is damaged", "did not repair the journal", "a request failed",
+			"ignored records that cannot be understood", "could not remove unused attachments")
 	}, func(found, searched map[string]bool) {
 		for place := range found {
 			if !strings.HasPrefix(place, exportsFolder) {
@@ -50,12 +52,34 @@ func TestNothingReadableReachesTheDisk(t *testing.T) {
 			}
 		}
 		files := strings.Join(slices.Sorted(maps.Keys(searched)), "\n")
-		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", "journal/journal.db.tmp", "attachments/[0-9a-f]+.tmp", "copy/journal.db", "duplicate/journal.db", "duplicate/attachments/[0-9a-f]+", "logs/", "settings.json", "settings.damaged.json", "app/running", "app/journal/journal.db", "app/restoring/journal.db", "app/repairing/journal.db", "app/set-aside/[^/]+/journal.db", "app/deleting/journal.db", "app/journal/journal.db.tmp", `(?m)^app/backups/[0-9a-f]+/[0-9T-]+Z\.db$`, "chosen drive-unplugged/Deer Dairy backups/", "entries/journal.db-journal", `(?m)^backed-up/[0-9a-f]+\.tmp$`, `(?m)^backups/[0-9a-f]+/[0-9T-]+Z\.db$`, `(?m)^backups/[0-9a-f]+/[0-9T-]+Z\.db\.tmp`, exportsFolder + "/Deer Dairy export [-0-9]+/2026/2026-12-24.md"} {
+		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", "journal/journal.db.tmp", "attachments/[0-9a-f]+.tmp", "copy/journal.db", "duplicate/journal.db", "duplicate/attachments/[0-9a-f]+", "logs/", "settings.json", "settings.damaged.json", "app/running", "app/journal/journal.db", "app/restoring/journal.db", "app/repairing/journal.db", "app/set-aside/[^/]+/journal.db", "app/deleting/journal.db", "app/journal/journal.db.tmp", "app/journal/checks.json", "app/journal/attachments/[0-9a-f]+.tmp", "app/restoring/attachments/", "app/repairing/attachments/", "app/set-aside/[^/]+/attachments/", `(?m)^app/backups/[0-9a-f]+/[0-9T-]+Z\.files$`, "app/backups/[0-9a-f]+/attachments/", `(?m)^app/backups/[0-9a-f]+/[0-9T-]+Z\.db$`, "chosen drive-unplugged/Deer Dairy backups/", "entries/journal.db-journal", `(?m)^backed-up/[0-9a-f]+\.tmp$`, `(?m)^backups/[0-9a-f]+/[0-9T-]+Z\.db$`, `(?m)^backups/[0-9a-f]+/[0-9T-]+Z\.files$`, "(?m)^backups/[0-9a-f]+/attachments/[0-9a-f]+.tmp", `(?m)^backups/[0-9a-f]+/[0-9T-]+Z\.db\.tmp`, exportsFolder + "/Deer Dairy export [-0-9]+/2026/2026-12-24.md", exportsFolder + "/Deer Dairy export [-0-9]+/2026/attachments/"} {
 			if !regexp.MustCompile(name).MatchString(files) {
 				t.Errorf("%s was not searched. These files were:\n%s", name, files)
 			}
 		}
 	})
+}
+
+// requireLogged makes sure that the test really reached the failures it is meant to reach.
+func requireLogged(t *testing.T, folder string, messages ...string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(folder, "logs", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged strings.Builder
+	for _, path := range files {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logged.Write(content)
+	}
+	for _, message := range messages {
+		if !strings.Contains(logged.String(), fmt.Sprintf("msg=%q", message)) {
+			t.Errorf("%q was never logged", message)
+		}
+	}
 }
 
 func useLogAndSettings(t *testing.T, folder string) {
@@ -71,6 +95,10 @@ func useLogAndSettings(t *testing.T, folder string) {
 	if err := errors.Join(err, settings.Open(folder).Change(func(changed *settings.Settings) { changed.Port = 51234 })); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func pathsIn(folder, name string) securestore.Paths {
+	return securestore.Paths{Database: filepath.Join(folder, name, "journal.db"), Attachments: filepath.Join(folder, name, "attachments")}
 }
 
 func useStorage(t *testing.T, folder string) {
@@ -92,9 +120,6 @@ func useStorage(t *testing.T, folder string) {
 		}
 		slog.Info("failed", "error", err)
 	}
-	pathsIn := func(name string) securestore.Paths {
-		return securestore.Paths{Database: filepath.Join(folder, name, "journal.db"), Attachments: filepath.Join(folder, name, "attachments")}
-	}
 	passphrase := func(name string) securestore.Passphrase {
 		found, err := securestore.NewPassphrase(name + " passphrase é " + recognizable)
 		must(err)
@@ -109,7 +134,7 @@ func useStorage(t *testing.T, folder string) {
 		return fmt.Appendf(nil, `{%q:%q}`, recognizable, strings.Repeat(text, length))
 	}
 
-	ctx, paths := t.Context(), pathsIn("journal")
+	ctx, paths := t.Context(), pathsIn(folder, "journal")
 	store, err := securestore.Create(ctx, paths, passphrase("first"), recoveryKey(firstRecoveryKey), journal.ContentVersion, time.Now())
 	must(err)
 	save := func(change func(tx *securestore.Tx) error) error {
@@ -180,14 +205,14 @@ func useStorage(t *testing.T, folder string) {
 			slog.Info("read", "file", file)
 		}
 	}
-	older, err := securestore.OpenCopy(ctx, pathsIn("copy"), passphrase("first"), journal.ContentVersion)
+	older, err := securestore.OpenCopy(ctx, pathsIn(folder, "copy"), passphrase("first"), journal.ContentVersion)
 	must(err)
 	readAll(older)
 	must(older.Close())
-	current, err := store.CopyTo(ctx, filepath.Join(folder, "current copy.db"))
+	current, _, err := store.CopyTo(ctx, securestore.Paths{Database: filepath.Join(folder, "current copy.db"), Attachments: pathsIn(folder, "copy").Attachments})
 	must(err)
 	slog.Info("copied", "secret", current)
-	_, err = securestore.OpenCopy(ctx, pathsIn("copy"), current, journal.ContentVersion)
+	_, err = securestore.OpenCopy(ctx, pathsIn(folder, "copy"), current, journal.ContentVersion)
 	mustFail(err)
 	must(store.RemoveRecoveryKey(ctx, passphrase("second")), store.Close())
 
@@ -204,7 +229,7 @@ func useStorage(t *testing.T, folder string) {
 	}
 	slog.Info("found", "record", found[0], "file", found[1])
 	mustFail(save(func(tx *securestore.Tx) error { return nil }))
-	must(os.Mkdir(filepath.Join(folder, "duplicate"), 0o700), store.Duplicate(ctx, pathsIn("duplicate")))
+	must(os.Mkdir(filepath.Join(folder, "duplicate"), 0o700), store.Duplicate(ctx, pathsIn(folder, "duplicate")))
 	file := written(found[1].ID, long)
 	must(store.Repair(ctx, func(tx *securestore.Tx) error {
 		err := errors.Join(tx.Put(found[0].ID, text, content(long)), tx.PutFile(file, text))
@@ -212,7 +237,7 @@ func useStorage(t *testing.T, folder string) {
 		return err
 	}))
 	readAll(store)
-	must(store.CheckFiles(ctx, securestore.ID{}, func(securestore.ID, *securestore.Damage) {}), store.RemoveUnusedFiles(ctx))
+	must(store.CheckFiles(ctx, securestore.ID{}, securestore.FullSpeed, func(securestore.ID, *securestore.Damage) {}), store.RemoveUnusedFiles(ctx))
 	must(save(func(tx *securestore.Tx) error { return errors.Join(tx.Delete(record), tx.Delete(photo)) }), store.Close())
 
 	overwrite(t, paths.Database, make([]byte, 4096), func(int64) int64 { return 4 * 32768 }) // the first page of the groups
@@ -228,6 +253,9 @@ func useStorage(t *testing.T, folder string) {
 	}))
 	readAll(store)
 	must(store.Close())
+	j, err := journal.Open(ctx, paths, passphrase("second"), time.Now()) // ignores the records, because they are not from a real journal
+	must(err)
+	must(j.Close())
 }
 
 type atEnd func() error

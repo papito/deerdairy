@@ -67,7 +67,7 @@ func TestEveryOperationCanBeCancelledAtAnyMoment(t *testing.T) {
 		})},
 		"copying": {"", with(func(ctx context.Context, store *Store) error {
 			path := store.path + ".copy"
-			_, err := store.CopyTo(ctx, path)
+			_, _, err := store.CopyTo(ctx, Paths{path, store.folder})
 			if _, statErr := os.Stat(path); (statErr == nil) != (err == nil) {
 				t.Errorf("copying: %v, the copy: %v", err, statErr)
 			}

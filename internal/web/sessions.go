@@ -35,6 +35,7 @@ const (
 	launchToken        // from the address of a new tab. It can be tried only once
 	tabToken           // from the running file
 	session            // either secret of a session
+	fileAddress        // from addressesOf, as part of the path, because images and links cannot send a secret
 	// limitedJournal is the second secret, which a session gets by unlocking the journal. It is also accepted if the journal
 	// was unlocked with the recovery key and the new passphrase is not set yet.
 	limitedJournal
@@ -61,6 +62,9 @@ type unlocking struct {
 	*app.Handle
 	// usedKey is the recovery key that unlocked the journal, until a new passphrase is set.
 	usedKey *securestore.RecoveryKey
+
+	addresses map[securestore.ID]secret // the random part of the address of each file
+	files     map[hash]securestore.ID   // by address
 }
 
 func newSessions(now func() time.Time) (_ *sessions, tab secret) {
@@ -94,7 +98,7 @@ func (s *sessions) unlock(handle *app.Handle, usedKey *securestore.RecoveryKey) 
 	defer s.mu.Unlock()
 	maps.DeleteFunc(s.unlocked, func(_ hash, u *unlocking) bool { return u.Ended() })
 	second := newSecret()
-	s.unlocked[hashOf(second)] = &unlocking{handle, usedKey}
+	s.unlocked[hashOf(second)] = &unlocking{Handle: handle, usedKey: usedKey, addresses: make(map[securestore.ID]secret), files: make(map[hash]securestore.ID)}
 	if usedKey != nil {
 		go func() {
 			<-handle.End()
@@ -113,6 +117,41 @@ func (s *sessions) usedKey(r *http.Request) *securestore.RecoveryKey {
 		return u.usedKey
 	}
 	return nil
+}
+
+// addressesOf returns an address for each file, which works until the handle of the session ends. Until then, the session always
+// gets the same address for the same file. The files do not have to exist.
+func (s *sessions) addressesOf(r *http.Request, files []securestore.ID) ([]string, error) {
+	hash, _ := givenHash(r)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.unlocked[hash]
+	if u == nil {
+		return nil, errLocked
+	}
+	found := make([]string, len(files))
+	for i, id := range files {
+		address, known := u.addresses[id]
+		if !known {
+			address = newSecret()
+			u.addresses[id], u.files[hashOf(address)] = address, id
+		}
+		found[i] = "/files/" + address.Reveal()
+	}
+	return found, nil
+}
+
+// file returns nil if no session has the address of the request.
+func (s *sessions) file(r *http.Request) (*app.Handle, securestore.ID) {
+	address := hashOf(securestore.Hide(r.PathValue("address")))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.unlocked {
+		if id, found := u.files[address]; found && !u.Ended() {
+			return u.Handle, id
+		}
+	}
+	return nil, securestore.ID{}
 }
 
 // forgetUsedKeys must be called when a new passphrase was set, no matter in which session.
@@ -149,8 +188,14 @@ func (s *sessions) isRepeated(r *http.Request, accepted bool) bool {
 	return s.repeatable[id]
 }
 
-// check returns the handle that belongs to a second secret.
+// check returns the handle that belongs to a second secret or to the address of a file.
 func (s *sessions) check(r *http.Request, needed access) (*app.Handle, error) {
+	if needed == fileAddress {
+		if handle, _ := s.file(r); handle != nil {
+			return handle, nil
+		}
+		return nil, errUnauthorized
+	}
 	hash, found := givenHash(r)
 	if !found {
 		return nil, errUnauthorized

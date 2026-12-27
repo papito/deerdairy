@@ -134,7 +134,7 @@ func TestBackupsOfAnotherComputerAreKeptByTheSameRules(t *testing.T) {
 			if _, err := Make(t.Context(), j, root, now); err != nil {
 				t.Fatal(err)
 			}
-			want := append(test.kept, test.now)
+			want := append(test.kept, test.now, listName(test.now), "attachments")
 			slices.Sort(want)
 			if got := everythingIn(t, filepath.Join(root, j.ID().String())); !slices.Equal(got, want) {
 				t.Errorf("kept\n%q, want\n%q", got, want)
@@ -161,7 +161,7 @@ func TestOnlyBackupsOfTheSameJournalAreDeleted(t *testing.T) {
 		own+"/notes.txt",
 		own+"/2019-01-01T00-00-01Z.db/notes.txt",
 	)
-	want := append(everythingIn(t, root), own+"/"+names[0])
+	want := append(everythingIn(t, root), own+"/"+names[0], own+"/"+listName(names[0]))
 	slices.Sort(want)
 	place(t, root, own+"/2020-01-01T00-00-01Z.db")
 
@@ -182,7 +182,7 @@ func TestBackupIsMadeEvenIfAnOlderOneCannotBeDeleted(t *testing.T) {
 	older := "2026-12-26T08-00-00Z.db"
 	place(t, folder, older)
 	doAtSteps(t, func(step int) {
-		if step == 9 { // the new backup has its name
+		if step == 10 { // the new backup has its name
 			disktest.SetRights(t, folder, disktest.ReadingOnly)
 		}
 	})
@@ -191,7 +191,7 @@ func TestBackupIsMadeEvenIfAnOlderOneCannotBeDeleted(t *testing.T) {
 	if err != nil || filepath.Base(made.Paths().Database) != names[0] {
 		t.Errorf("made %v, %v", made.Made, err)
 	}
-	if got, want := everythingIn(t, folder), []string{older, names[0]}; !slices.Equal(got, want) {
+	if got, want := everythingIn(t, folder), []string{older, names[0], listName(names[0]), "attachments"}; !slices.Equal(got, want) {
 		t.Errorf("the folder holds %q, want %q", got, want)
 	}
 }

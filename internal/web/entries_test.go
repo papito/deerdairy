@@ -80,23 +80,31 @@ func (w writer) id(path, body, after string) string {
 	return found
 }
 
-func TestEntriesTagsAndDays(t *testing.T) {
+func TestEntriesTagsAttachmentsAndDays(t *testing.T) {
 	w := newWriter(t)
-	w.expectAnswer("/api/entries/save", w.saveBody(firstEntry, 1, `"base":0,"text":"# One\n\nmore","newTags":["Work"]`), `{"revision":7,"tags":[ID]}`)
-	w.expectAnswer("/api/entries/save", w.saveBody(secondEntry, 1, `"newTags":["work"]`), `{"revision":7,"tags":[ID]}`)
-	w.expectAnswer("/api/entries/save", w.saveBody(firstEntry, 2, `"text":"# Two\n\nmore","removeTags":[],"addTags":[]`), `{"revision":7,"tags":[ID]}`)
+	attachment := w.addFile("lake.jpg", "", []byte("\xff\xd8\xff\xe0.")).ID.String()
+	const photo = `{"id":ID,"name":"lake.jpg","type":"image/jpeg","size":5,"image":true}`
+	w.expectAnswer("/api/entries/save", w.saveBody(firstEntry, 1, `"base":0,"text":"# One\n\nmore","newTags":["Work"],"addAttachments":["`+attachment+`"]`),
+		`{"revision":7,"tags":[ID],"attachments":[ID]}`)
+	w.expectAnswer("/api/entries/save", w.saveBody(secondEntry, 1, `"newTags":["work"]`), `{"revision":7,"tags":[ID],"attachments":[]}`)
+	w.expectAnswer("/api/entries/save", w.saveBody(firstEntry, 2, `"text":"# Two\n\nmore","removeTags":[],"addTags":[]`), `{"revision":7,"tags":[ID],"attachments":[ID]}`)
 	w.expectAnswer("/api/entries/save", strings.Replace(w.saveBody(firstEntry, 1, `"text":"late"`), `"session":"0`, `"session":"1`, 1),
 		`{"revision":0,"outOfDate":true,"kept":{"entry":"01234","pastVersion":ID}}`)
 
-	const first = `{"id":"01234","revision":7,"text":"# Two\n\nmore","date":"2026-12-24","tags":[ID],"created":TIME,"edited":TIME,"writtenOnAnotherDay":true}`
+	const first = `{"id":"01234","revision":7,"text":"# Two\n\nmore","date":"2026-12-24","tags":[ID],"attachments":[` + photo + `],"created":TIME,"edited":TIME,"writtenOnAnotherDay":true}`
 	one := fmt.Sprintf(`{"id":%q}`, firstEntry)
 	w.expectAnswer("/api/entries/read", one, first)
 	w.expectAnswer("/api/day", `{"date":"2026-12-24"}`,
-		`{"entries":[`+first+`,{"id":"abcde","revision":7,"text":"","date":"2026-12-24","tags":[ID],"created":TIME,"edited":TIME,"writtenOnAnotherDay":true}],"total":2}`)
+		`{"entries":[`+first+`,{"id":"abcde","revision":7,"text":"","date":"2026-12-24","tags":[ID],"attachments":[],"created":TIME,"edited":TIME,"writtenOnAnotherDay":true}],"total":2}`)
 	w.expectAnswer("/api/day", `{"date":"2026-12-25"}`, `{"entries":[],"total":0,"previousDay":"2026-12-24"}`)
 	w.expectAnswer("/api/entries/list", `{}`,
-		`{"entries":[{"id":"01234","firstLine":"Two","date":"2026-12-24","tags":[ID]},{"id":"abcde","firstLine":"","date":"2026-12-24","tags":[ID]}],"total":2,"days":1}`)
-	w.expectAnswer("/api/entries/list", `{"from":"2026-12-25","to":"2026-12-31","tag":`+w.id("/api/tags", "", "")+`}`, `{"entries":[],"total":0}`)
+		`{"entries":[{"id":"01234","firstLine":"Two","date":"2026-12-24","tags":[ID],"attachments":[`+photo+`]},{"id":"abcde","firstLine":"","date":"2026-12-24","tags":[ID],"attachments":[]}],"total":2,"days":1}`)
+	w.expectAnswer("/api/entries/list", `{"from":"2026-12-25","to":"2026-12-31","tags":[`+w.id("/api/tags", "", "")+`]}`, `{"entries":[],"total":0}`)
+	w.expectAnswer("/api/entries/list", `{"text":"mor \"lake\"","tags":[`+w.id("/api/tags", "", "")+`]}`,
+		`{"entries":[],"total":0}`)
+	w.expectAnswer("/api/entries/list", `{"text":"two lake mor","tags":[`+w.id("/api/tags", "", "")+`]}`,
+		`{"entries":[{"id":"01234","firstLine":"Two","date":"2026-12-24","tags":[ID],"attachments":[`+photo+`],"firstLineMarks":[{"start":0,"end":3}],`+
+			`"excerpt":{"text":"more","marks":[{"start":0,"end":4}]},"matchingNames":[{"text":"lake.jpg","marks":[{"start":0,"end":4}]}]}],"total":1,"days":1}`)
 	w.expectAnswer("/api/calendar", `{"from":"2026-11-29","to":"2027-01-02"}`, `[{"date":"2026-12-24","entries":2,"tags":[ID]}]`)
 	w.expectAnswer("/api/tags", "", `{"tags":[{"id":ID,"name":"Work","entries":2,"withNothingElse":1}],"deleted":[]}`)
 	w.expectAnswer("/api/kept", "", `[{"entry":"01234","pastVersion":ID}]`)
@@ -104,11 +112,11 @@ func TestEntriesTagsAndDays(t *testing.T) {
 	w.expectAnswer("/api/kept", "", `[]`)
 
 	version := `{"id":` + w.id("/api/past-versions/list", one, "") + `}`
-	w.expectAnswer("/api/past-versions/list", one, `[{"id":ID,"tags":[ID],"edited":TIME,"kept":TIME,"until":TIME,"fromOutdatedTab":true}]`)
-	w.expectAnswer("/api/past-versions/read", version, `{"id":ID,"tags":[ID],"edited":TIME,"kept":TIME,"until":TIME,"fromOutdatedTab":true,"text":"late"}`)
+	w.expectAnswer("/api/past-versions/list", one, `[{"id":ID,"tags":[ID],"attachments":[`+photo+`],"edited":TIME,"kept":TIME,"until":TIME,"fromOutdatedTab":true}]`)
+	w.expectAnswer("/api/past-versions/read", version, `{"id":ID,"tags":[ID],"attachments":[`+photo+`],"edited":TIME,"kept":TIME,"until":TIME,"fromOutdatedTab":true,"text":"late"}`)
 	w.post("/api/past-versions/restore", version, 204)
 	w.expectAnswer("/api/entries/list", `{"to":"2026-12-24"}`,
-		`{"entries":[{"id":"01234","firstLine":"late","date":"2026-12-24","tags":[ID]},{"id":"abcde","firstLine":"","date":"2026-12-24","tags":[ID]}],"total":2,"days":1}`)
+		`{"entries":[{"id":"01234","firstLine":"late","date":"2026-12-24","tags":[ID],"attachments":[`+photo+`]},{"id":"abcde","firstLine":"","date":"2026-12-24","tags":[ID],"attachments":[]}],"total":2,"days":1}`)
 	w.post("/api/past-versions/clear", one, 204)
 	w.expectAnswer("/api/past-versions/list", one, `[]`)
 
@@ -117,11 +125,12 @@ func TestEntriesTagsAndDays(t *testing.T) {
 	w.expectAnswer("/api/tags", "", `{"tags":[{"id":ID,"name":"Work","color":"teal","emoji":"🏃","entries":2,"withNothingElse":1}],"deleted":[]}`)
 	w.post("/api/tags/delete", `{"id":`+tag+`}`, 204)
 	w.expectAnswer("/api/tags", "", `{"tags":[],"deleted":[{"id":ID,"name":"Work","color":"teal","emoji":"🏃","deleted":TIME,"until":TIME,"entries":2,"returning":1,"entriesGone":1,"pastVersionsGone":0}]}`)
-	w.expectAnswer("/api/recently-deleted", `{}`, `{"entries":[{"id":"abcde","firstLine":"","date":"2026-12-24","tags":[],"deleted":TIME,"until":TIME,"neededTag":ID}],"total":1}`)
+	w.expectAnswer("/api/recently-deleted", `{}`, `{"entries":[{"id":"abcde","firstLine":"","date":"2026-12-24","tags":[],"attachments":[],"deleted":TIME,"until":TIME,"neededTag":ID}],"total":1}`)
 	w.post("/api/entries/restore", fmt.Sprintf(`{"id":%q}`, secondEntry), 204)
 
 	revision := anyRevision.FindString(w.post("/api/entries/read", fmt.Sprintf(`{"id":%q}`, secondEntry), 200))
-	w.save(secondEntry, 2, strings.Replace(revision, "revision", "base", 1)+`,"text":"b","newTags":["Home"]`)
+	w.save(secondEntry, 2, strings.Replace(revision, "revision", "base", 1)+`,"text":"b","newTags":["Home"],"addAttachments":["`+attachment+`"]`)
+	w.expectAnswer("/api/entries/save", w.saveBody(secondEntry, 3, `"removeAttachments":["`+attachment+`"]`), `{"revision":7,"tags":[ID,ID],"attachments":[]}`)
 	w.expect("POST", "/api/tags/change", w.secret, `{"id":`+tag+`,"name":"HOME"}`, 409, `{"error":"tag_name_taken","tag":`+w.id("/api/tags", "", "")+`}`)
 	w.post("/api/tags/merge", `{"id":`+tag+`,"into":`+w.id("/api/tags", "", "")+`}`, 204)
 	w.post("/api/tags/delete-for-good", `{"id":`+tag+`}`, 204)
@@ -185,7 +194,7 @@ func TestSavesThatThePageHasToExplain(t *testing.T) {
 		w.expect("POST", "/api/entries/save", w.secret, fits(size), 413, `{"error":"too_large"}`)
 	}
 	w.expectAnswer("/api/entries/list", `{}`, `{"entries":[],"total":0}`)
-	w.expectAnswer("/api/entries/save", fits(maxEntry), `{"revision":7,"tags":[]}`)
+	w.expectAnswer("/api/entries/save", fits(maxEntry), `{"revision":7,"tags":[],"attachments":[]}`)
 	w.id("/api/entries/list", `{}`, "")
 	w.save(secondEntry, 1, `"newTags":["Work"]`)
 	w.expect("POST", "/api/tags/change", w.secret, `{"id":`+w.id("/api/tags", "", "")+`,"emoji":"no"}`, 400, `{"error":"not_an_emoji"}`)
@@ -225,7 +234,7 @@ func TestChangesFinishWithoutThePage(t *testing.T) {
 	tag := w.id("/api/tags", "", "")
 	w.sendAndLeave("/api/entries/save", w.secret, w.saveBody(firstEntry, 2, `"text":"b"`))
 	w.sendAndLeave("/api/tags/delete", w.secret, `{"id":`+tag+`}`)
-	const want = `{"entries":[{"id":"` + firstEntry + `","firstLine":"b","date":"2026-12-24","tags":[]}],"total":1,"days":1}`
+	const want = `{"entries":[{"id":"` + firstEntry + `","firstLine":"b","date":"2026-12-24","tags":[],"attachments":[]}],"total":1,"days":1}`
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if got := w.post("/api/entries/list", `{}`, 200); got == want {
 			return

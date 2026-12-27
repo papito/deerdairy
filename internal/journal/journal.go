@@ -28,8 +28,11 @@ type Journal struct {
 	sessions     map[sessionKey]*session
 	settingsID   securestore.ID // ID{} while no record has the settings
 	lastBackup   time.Time
-	lastBackupID securestore.ID // ID{} while no record has the last backup
-	unsure       *transaction   // the last save, while it is unknown whether it succeeded
+	lastBackupID securestore.ID          // ID{} while no record has the last backup
+	unsure       *transaction            // the last save, while it is unknown whether it succeeded
+	unsaved      map[securestore.ID]bool // the attachments that were added since Open, and that no entry has had yet
+	index        *index                  // nil unless KeepIndex is running
+	indexed      chan struct{}           // see Indexed
 }
 
 // Create makes a new journal and opens it. It never replaces anything. The recovery key can be nil.
@@ -37,9 +40,16 @@ func Create(ctx context.Context, paths securestore.Paths, passphrase ChosenPassp
 	return read(securestore.Create(ctx, paths, passphrase.passphrase, recoveryKey, ContentVersion, now))
 }
 
-// Open unlocks a journal with its passphrase or recovery key, and removes what was deleted or replaced longer ago than KeepFor.
-func Open(ctx context.Context, paths securestore.Paths, secret securestore.Secret, now time.Time) (*Journal, error) {
-	j, err := read(securestore.Open(ctx, paths, secret, ContentVersion))
+// Open unlocks a journal with its passphrase or recovery key, and removes what was deleted or replaced longer ago than KeepFor. It
+// reads the suspected attachments completely. In others, it notices only damage that changes the size of the file.
+func Open(ctx context.Context, paths securestore.Paths, secret securestore.Secret, now time.Time, suspected ...securestore.ID) (*Journal, error) {
+	store, err := securestore.Open(ctx, paths, secret, ContentVersion)
+	if err == nil {
+		if err = store.ConfirmDamage(ctx, suspected); err != nil {
+			_ = store.Close()
+		}
+	}
+	j, err := read(store, err)
 	if err == nil {
 		j.cleanUp(ctx, now)
 	}
@@ -55,21 +65,23 @@ func read(store *securestore.Store, err error) (opened *Journal, _ error) {
 			_ = store.Close()
 		}
 	}()
-	j := &Journal{store: store, view: newView(), sessions: make(map[sessionKey]*session)}
+	j := &Journal{store: store, view: newView(), sessions: make(map[sessionKey]*session), unsaved: make(map[securestore.ID]bool), indexed: make(chan struct{})}
 	j.settings.Store(&defaultSettings)
-	unknown := 0
 	for record, err := range store.Records() {
 		if err != nil {
 			return nil, err
 		}
 		if err := j.learn(record); err != nil {
-			unknown++
+			j.notUnderstood = append(j.notUnderstood, string(record.Content()))
 		}
+	}
+	if err := j.learnAttachments(); err != nil {
+		return nil, err
 	}
 	slices.SortFunc(j.live, compareEntries)
 	slices.SortFunc(j.deleted, latestDeletedFirst)
-	if unknown > 0 {
-		slog.Error("ignored records that cannot be understood", "count", unknown)
+	if count := len(j.notUnderstood); count > 0 {
+		slog.Error("ignored records that cannot be understood", "count", count)
 	}
 	return j, nil
 }
@@ -141,6 +153,9 @@ func (j *Journal) Close() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.view, j.sessions, j.unsure = nil, nil, nil
+	if j.index != nil {
+		j.index.tell()
+	}
 	return err
 }
 
@@ -182,14 +197,19 @@ type transaction struct {
 	journal *Journal
 	after   []func() // changes what is known in memory
 
-	last        securestore.ID // the last changed record. It shows later whether the save succeeded
+	last        securestore.ID // the last changed record or file. It shows later whether the save succeeded
 	lastDeleted bool
 }
 
 // update needs j.mu. A changedAt of zero means that this does not count as a change by the writer.
 func (j *Journal) update(ctx context.Context, changedAt time.Time, do func(*transaction) error) error {
+	return j.commit(do, func(change func(*securestore.Tx) error) error { return j.store.Update(ctx, changedAt, change) })
+}
+
+// commit needs j.mu, and a function that calls Update or Repair of the store.
+func (j *Journal) commit(do func(*transaction) error, save func(change func(*securestore.Tx) error) error) error {
 	var saving *transaction
-	err := j.store.Update(ctx, changedAt, func(tx *securestore.Tx) error {
+	err := save(func(tx *securestore.Tx) error {
 		saving = &transaction{Tx: tx, journal: j}
 		return do(saving)
 	})
@@ -208,13 +228,13 @@ func (tx *transaction) apply() {
 }
 
 func (tx *transaction) isSaved(store *securestore.Store) (bool, error) {
-	record, err := store.Record(tx.last)
+	version, err := store.Version(tx.last)
 	if errors.Is(err, securestore.ErrNotFound) {
 		return tx.lastDeleted, nil
 	} else if err != nil {
 		return false, err
 	}
-	return !tx.lastDeleted && record.Version() == tx.Version(), nil
+	return !tx.lastDeleted && version == tx.Version(), nil
 }
 
 func (tx *transaction) put(id securestore.ID, description string, record any, after func()) error {
@@ -222,13 +242,17 @@ func (tx *transaction) put(id securestore.ID, description string, record any, af
 	if err != nil {
 		return err
 	}
-	tx.last, tx.lastDeleted, tx.after = id, false, append(tx.after, after)
+	tx.note(id, false, after)
 	return tx.Put(id, description, content)
 }
 
 func (tx *transaction) delete(id securestore.ID, after func()) error {
-	tx.last, tx.lastDeleted, tx.after = id, true, append(tx.after, after)
+	tx.note(id, true, after)
 	return tx.Delete(id)
+}
+
+func (tx *transaction) note(id securestore.ID, deleted bool, after func()) {
+	tx.last, tx.lastDeleted, tx.after = id, deleted, append(tx.after, after)
 }
 
 func (tx *transaction) entry(id securestore.ID) (entryRecord, error) { return readEntry(tx.Record(id)) }
@@ -240,16 +264,29 @@ func (tx *transaction) pastVersion(id securestore.ID) (pastVersionRecord, error)
 // putEntry takes the revision that the entry will have. A change to a tag itself keeps the old one.
 func (tx *transaction) putEntry(id securestore.ID, revision int64, record entryRecord) error {
 	e := newEntry(id, revision, record)
-	return tx.put(id, string(record.Date), record, func() { tx.journal.putEntry(e) })
+	return tx.put(id, string(record.Date), record, func() {
+		// The text is still the same if the revision is.
+		if old := tx.journal.entries[id]; old == nil || old.revision != revision || old.isDeleted() != e.isDeleted() {
+			tx.journal.indexAgain(id)
+		}
+		tx.journal.putEntry(e)
+		tx.journal.noteSaved(e.Attachments)
+	})
 }
 
 func (tx *transaction) deleteEntry(id securestore.ID) error {
-	return tx.delete(id, func() { tx.journal.removeEntry(id) })
+	return tx.delete(id, func() {
+		tx.journal.removeEntry(id)
+		tx.journal.indexAgain(id)
+	})
 }
 
 func (tx *transaction) putPastVersion(id securestore.ID, record pastVersionRecord) error {
 	p := newPastVersion(id, record)
-	return tx.put(id, pastVersionKind, record, func() { tx.journal.pastVersions[id] = p })
+	return tx.put(id, pastVersionKind, record, func() {
+		tx.journal.pastVersions[id] = p
+		tx.journal.noteSaved(p.Attachments)
+	})
 }
 
 func (tx *transaction) deletePastVersion(id securestore.ID) error {
@@ -273,9 +310,9 @@ func (j *Journal) CheckSecret(ctx context.Context, secret securestore.Secret) er
 	return j.store.CheckSecret(ctx, secret)
 }
 
-// CopyTo writes a copy of the database to a new file: see [securestore.Store.CopyTo].
-func (j *Journal) CopyTo(ctx context.Context, path string) (securestore.CopySecret, error) {
-	return j.store.CopyTo(ctx, path)
+// CopyTo writes a copy of the journal, and returns the names of its files: see [securestore.Store.CopyTo].
+func (j *Journal) CopyTo(ctx context.Context, to securestore.Paths) (securestore.CopySecret, []securestore.ID, error) {
+	return j.store.CopyTo(ctx, to)
 }
 
 // ChangePassphrase needs the current passphrase or the recovery key: see [securestore.Store.ChangePassphrase].

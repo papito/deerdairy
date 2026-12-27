@@ -39,10 +39,11 @@
 	<Confirm
 		title={losesItems ? m.damage_drop_title() : m.damage_repair_title()}
 		action={losesItems ? m.damage_drop() : m.damage_repair()}
-		onconfirm={() => server.repair()}
+		onconfirm={(withoutUnreadable) => server.repair(withoutUnreadable)}
 		onclose={() => (isAsking = false)}
 	>
 		{#if losesItems}<p>{m.damage_drop_text()}</p>{/if}
+		{#if damage.attachments}<p>{m.damage_drop_attachments()}</p>{/if}
 		<p>{m.damage_copy()}</p>
 	</Confirm>
 {/if}

@@ -43,12 +43,16 @@ func (h *Handle) OlderCopies(ctx context.Context) (found OlderCopies, err error)
 	return found, err
 }
 
-// DeleteOlderCopies makes a new backup, and then deletes the older ones and the copies of this journal that were set aside. If the
-// new backup fails, it deletes nothing. If something is left after that, it returns backup.ErrNotAllDeleted, and can be called
-// again. Locking stops it.
+// DeleteOlderCopies deletes unused attachments, makes a new backup, and then deletes the older ones and the copies of this journal that
+// were set aside. If one of the first two steps fails, it deletes no backup or copy. If something is left after that, it returns
+// backup.ErrNotAllDeleted, and can be called again. Locking stops it.
 func (h *Handle) DeleteOlderCopies(ctx context.Context) error {
+	h.stopChecks() // on Windows, a file that is being read cannot be deleted
 	return h.Job(ctx, func(ctx context.Context, j *journal.Journal) error {
 		defer h.app.countStoppable()()
+		if err := j.RemoveUnusedAttachments(ctx); err != nil {
+			return err
+		}
 		err := h.useBackupFolder(ctx, func(root string) error {
 			return backup.MakeOnly(ctx, j, root, h.app.now(), h.app.backupRoot(""))
 		})

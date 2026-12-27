@@ -3,6 +3,7 @@ package leaktest
 import (
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -36,7 +37,7 @@ func useBackups(t *testing.T, folder string) {
 			t.Fatal(err)
 		}
 	}
-	paths := securestore.Paths{Database: filepath.Join(folder, "backed-up", "journal.db"), Attachments: filepath.Join(folder, "backed-up", "attachments")}
+	paths := pathsIn(folder, "backed-up")
 	chosen, err := journal.ChoosePassphrase("the quiet " + recognizable)
 	must(err)
 	key, err := securestore.ParseRecoveryKey(firstRecoveryKey)
@@ -45,19 +46,40 @@ func useBackups(t *testing.T, folder string) {
 	j, err := journal.Create(ctx, paths, chosen, &key, now)
 	must(err)
 	text := strings.Repeat("# The view from the "+recognizable+"\n", 100_000)
-	_, err = j.Save(ctx, journal.Save{Entry: securestore.NewID(), Session: securestore.NewID(), Number: 1, Text: securestore.Hide(&text), Date: "2026-12-25", NewTags: securestore.Hide([]string{recognizable})}, now)
+	picture := "\xff\xd8\xff" + strings.Repeat(recognizable, 1000)
+	photo, err := j.AddAttachment(ctx, recognizable+".jpg", "", int64(len(picture)), strings.NewReader(picture))
+	must(err, j.AddThumbnail(ctx, photo.Reveal().ID, []byte(picture)))
+	_, err = j.Save(ctx, journal.Save{Entry: securestore.NewID(), Session: securestore.NewID(), Number: 1, Text: securestore.Hide(&text), Date: "2026-12-25", NewTags: securestore.Hide([]string{recognizable}),
+		AddAttachments: []securestore.ID{photo.Reveal().ID}}, now)
 	must(err)
 
 	// The search also has to see the backup, and the copy that it is made from, before it is finished.
-	backupStep = func() { awaitSearch(t, folder) }
-	storeStep = backupStep
+	search := func() { awaitSearch(t, folder) }
+	backupStep, storeStep = search, search
 	_, err = backup.Make(ctx, j, filepath.Join(folder, "backups"), now)
 	backupStep, storeStep = func() {}, func() {}
 	must(err)
 	// This also deletes the first backup, which is from the same day.
-	_, err = backup.Make(ctx, j, filepath.Join(folder, "backups"), now)
+	made, err := backup.Make(ctx, j, filepath.Join(folder, "backups"), now)
 	must(err)
-	_, err = backup.Make(ctx, j, filepath.Join(folder, "unplugged", "backups"), now)
+	copies, err := filepath.Glob(filepath.Join(made.Paths().Attachments, "*"))
+	must(err)
+	for _, path := range copies {
+		overwrite(t, path, []byte("damage"), func(int64) int64 { return 0 })
+	}
+	backupStep, storeStep = search, search
+	must(backup.CheckCopies(ctx, j, filepath.Join(folder, "backups"), securestore.ID{}, func(securestore.ID, bool) {}))
+	backupStep, storeStep = func() {}, func() {}
+	restored := pathsIn(folder, "restored")
+	must(os.Mkdir(filepath.Dir(restored.Database), 0o700), backup.Restore(ctx, made, key, restored, false), os.RemoveAll(restored.Attachments))
+	damaged, err := journal.Open(ctx, restored, key, now)
+	must(err)
+	must(backup.RecoverAttachments(ctx, damaged, filepath.Join(folder, "backups")))
+	if damage := damaged.Damage(); damage != (journal.Damage{}) {
+		t.Errorf("the damage is %+v", damage)
+	}
+	must(damaged.Close())
+	_, err = backup.Make(ctx, j, filepath.Join(folder, "unplugged "+recognizable, "backups"), now)
 	if err == nil {
 		t.Error("made a backup in a folder that is missing")
 	}

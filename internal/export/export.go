@@ -11,27 +11,37 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/journal"
+	"github.com/papito/deerdairy/internal/securestore"
+	"github.com/papito/deerdairy/ui"
 )
 
 var (
 	ErrNoFolder    = errors.New("the folder for the export does not exist")
 	ErrNotWritable = errors.New("nothing can be written to the folder for the export")
+	ErrNoEntries   = errors.New("there are no entries to export")
 )
 
 // afterEntry is called after each entry is written. Tests replace it to act at that moment.
 var afterEntry = func() {}
 
-// Write exports every entry and tag that is outside Recently deleted, without past versions, to a new folder in parent. It
-// returns the name of that folder, which nothing had before. readme becomes its README.txt. The folder has a temporary name
-// until it is complete. If the context ends or something fails, the folder is removed. If parent cannot be used, the error is
-// ErrNoFolder or ErrNotWritable.
-func Write(ctx context.Context, j *journal.Journal, parent string, now time.Time, readme string) (name string, err error) {
+type Exported struct {
+	Folder             string // only its name
+	AttachmentsMissing bool
+}
+
+// Write exports the entries of a range, without past versions, to a new folder in parent, whose name nothing had before. Without limits,
+// it also exports the tags that no entry has. The folder has a temporary name until it is complete. If the context ends or something
+// fails, the folder is removed. If parent cannot be used, the error is ErrNoFolder or ErrNotWritable. If the range has no entries, it is
+// ErrNoEntries.
+func Write(ctx context.Context, j *journal.Journal, within journal.Range, parent string, now time.Time) (exported Exported, err error) {
 	start := time.Now()
 	defer func() {
 		if err != nil {
@@ -40,106 +50,151 @@ func Write(ctx context.Context, j *journal.Journal, parent string, now time.Time
 	}()
 	title := "Deer Dairy export " + now.Format(time.DateOnly)
 	if info, err := os.Stat(parent); err != nil || !info.IsDir() {
-		return "", errors.Join(ErrNoFolder, err)
+		return Exported{}, errors.Join(ErrNoFolder, err)
 	}
 	temporary, err := os.MkdirTemp(parent, title+".*.tmp")
 	if err != nil {
-		return "", errors.Join(ErrNotWritable, err)
+		return Exported{}, errors.Join(ErrNotWritable, err)
 	}
 	defer func() {
-		if name != "" { // it is empty after a panic too
+		if exported.Folder != "" { // it is empty after a panic too
 			return
 		}
 		if err := os.RemoveAll(temporary); err != nil {
 			slog.Error("could not remove an unfinished export", "error", err)
 		}
 	}()
-	entries, err := fill(ctx, j, temporary, readme)
+	w := &writer{journal: j, within: within, leftOut: leftOut(within), folder: temporary, years: make(map[string]*year), tags: make(map[securestore.ID]bool)}
+	if err := w.fill(ctx, now); err != nil {
+		return Exported{}, err
+	}
+	name, err := keep(temporary, parent, title)
 	if err != nil {
-		return "", err
+		return Exported{}, err
 	}
-	if name, err = keep(temporary, parent, title); err != nil {
-		return "", err
-	}
-	slog.Info("exported the journal", "entries", entries, "took", time.Since(start))
-	return name, nil
+	slog.Info("exported the journal", "entries", w.entries, "missing attachments", len(w.missing), "took", time.Since(start))
+	return Exported{name, len(w.missing) > 0}, nil
 }
 
 // entry is an entry in journal.json.
 type entry struct {
-	File    string    `json:"file"` // with a slash after the folder, on every system
-	Date    string    `json:"date"`
-	Written time.Time `json:"written"`
-	Edited  time.Time `json:"edited"`
-	Tags    []string  `json:"tags"`
-	Text    string    `json:"text"`
+	File        string       `json:"file"` // with a slash after the folder, on every system
+	Date        string       `json:"date"`
+	Written     time.Time    `json:"written"`
+	Edited      time.Time    `json:"edited"`
+	Tags        []string     `json:"tags"`
+	Attachments []attachment `json:"attachments"`
+	Text        string       `json:"text"` // as in the journal, where images have the identifiers of attachments in their addresses
 }
 
-func fill(ctx context.Context, j *journal.Journal, folder, readme string) (entries int, err error) {
-	if err := writeFile(filepath.Join(folder, "README.txt"), []byte(readme)); err != nil {
-		return 0, err
-	}
-	file, err := create(filepath.Join(folder, "journal.json"))
+type writer struct {
+	journal *journal.Journal
+	within  journal.Range
+	leftOut string // what the range leaves out, as lines for the README
+	folder  string
+	years   map[string]*year
+	all     *jsontext.Encoder // for journal.json
+	entries int
+	tags    map[securestore.ID]bool // that the entries have
+	missing []string                // attachments that could not be read, as lines for the README
+}
+
+type year struct {
+	names, attachmentNames names
+	attachments            map[securestore.ID]attachment
+}
+
+func (w *writer) fill(ctx context.Context, now time.Time) (err error) {
+	file, err := create(filepath.Join(w.folder, "journal.json"))
 	if err != nil {
-		return 0, err
+		return err
 	}
 	buffer := bufio.NewWriter(file)
 	defer func() { err = errors.Join(err, buffer.Flush(), file.Close()) }()
-	all := jsontext.NewEncoder(buffer, jsontext.WithIndent("\t"))
-	if err := errors.Join(all.WriteToken(jsontext.BeginObject), all.WriteToken(jsontext.String("entries")), all.WriteToken(jsontext.BeginArray)); err != nil {
-		return 0, err
+	w.all = jsontext.NewEncoder(buffer, jsontext.WithIndent("\t"))
+	if err := errors.Join(w.all.WriteToken(jsontext.BeginObject), w.all.WriteToken(jsontext.String("entries")), w.all.WriteToken(jsontext.BeginArray)); err != nil {
+		return err
 	}
-	years := make(map[string]names)
-	for found, err := range j.Entries() {
+	for found, err := range w.journal.Entries(ctx, w.within) {
 		if err := cmp.Or(err, context.Cause(ctx)); err != nil {
-			return 0, err
+			return err
 		}
-		e := found.Reveal()
-		year := string(e.Date[:4])
-		if years[year] == nil {
-			if err := os.Mkdir(filepath.Join(folder, year), 0o700); err != nil {
-				return 0, err
-			}
-			years[year] = make(names)
+		if err := w.write(ctx, found.Reveal()); err != nil {
+			return err
 		}
-		written := entry{year + "/" + years[year].take(string(e.Date)+".md"), string(e.Date), e.Created, e.Edited, []string{}, e.Text}
-		for _, look := range e.Looks {
-			written.Tags = append(written.Tags, look.Name)
-		}
-		content, err := markdown(written)
-		if err := cmp.Or(err, writeFile(filepath.Join(folder, filepath.FromSlash(written.File)), content), json.MarshalEncode(all, written)); err != nil {
-			return 0, err
-		}
-		entries++
+		w.entries++
 		afterEntry()
 	}
-	tags, err := j.Tags()
+	if w.entries == 0 && w.leftOut != "" {
+		return ErrNoEntries
+	}
+	tags, err := w.journal.Tags()
 	if err := cmp.Or(err, context.Cause(ctx)); err != nil {
-		return 0, err
+		return err
 	}
 	looks := []journal.Look{}
 	for _, tag := range tags.Reveal().Tags {
-		looks = append(looks, tag.Look)
+		if w.tags[tag.ID] || w.leftOut == "" {
+			looks = append(looks, tag.Look)
+		}
 	}
-	return entries, errors.Join(all.WriteToken(jsontext.EndArray), all.WriteToken(jsontext.String("tags")), json.MarshalEncode(all, looks), all.WriteToken(jsontext.EndObject))
+	return errors.Join(w.all.WriteToken(jsontext.EndArray), w.all.WriteToken(jsontext.String("tags")), json.MarshalEncode(w.all, looks), w.all.WriteToken(jsontext.EndObject),
+		writeFile(filepath.Join(w.folder, "README.txt"), []byte(w.readme(now))))
+}
+
+func (w *writer) write(ctx context.Context, e journal.TaggedEntry) error {
+	yearName := string(e.Date[:4])
+	y := w.years[yearName]
+	if y == nil {
+		if err := os.Mkdir(filepath.Join(w.folder, yearName), 0o700); err != nil {
+			return err
+		}
+		y = &year{make(names), make(names), make(map[securestore.ID]attachment)}
+		w.years[yearName] = y
+	}
+	written := entry{yearName + "/" + y.names.take(string(e.Date)+".md"), string(e.Date), e.Created, e.Edited, []string{}, []attachment{}, e.Text}
+	for i, look := range e.Looks {
+		written.Tags = append(written.Tags, look.Name)
+		w.tags[e.Tags[i]] = true
+	}
+	for _, a := range e.Attachments {
+		copied, err := w.copyAttachment(ctx, yearName, a)
+		if err != nil {
+			return err
+		}
+		written.Attachments = append(written.Attachments, copied)
+		if copied.File == "" {
+			w.missing = append(w.missing, "- "+written.File+": "+copied.shownName()+"\n")
+		}
+	}
+	content, err := markdown(written)
+	return cmp.Or(err, writeFile(filepath.Join(w.folder, filepath.FromSlash(written.File)), content), json.MarshalEncode(w.all, written))
 }
 
 // markdown puts a header before the text of an entry. The header is YAML, which many programs for Markdown understand.
 func markdown(e entry) ([]byte, error) {
-	tags := make([]string, len(e.Tags))
-	for i, tag := range e.Tags {
-		quoted, err := jsontext.AppendQuote(nil, tag)
-		if err != nil {
-			return nil, err
+	var files []string
+	for _, a := range e.Attachments {
+		if a.File != "" {
+			files = append(files, path.Base(a.File))
 		}
-		tags[i] = string(quoted)
 	}
-	text := e.Text
-	if text != "" && !strings.HasSuffix(text, "\n") {
-		text += "\n"
+	tags, tagsErr := list(e.Tags)
+	attachments, attachmentsErr := list(files)
+	return fmt.Appendf(nil, "---\ndate: %s\nwritten: %s\nedited: %s\ntags: %s\nattachments: %s\n---\n\n%s",
+		e.Date, e.Written.Format(time.RFC3339), e.Edited.Format(time.RFC3339), tags, attachments, withAttachments(e)), errors.Join(tagsErr, attachmentsErr)
+}
+
+func list(names []string) (string, error) {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		value, err := jsontext.AppendQuote(nil, name)
+		if err != nil {
+			return "", err
+		}
+		quoted[i] = string(value)
 	}
-	return fmt.Appendf(nil, "---\ndate: %s\nwritten: %s\nedited: %s\ntags: [%s]\n---\n\n%s",
-		e.Date, e.Written.Format(time.RFC3339), e.Edited.Format(time.RFC3339), strings.Join(tags, ", "), text), nil
+	return "[" + strings.Join(quoted, ", ") + "]", nil
 }
 
 func create(path string) (*os.File, error) {
@@ -167,4 +222,35 @@ func keep(temporary, parent, title string) (string, error) {
 		}
 		return name, disk.MoveFolder(temporary, filepath.Join(parent, name))
 	}
+}
+
+func leftOut(within journal.Range) (lines string) {
+	if within.From != "" {
+		lines += ui.Text("export_readme_before", "date", string(within.From))
+	}
+	if within.To != "" {
+		lines += ui.Text("export_readme_after", "date", string(within.To))
+	}
+	if len(within.Tags) > 0 || within.HasWords() {
+		lines += ui.Text("export_readme_unmatched")
+	}
+	if lines != "" {
+		lines += ui.Text("export_readme_unused_tags")
+	}
+	return lines
+}
+
+func (w *writer) readme(now time.Time) string {
+	text := ui.Text("export_readme", "date", now.Format(time.DateOnly)) + w.leftOut
+	damage := w.journal.Damage()
+	if damage != (journal.Damage{}) {
+		text += ui.Text("export_readme_damage")
+	}
+	if damage.Items > 0 {
+		text += ui.Text("export_readme_damaged_items", "number", strconv.Itoa(damage.Items))
+	}
+	if len(w.missing) > 0 {
+		text += ui.Text("export_readme_missing") + strings.Join(w.missing, "")
+	}
+	return text
 }

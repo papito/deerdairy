@@ -58,6 +58,9 @@ type Store struct {
 	unsure *opened
 	// waiting are the files that are being written, or were written and are not used by a save yet.
 	waiting map[ID]bool
+	// While copying is not 0, deleted files stay on the disk, and are listed in left.
+	copying int
+	left    map[ID]bool
 
 	keySlotRestored bool
 }
@@ -163,7 +166,7 @@ func Open(ctx context.Context, paths Paths, secret Secret, version ContentVersio
 }
 
 // OpenCopy opens a copy of a journal, such as a backup, only for reading. It checks the copy like Open does, but changes
-// nothing on the disk. Everything that would change the copy returns ErrReadOnly, even Repair.
+// nothing on the disk. A file that it cannot look at is damage. Everything that would change the copy returns ErrReadOnly, even Repair.
 func OpenCopy(ctx context.Context, paths Paths, secret CopySecret, version ContentVersion) (*Store, error) {
 	return load(ctx, paths, true, version, secret.unlocker())
 }
@@ -199,7 +202,7 @@ func load(ctx context.Context, paths Paths, readOnly bool, version ContentVersio
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{path: paths.Database, folder: paths.Attachments, readOnly: readOnly, db: db, waiting: make(map[ID]bool)}
+	s := &Store{path: paths.Database, folder: paths.Attachments, readOnly: readOnly, db: db, waiting: make(map[ID]bool), left: make(map[ID]bool)}
 	defer func() {
 		if opened == nil { // also after a panic
 			_ = s.db.Close()
@@ -254,7 +257,7 @@ func (s *Store) read(ctx context.Context, version ContentVersion, unlock func(ke
 		db = s.db
 	}
 	for _, found := range unlocked {
-		if found.summary, err = check(ctx, db, s.folder, found.recordKey, found.summaryKey); err != nil {
+		if found.summary, err = check(ctx, db, s.folder, s.readOnly, found.recordKey, found.summaryKey); err != nil {
 			return false, err
 		}
 		if found.summary != nil && (s.summary == nil || found.isNewerThan(s.opened)) {
@@ -374,11 +377,18 @@ func (s *Store) current() opened {
 
 // Damage lists what was wrong with the journal when it was opened and has not been repaired since. While there
 // is any, only Repair can change the journal.
-func (s *Store) Damage() []Damage { return s.current().summary.listDamage(false) }
+func (s *Store) Damage() []Damage { return s.listDamage(false) }
 
 // ReplaceableDamage lists the damaged and missing files that can be made again. Update still works while
 // there are any. To repair one, put a new file under its identifier or delete it.
-func (s *Store) ReplaceableDamage() []Damage { return s.current().summary.listDamage(true) }
+func (s *Store) ReplaceableDamage() []Damage { return s.listDamage(true) }
+
+func (s *Store) listDamage(replaceable bool) []Damage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.settle(s.db) // a repair whose result was unknown may be in the database
+	return s.summary.listDamage(replaceable)
+}
 
 // KeySlotRestored tells whether one of the two key slots was damaged, and was restored from the other one when
 // the journal was opened.
@@ -393,6 +403,20 @@ func (s *Store) Record(id ID) (Record, error) {
 	}
 	record, err := s.reader().record(context.Background(), id)
 	return record, s.explain(err)
+}
+
+// Version is [Record.Version] for a record or a file. It returns ErrNotFound if there is neither.
+func (s *Store) Version(id ID) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.settle(s.db); err != nil {
+		return 0, err
+	}
+	item, found := s.summary.find(id)
+	if !found {
+		return 0, ErrNotFound
+	}
+	return item.Version, nil
 }
 
 // Records goes through all records that are not listed as damaged. The journal can be used and changed
@@ -420,28 +444,59 @@ func (s *Store) ContentVersion() ContentVersion { return s.current().body.Conten
 // LastChange is when the writer last changed something. It is zero if that is unknown because of damage.
 func (s *Store) LastChange() time.Time { return s.current().summary.LastChange }
 
-// CopyTo writes a copy of the database to a new file. It never replaces a file, and leaves none if it fails. It returns
-// ErrDamaged while the journal is damaged. The disk of the journal needs space for a second database meanwhile. The journal can be
-// used and closed while the new file is written, however slow its disk is.
+// CopyTo writes a copy of the journal. The database must be a new file. The folder of the files must exist, and can already have
+// some of them. Those with the right size are not copied again. Each new file is read back. CopyTo returns the names of all
+// files of this copy in that folder. Damaged files that can be made again are left out.
+//
+// After an error, there is no new database, but the files that were already copied stay, so another call goes on from there. While
+// the journal is damaged, the error is ErrDamaged. If one of its files turns out to be damaged, it is a DamagedFilesError.
+//
+// The disk of the journal needs space for a second database meanwhile. The journal can be used and closed, however slow the other
+// disk is. Files deleted from the journal meanwhile are still copied, and then removed.
 //
 // The returned secret opens this copy, even if the passphrase or recovery key has been changed meanwhile.
-func (s *Store) CopyTo(ctx context.Context, path string) (CopySecret, error) {
-	database := filepath.Join(filepath.Dir(s.path), NewID().String())
-	defer removeNewFile(database)
-	master, err := s.copyDatabase(ctx, database+temporarySuffix)
+func (s *Store) CopyTo(ctx context.Context, to Paths) (CopySecret, []ID, error) {
+	s.holdFiles()
+	defer s.releaseFiles()
+	master, files, err := s.copyDatabase(ctx, to.Database)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return master, ExplainFileError(copyFile(ctx, database+temporarySuffix, path))
+	names, damaged, err := s.copyFiles(ctx, files, to.Attachments, nil)
+	if err == nil && len(damaged) > 0 {
+		err = &DamagedFilesError{damaged}
+	}
+	if err != nil {
+		removeFile(to.Database)
+		return nil, nil, err
+	}
+	return master, names, nil
 }
 
-func (s *Store) copyDatabase(ctx context.Context, path string) (master key, err error) {
+func (s *Store) copyDatabase(ctx context.Context, to string) (key, []File, error) {
+	database := filepath.Join(filepath.Dir(s.path), NewID().String())
+	defer removeNewFile(database)
+	master, files, err := s.snapshot(ctx, database+temporarySuffix)
+	if err != nil {
+		return key{}, nil, err
+	}
+	return master, files, ExplainFileError(copyFile(ctx, database+temporarySuffix, to))
+}
+
+// snapshot also returns the files that the copy of the database refers to.
+func (s *Store) snapshot(ctx context.Context, path string) (master key, files []File, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.checkIntact(); err != nil {
-		return key{}, err
+		return key{}, nil, err
 	}
-	return s.master, s.explain(s.vacuumInto(ctx, path))
+	for file, err := range s.allFiles(ctx) {
+		if err != nil {
+			return key{}, nil, s.explain(err)
+		}
+		files = append(files, file)
+	}
+	return s.master, files, s.explain(s.vacuumInto(ctx, path))
 }
 
 func (s *Store) vacuumInto(ctx context.Context, path string) error {

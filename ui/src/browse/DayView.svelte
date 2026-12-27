@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { describeImages } from "../addresses.ts";
+	import { countFiles } from "../attachments.ts";
 	import { dayName } from "../clock.svelte.ts";
 	import Button from "../controls/Button.svelte";
 	import { day as dayText, fullDay } from "../dates.ts";
-	import Text from "../editor/Text.svelte";
+	import EntryContent from "../images/EntryContent.svelte";
 	import { Listing } from "../listing.svelte.ts";
 	import { m } from "../paraglide/messages.js";
 	import { type DayEntries, type Entry, server, type Tag } from "../server.svelte.ts";
@@ -24,7 +26,7 @@
 
 	const listing = $derived.by(() => {
 		const date = day;
-		return trail.listing({ screen: "day", day }, () => new Listing<Entry, DayEntries>((after) => server.readDay(date, after)));
+		return trail.listing(day, () => new Listing<Entry, DayEntries>((after) => server.readDay(date, after)));
 	});
 	const answer = $derived(listing.answer);
 	const canWrite = !server.state.damage;
@@ -38,9 +40,9 @@
 	]);
 
 	/** What a screen reader says of an entry whose text is too long for a label. */
-	function nameOf({ text, tags: ids = [] }: Entry) {
-		const line = text.split("\n").map((line) => line.replace(/^[\s#>*+-]+/, "")).find(Boolean);
-		return line ? line.slice(0, 80) : ids.map((id) => tags.get(id)?.name).join(", ");
+	function nameOf({ text, attachments, tags: ids = [] }: Entry) {
+		const line = describeImages(text).split("\n").map((line) => line.replace(/^[\s#>*+-]+/, "")).find(Boolean);
+		return line ? line.slice(0, 80) : countFiles(attachments) || ids.map((id) => tags.get(id)?.name).join(", ");
 	}
 </script>
 
@@ -63,7 +65,7 @@
 		{#snippet children(entries: Entry[])}
 			{#each entries as entry (entry.id)}
 				<article data-entry={entry.id}>
-					{#if entry.text.trim()}<Text text={entry.text} />{/if}
+					<EntryContent text={entry.text} attachments={entry.attachments} />
 					{#if entry.writtenOnAnotherDay}<p class="written">{m.entry_written({ date: dayText(entry.created.slice(0, 10)) })}</p>{/if}
 					<footer>
 						<EntryTags ids={entry.tags} {tags} />

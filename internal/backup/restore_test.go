@@ -14,8 +14,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/papito/deerdairy/internal/disk"
+	"github.com/papito/deerdairy/internal/disk/disktest"
 	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
@@ -120,10 +123,10 @@ func TestBackupFromAnotherSystemCanBeRestored(t *testing.T) {
 	for name, secret := range map[string]securestore.Secret{"with the passphrase": passphrase, "with the recovery key": recoveryKey} {
 		t.Run(name, func(t *testing.T) {
 			to := newPlace(t)
-			if err := Restore(t.Context(), listed[0], secret, to); err != nil {
+			if err := Restore(t.Context(), listed[0], secret, to, false); err != nil {
 				t.Fatal(err)
 			}
-			if err := Restore(t.Context(), listed[0], secret, to); !errors.Is(err, fs.ErrExist) {
+			if err := Restore(t.Context(), listed[0], secret, to, false); !errors.Is(err, fs.ErrExist) {
 				t.Errorf("restoring to a place that is taken: %v", err)
 			}
 			if got := everythingIn(t, filepath.Dir(to.Database)); !slices.Equal(got, []string{"attachments", "journal.db"}) {
@@ -135,7 +138,7 @@ func TestBackupFromAnotherSystemCanBeRestored(t *testing.T) {
 			}
 			defer func() { _ = j.Close() }()
 			got := committed{Passphrase: want.Passphrase, RecoveryKey: want.RecoveryKey, Settings: j.Settings()}
-			for hidden, err := range j.Entries() {
+			for hidden, err := range j.Entries(t.Context(), journal.Range{}) {
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -209,7 +212,7 @@ func TestBackupThatCannotBeRestoredLeavesNothing(t *testing.T) {
 				test.secret = recoveryKey
 			}
 			to := newPlace(t)
-			if err := Restore(t.Context(), b, test.secret, to); !errors.Is(err, test.want) {
+			if err := Restore(t.Context(), b, test.secret, to, false); !errors.Is(err, test.want) {
 				t.Errorf("got %v, want %v", err, test.want)
 			}
 			if left := everythingIn(t, filepath.Dir(to.Database)); left != nil {
@@ -220,7 +223,9 @@ func TestBackupThatCannotBeRestoredLeavesNothing(t *testing.T) {
 }
 
 func TestRestoreWhoseContextEndsLeavesNothing(t *testing.T) {
-	b, err := Make(t.Context(), open(t, newJournal(t, t.TempDir())), filepath.Join(t.TempDir(), "backups"), now)
+	j := open(t, newJournal(t, t.TempDir()))
+	addPhoto(t, j)
+	b, err := Make(t.Context(), j, filepath.Join(t.TempDir(), "backups"), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +237,7 @@ func TestRestoreWhoseContextEndsLeavesNothing(t *testing.T) {
 				end()
 			}
 		})
-		err := Restore(ctx, b, recoveryKey, to)
+		err := Restore(ctx, b, recoveryKey, to, false)
 		finished = ctx.Err() == nil
 		end()
 		if finished {
@@ -246,6 +251,75 @@ func TestRestoreWhoseContextEndsLeavesNothing(t *testing.T) {
 		}
 		if left := everythingIn(t, filepath.Dir(to.Database)); left != nil {
 			t.Errorf("step %d: left %q", step, left)
+		}
+	}
+}
+
+func TestRestoreFailsIfAttachmentsOfTheBackupCannotBeRead(t *testing.T) {
+	unplugAt := func(chosen int) func(*testing.T, Backup, string) {
+		return func(t *testing.T, b Backup, _ string) {
+			folder := b.Paths().Attachments
+			doAtSteps(t, func(step int) {
+				if step == chosen {
+					if err := disk.MoveFolder(folder, folder+"-unplugged"); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+		}
+	}
+	allowNothing := func(t *testing.T, path string) {
+		disktest.SetRights(t, path, disktest.NoRights)
+		t.Cleanup(func() { disktest.SetRights(t, path, disktest.AllRights) })
+	}
+	for name, test := range map[string]struct {
+		prepare func(t *testing.T, b Backup, file string)
+		want    error
+		without error // the result if the writer goes on without what cannot be read
+	}{
+		"because the folder disappears before the first":    {unplugAt(4), ErrAttachmentsGone, ErrAttachmentsGone},
+		"because the folder disappears after the first":     {unplugAt(7), ErrAttachmentsGone, ErrAttachmentsGone},
+		"because the folder is there, but cannot be opened": {func(t *testing.T, b Backup, _ string) { allowNothing(t, b.Paths().Attachments) }, ErrAttachmentsGone, ErrAttachmentsGone},
+		"because one cannot be opened":                      {func(t *testing.T, _ Backup, file string) { allowNothing(t, file) }, ErrAttachmentsUnreadable, nil},
+		"because one is a link to itself": {func(t *testing.T, _ Backup, file string) {
+			if err := errors.Join(os.Remove(file), os.Symlink(file, file)); err != nil {
+				t.Skip("Windows does not allow everyone to make links:", err)
+			}
+		}, ErrAttachmentsUnreadable, nil},
+		"because a sync service has renamed one": {func(t *testing.T, _ Backup, file string) {
+			if err := os.Rename(file, filepath.Join(filepath.Dir(file), "."+filepath.Base(file)+".icloud")); err != nil {
+				t.Fatal(err)
+			}
+		}, ErrAttachmentsUnreadable, nil},
+	} {
+		for _, withoutUnreadable := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, going on without it: %v", name, withoutUnreadable), func(t *testing.T) {
+				j, root := open(t, newJournal(t, t.TempDir())), filepath.Join(t.TempDir(), "backups")
+				for range 3 {
+					if _, err := j.AddAttachment(t.Context(), "lake.jpg", "", int64(len(image)), strings.NewReader(image)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				b, err := Make(t.Context(), j, root, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				test.prepare(t, b, filepath.Join(b.Paths().Attachments, attachmentsIn(t, root, j.ID())[0]))
+				to, want := newPlace(t), test.want
+				if withoutUnreadable {
+					want = test.without
+				}
+				if err := Restore(t.Context(), b, recoveryKey, to, withoutUnreadable); !errors.Is(err, want) {
+					t.Fatalf("got %v, want %v", err, want)
+				}
+				if want == nil {
+					if damage := open(t, to).Damage(); damage != (journal.Damage{Attachments: 1}) {
+						t.Errorf("the damage of the restored journal is %+v", damage)
+					}
+				} else if left := everythingIn(t, filepath.Dir(to.Database)); left != nil {
+					t.Errorf("left %q", left)
+				}
+			})
 		}
 	}
 }

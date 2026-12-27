@@ -16,28 +16,37 @@ import {
 } from "@milkdown/kit/preset/gfm";
 import { findParent, isMarkActive } from "@milkdown/kit/prose";
 import { chainCommands } from "@milkdown/kit/prose/commands";
+import { dropCursor } from "@milkdown/kit/prose/dropcursor";
 import { gapCursor } from "@milkdown/kit/prose/gapcursor";
+import { isHistoryTransaction } from "@milkdown/kit/prose/history";
 import { InputRule } from "@milkdown/kit/prose/inputrules";
 import { keymap } from "@milkdown/kit/prose/keymap";
 import { Fragment, type Mark, type Node, type ResolvedPos, type Schema, Slice } from "@milkdown/kit/prose/model";
 import { splitListItem } from "@milkdown/kit/prose/schema-list";
-import { AllSelection, type Command, EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
+import { AllSelection, type Command, EditorState, type NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { type $Command, $inputRule, $pasteRule, $prose } from "@milkdown/kit/utils";
+import type { TextImage } from "../addresses.ts";
 import { m } from "../paraglide/messages.js";
+import type { Attachment } from "../server.svelte.ts";
+import type { Place } from "../uploads.svelte.ts";
+import { enlargeSelected, holdPlace, images, imagesIn, onlyImage, putImage, takeImage } from "./images.ts";
 import { markdown, preparePasted, readText, whiteSpaceAtEnd, withText } from "./markdown.ts";
 
 /** What the toolbar shows about the selection. */
 export type Format = CommonmarkFormat & { strikethrough: boolean; isTask: boolean };
 
-type Options = {
+export type Options = {
 	text: string;
 	isEditable: () => boolean;
 	isSpellChecked: () => boolean;
 	/** How many pixels at the top of the window are covered. */
 	coveredHeight: () => number;
-	/** The document has changed. Reading it takes time, so it is not passed on. */
-	onchange: () => void;
+	fileOf: (id: string) => Attachment;
+	/** The document has changed, perhaps by undo or redo. Reading it takes time, so only its images are passed on. */
+	onchange: (images: TextImage[], isUndone: boolean) => void;
+	onfiles: (data: DataTransfer, place: Place) => void;
+	onenlarge: (index: number) => void;
 	onformat: (format: Format) => void;
 	onlink: () => void;
 	onescape: () => void;
@@ -170,7 +179,7 @@ const keys = (options: Options) => $prose((ctx) => {
 		"Mod-[": call(liftListItemCommand),
 		"Mod-Enter": call(toggleTaskCheckedCommand),
 		"Shift-Enter": call(insertHardbreakCommand),
-		Enter: chainCommands(splitTask, (state, dispatch, view) => splitListItem(listItemSchema.type(ctx))(state, dispatch, view)),
+		Enter: chainCommands(enlargeSelected(options), splitTask, (state, dispatch, view) => splitListItem(listItemSchema.type(ctx))(state, dispatch, view)),
 		Backspace: chainCommands(backToParagraph(ctx), call(liftFirstListItemCommand)),
 		ArrowDown: leaveLastBlock,
 		Escape: () => (options.onescape(), true),
@@ -213,7 +222,14 @@ function literally(text: string, position: ResolvedPos): Slice {
 	return new Slice(Fragment.from(nodes), 1, 1);
 }
 
-const input = $prose(() => {
+/** Word processors add a picture of a copied text, and file managers add the names of copied files. */
+function hasOnlyFiles(data: DataTransfer | null, { size }: Slice): data is DataTransfer {
+	if (!data?.files.length) return false;
+	const lines = data.getData("text/plain").trim().split(/\r?\n/);
+	return size === 0 || (lines.length === data.files.length && [...data.files].every(({ name }, i) => lines[i]!.endsWith(name)));
+}
+
+const input = (options: Options) => $prose(() => {
 	let isPlain = false; // the pasted text has no HTML, or the writer is pasting without formatting
 	return new Plugin({
 		props: {
@@ -225,9 +241,37 @@ const input = $prose(() => {
 				isPlain = true;
 				return literally(text, position);
 			},
+			handleDrop(view, { dataTransfer, clientX, clientY }, slice, isMoved) {
+				const { tr, doc, selection } = view.state;
+				const position = view.posAtCoords({ left: clientX, top: clientY })?.pos ?? doc.content.size;
+				// Browsers offer an image that is dragged from the page as a file too.
+				if (!view.dragging && hasOnlyFiles(dataTransfer, slice)) {
+					options.onfiles(dataTransfer, holdPlace(view, position));
+					return true;
+				}
+				const image = onlyImage(slice);
+				if (!image) return false;
+				const { from } = (view.dragging as { node?: NodeSelection } | null)?.node ?? selection;
+				if (isMoved && (position === from || position === from + 1)) return true;
+				if (isMoved) takeImage(tr, from);
+				putImage(tr, tr.mapping.map(position), image);
+				view.dispatch(tr);
+				return true;
+			},
 			handlePaste(view, { clipboardData }, slice) {
+				if (hasOnlyFiles(clipboardData, slice)) {
+					options.onfiles(clipboardData, holdPlace(view, view.state.selection.to));
+					return true;
+				}
 				// Otherwise, the browser itself would try to paste a picture, or the selected text would be replaced with nothing.
 				if (slice.size === 0) return true;
+				const image = onlyImage(slice);
+				if (image) {
+					const tr = view.state.tr.deleteSelection();
+					putImage(tr, tr.selection.from, image);
+					view.dispatch(tr.scrollIntoView());
+					return true;
+				}
 				const { $from } = view.state.selection;
 				if ($from.parent.type.spec.code) return false;
 				// VS Code adds HTML with its colors even to plain text.
@@ -285,10 +329,17 @@ const mouse = $prose(() => new Plugin({
 	},
 }));
 
-const reports = ({ onchange, onformat }: Options) => $prose((ctx) => new Plugin({
+const lastChange = new PluginKey<{ isUndone: boolean }>("lastChange");
+
+const reports = ({ onchange, onformat }: Options) => $prose((ctx) => new Plugin<{ isUndone: boolean }>({
+	key: lastChange,
+	state: {
+		init: () => ({ isUndone: false }),
+		apply: (tr) => ({ isUndone: isHistoryTransaction(tr.getMeta("appendedTransaction") ?? tr) }),
+	},
 	view: () => ({
 		update({ state }, before) {
-			if (!state.doc.eq(before.doc)) onchange();
+			if (!state.doc.eq(before.doc)) onchange(imagesIn(state.doc), lastChange.getState(state)!.isUndone);
 			onformat(readFormat(ctx));
 		},
 	}),
@@ -316,13 +367,27 @@ export async function createEditor(root: HTMLElement, options: Options) {
 				}),
 			});
 		})
-		.use([keys(options), ...behavior, ...typingRules, ...commands, input, clipboard, pastedText, mouse, reports(options)].flat())
-		.use([...markdown, ...history, $prose(() => gapCursor())])
+		.use([keys(options), ...behavior, ...typingRules, ...commands, input(options), clipboard, pastedText, mouse, images(options), reports(options)].flat())
+		.use([...markdown, ...history, $prose(() => gapCursor()), $prose(() => dropCursor({ color: false, class: "drop-cursor", width: 2 }))])
 		.create();
 	const { ctx } = editor;
 	const view = ctx.get(editorViewCtx);
 	const run = runnerOf(ctx);
+	let wasUsed = false;
+	view.dom.addEventListener("focus", () => (wasUsed = true));
 	return {
+		images: () => imagesIn(view.state.doc),
+		/** Puts an image at the cursor, or at the end if the writer has not been in the text yet. */
+		putImage(file: Attachment) {
+			const { tr, doc, selection } = view.state;
+			view.dispatch(tr.setSelection(wasUsed ? Selection.near(selection.$to) : Selection.atEnd(doc)));
+			holdPlace(view, view.state.selection.to).take(file);
+			view.focus();
+			view.dispatch(view.state.tr.scrollIntoView());
+		},
+		takeImage: (index: number) => view.dispatch(takeImage(view.state.tr, imagesIn(view.state.doc)[index]!.position)),
+		describeImage: (index: number, description: string) =>
+			view.dispatch(view.state.tr.setNodeAttribute(imagesIn(view.state.doc)[index]!.position, "alt", description)),
 		readText: () => readText(ctx),
 		/** The text with its formatting, as the clipboard gets it when the writer copies in the editor. */
 		readHTML: () => view.serializeForClipboard(new Slice(view.state.doc.content, 0, 0)).dom.innerHTML,

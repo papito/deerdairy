@@ -5,8 +5,8 @@ import path from "node:path";
 import type { Page } from "@playwright/test";
 import { m } from "../src/paraglide/messages.js";
 import {
-	addEntry, ask, test as base, checkScreen, choosePassphrase, click, createJournal, expect, expectError, expectLocked, expectOpen, expectScreen, field,
-	lock, looks, passphrase, storedTexts, tabTo,
+	addAttachment, addEntry, ask, test as base, checkScreen, choosePassphrase, click, createJournal, expect, expectError, expectLocked, expectOpen, expectScreen, field,
+	lock, lockAndClose, looks, passphrase, storedTexts, tabTo,
 } from "./app.ts";
 
 const testdata = "../internal/backup/testdata";
@@ -55,6 +55,7 @@ for (const look of looks) {
 			await click(page, m.restore_backup());
 
 			await expectScreen(page, m.restore_backup());
+			await expect(field(page, m.backups_folder())).toHaveValue(/backups$/); // it comes with the state after locking, and would replace a typed one
 			const offered = await field(page, m.backups_folder()).inputValue();
 			for (const [folder, error] of [
 				["backups", m.error_folder_not_absolute()],
@@ -90,6 +91,39 @@ for (const look of looks) {
 			await click(page, m.locked_unlock());
 			await expectOpen(page);
 			expect(await storedTexts(page)).toEqual(["After the backup", "Before the backup"]);
+		});
+
+		test("restores and repairs without an attachment that cannot be read only if the writer chooses that", async ({ app, openTab }) => {
+			const page = await openTab();
+			await createJournal(page);
+			await addAttachment(page, "lake.txt", "the lake");
+			await ask(page, "/api/backups/make");
+			await lockAndClose(page);
+			const folders = (await app.files("backups")).map((journal) => `backups/${journal}/attachments`);
+			const [folder] = folders.filter((folder) => !committed.startsWith(folder.split("/")[1]!)) as [string];
+			const [file] = (await app.files(folder)) as [string];
+			await app.write(`${folder}/${file}.online`, Buffer.from("")); // as some sync services do
+			await app.remove(`${folder}/${file}`);
+
+			await click(page, m.restore_backup());
+			await click(page, m.restore_show());
+			await backups(page).first().click();
+			await restoreWith(page, m.restore_passphrase(), passphrase);
+			const alert = page.getByRole("alert").filter({ hasText: m.error_backup_attachments_unreadable() });
+			await expect(alert).toContainText(m.damage_unreadable_text());
+			await checkScreen(page);
+			await click(page, m.damage_unreadable_continue());
+			await expectOpen(page);
+			await expect(page.getByText(m.damage_attachments({ number: 1 }))).toBeVisible();
+
+			await click(page, m.damage_drop());
+			const dialog = page.getByRole("dialog");
+			await dialog.getByRole("button", { name: m.damage_drop() }).click();
+			await expect(dialog.getByRole("alert")).toContainText(m.damage_unreadable_text());
+			await checkScreen(page);
+			await dialog.getByRole("button", { name: m.damage_unreadable_continue() }).click();
+			await expect(page.getByText(m.damage_repaired_title())).toBeVisible();
+			expect(await app.files(folder)).toEqual([`${file}.online`]);
 		});
 
 		test("restores a backup from another computer during setup, with the passphrase or the recovery key", async ({ openTab, drive }) => {

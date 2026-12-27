@@ -24,6 +24,7 @@ func placeOlder(t *testing.T, folder string, journal securestore.ID) (root, seco
 			other+"/2020-01-01T00-00-02Z.db.tmp",
 			own+"/copy of 2020-01-01T00-00-01Z.db",
 			own+"/notes.txt",
+			own+"/attachments/notes.txt",
 			"2020-01-01T00-00-01Z.db",
 		)
 	}
@@ -34,6 +35,10 @@ func placeOlder(t *testing.T, folder string, journal securestore.ID) (root, seco
 			own+"/2026-12-25T08-00-00Z.db",
 			own+"/2030-01-01T00-00-01Z.db", // the clock was wrong then
 			own+"/2026-12-24T08-00-00Z.db.tmp",
+			own+"/2026-12-25T08-00-00Z.files", // damaged
+			own+"/2026-12-23T08-00-00Z.files", // its backup is gone
+			own+"/attachments/"+securestore.ID{2}.String(),
+			own+"/attachments/"+securestore.ID{3}.String()+".tmp",
 		)
 	}
 	return filepath.Join(folder, "drive"), filepath.Join(folder, "data"), kept
@@ -51,7 +56,7 @@ func TestMakeOnlyLeavesOneBackupOfTheJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	made := "drive/" + j.ID().String() + "/" + names[0]
-	want = append(want, made)
+	want = append(want, made, listName(made))
 	slices.Sort(want)
 	got := everythingIn(t, folder)
 	slices.Sort(got)
@@ -157,7 +162,7 @@ func TestMakeOnlySaysThatSomeBackupsAreLeft(t *testing.T) {
 	root, second, _ := placeOlder(t, folder, j.ID())
 	locked := filepath.Join(root, j.ID().String())
 	doAtSteps(t, func(step int) {
-		if step == 9 { // the new backup has its name
+		if step == 10 { // the new backup has its name
 			disktest.SetRights(t, locked, disktest.ReadingOnly)
 		}
 	})

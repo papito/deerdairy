@@ -173,6 +173,8 @@ const (
 	EventLock Event = "lock"
 	// EventQuit asks for the same, and says that the server will not come back.
 	EventQuit Event = "quit"
+	// EventSearchable says that the search index is ready. It is told once in each stream, even if the index has to be built again.
+	EventSearchable Event = "searchable"
 )
 
 // Follow tells a visible page what happens, until its context ends or there is nothing more to tell. The page counts as
@@ -191,13 +193,20 @@ func (a *App) Follow(ctx context.Context, id securestore.ID, h *Handle, accepted
 	accepted()
 	quitting := a.Quitting()
 	locking, ended := quitting, quitting
+	var searchable <-chan struct{} // nil after the page was told
 	if h != nil {
 		locking, ended = h.locking, h.ended
+		searchable = h.journal.Indexed()
 	}
-	select {
-	case <-ctx.Done():
-		return nil
-	case <-locking:
+	for !isClosed(locking) {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-searchable:
+			tell(EventSearchable)
+			searchable = nil
+		case <-locking:
+		}
 	}
 	if !isClosed(quitting) {
 		tell(EventLock)

@@ -23,9 +23,7 @@ import (
 func (a *testApp) backUp() backup.Backup {
 	a.t.Helper()
 	h := a.unlock()
-	if _, err := h.Backups(a.t.Context()); err != nil { // otherwise the automatic backup could still find the new entry
-		a.t.Fatal(err)
-	}
+	a.awaitBackup(h) // otherwise the automatic backup could still find the new entry
 	a.writeEntry(h)
 	if err := h.BackUp(a.t.Context()); err != nil {
 		a.t.Fatal(err)
@@ -91,13 +89,13 @@ func TestRestoredBackupIsUnlockedAndTheJournalIsSetAside(t *testing.T) {
 			}
 			write(t, filepath.Join(a.data(), "restoring", "journal.db"), "from a restore that was stopped")
 
-			h, err := a.Restore(t.Context(), chosen, recoveryKey)
+			h, err := a.Restore(t.Context(), chosen, recoveryKey, false)
 			if err != nil {
 				t.Fatal(err)
 			}
 			entries := 0
-			if err := h.Use(t.Context(), func(_ context.Context, j *journal.Journal) error {
-				for _, err := range j.Entries() {
+			if err := h.Use(t.Context(), func(ctx context.Context, j *journal.Journal) error {
+				for _, err := range j.Entries(ctx, journal.Range{}) {
 					if err != nil {
 						return err
 					}
@@ -184,7 +182,7 @@ func TestFailedRestoreLeavesTheJournalInPlace(t *testing.T) {
 				test.secret = recoveryKey
 			}
 			err := catch(func() error {
-				_, err := a.Restore(t.Context(), chosen, test.secret)
+				_, err := a.Restore(t.Context(), chosen, test.secret, false)
 				return err
 			})
 			undo()
@@ -234,7 +232,7 @@ func TestLockOrQuitDuringARestoreLeavesNothingHalfFinished(t *testing.T) {
 					}
 					go func() {
 						defer close(ended)
-						if _, err := a.Restore(t.Context(), chosen, recoveryKey); !errors.Is(err, test.want) {
+						if _, err := a.Restore(t.Context(), chosen, recoveryKey, false); !errors.Is(err, test.want) {
 							t.Errorf("got %v, want %v", err, test.want)
 						}
 					}()
@@ -276,7 +274,7 @@ func TestOnlyOneOfSeveralRestoresAtOnceSucceeds(t *testing.T) {
 			if number%2 == 1 {
 				chosen, minutes = second, 30
 			}
-			_, err := a.Restore(t.Context(), chosen, recoveryKey)
+			_, err := a.Restore(t.Context(), chosen, recoveryKey, false)
 			results <- result{minutes, err}
 		}()
 	}

@@ -9,11 +9,12 @@
 	const { onsettings }: { onsettings: () => void } = $props();
 
 	const { overdue, last, problem } = $derived(server.backups ?? {});
+	const isIncomplete = $derived(problem === "backup_copy_unusable");
 </script>
 
-{#if overdue}
+{#if overdue || isIncomplete}
 	<Message kind="warning">
-		<p>{last ? m.backups_overdue({ date: dateAndTime(new Date(last)) }) : m.backups_none()}</p>
+		{#if overdue}<p>{last ? m.backups_overdue({ date: dateAndTime(new Date(last)) }) : m.backups_none()}</p>{/if}
 		{#if problem}<p>{errorText(new ServerError(problem))}</p>{/if}
 		<div><Button onclick={onsettings}>{m.backups_settings()}</Button></div>
 	</Message>

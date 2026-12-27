@@ -107,7 +107,11 @@ func (a *App) CreateJournal(ctx context.Context, passphrase journal.ChosenPassph
 func (a *App) Unlock(ctx context.Context, secret securestore.Secret) (_ *Handle, err error) {
 	defer func() { logNotUnlocked(err) }()
 	return a.open(ctx, func(ctx context.Context) (*journal.Journal, error) {
-		return journal.Open(ctx, a.journalPaths(), secret, a.now())
+		j, err := journal.Open(ctx, a.journalPaths(), secret, a.now(), a.readCheckState().Damaged...)
+		if err == nil && !a.repairedLately(j.ID()) {
+			_ = j.RemoveUnusedAttachments(ctx) // the next unlock tries again
+		}
+		return j, err
 	}, func(ctx context.Context, h *Handle) error {
 		if err := h.Use(ctx, func(ctx context.Context, j *journal.Journal) error { return j.CheckSecret(ctx, secret) }); err != nil {
 			return err
@@ -178,6 +182,8 @@ func (a *App) build(ctx, attempts context.Context, open func(context.Context) (*
 	a.settle()
 	slog.Info("unlocked the journal")
 	go a.handle.backUpIfDue()
+	a.handle.startChecks()
+	go a.handle.keepIndex()
 	return a.handle, nil
 }
 
@@ -235,6 +241,7 @@ func (a *App) lock(h *Handle, reason Reason) {
 	if err := h.journal.Close(); err != nil {
 		slog.Error("could not close the journal properly", "error", err)
 	}
+	h.checks.close()
 	slog.Info("locked the journal", "reason", reason, "took", time.Since(start))
 	close(h.locked)
 	waitFor(noUses, strayLimit)

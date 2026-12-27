@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount, untrack } from "svelte";
+	import { onMount, tick, untrack } from "svelte";
+	import { shownName } from "../attachments.ts";
 	import DeletedEntryButtons from "../browse/DeletedEntryButtons.svelte";
 	import { timeLeft } from "../clock.svelte.ts";
 	import Button from "../controls/Button.svelte";
@@ -8,9 +9,12 @@
 	import { day, localDay } from "../dates.ts";
 	import Editor from "../editor/Editor.svelte";
 	import { errorText, isUnsure } from "../errors.ts";
+	import LargeImage from "../images/LargeImage.svelte";
 	import { m } from "../paraglide/messages.js";
 	import { type DeletedTag, type Entry, server, type Tag } from "../server.svelte.ts";
+	import { filesIn, type Place } from "../uploads.svelte.ts";
 	import { Writing } from "../writing.svelte.ts";
+	import Attachments from "./Attachments.svelte";
 	import EntryDate from "./EntryDate.svelte";
 	import PastVersions from "./PastVersions.svelte";
 	import TagField from "./TagField.svelte";
@@ -105,12 +109,52 @@
 		await navigator.clipboard.write([new ClipboardItem(Object.fromEntries(forms.map(([type, content]) => [type, new Blob([content], { type })])))]);
 	}
 
+	let enlarged = $state<number | string>();
+
+	async function moveBelow(index: number) {
+		const { id } = writing.inText[index]!;
+		editor.takeImage(index);
+		writing.putBelow(id);
+		await tick();
+		page.querySelector<HTMLElement>(`[data-file="${id}"] button`)?.focus();
+	}
+
+	let isDropping = $state(false);
+	/** Browsers offer an image that is dragged from this page as a file too. */
+	let isOwnDrag = false;
+
+	const canDrop = ({ dataTransfer, target }: DragEvent) => editable && !isOwnDrag && !!dataTransfer?.types.includes("Files") && !(target as Element).closest("dialog");
+
+	function dragOver(event: DragEvent) {
+		if (!canDrop(event)) return;
+		event.preventDefault();
+		event.dataTransfer!.dropEffect = "copy";
+		isDropping = true;
+	}
+
+	function drop(event: DragEvent) {
+		isDropping = false;
+		if (event.defaultPrevented || !canDrop(event)) return;
+		event.preventDefault();
+		addFiles(event.dataTransfer!);
+	}
+
+	const addFiles = (data: DataTransfer, place?: Place) => writing.uploads.add(filesIn(data).map((file) => ({ ...file, place })));
+
 	async function openInstead(id = writing.id) {
 		if (await writing.mayGoOn()) onopen(id);
 	}
 </script>
 
-<article bind:this={page}>
+<svelte:window ondragstart={() => (isOwnDrag = true)} ondragend={() => (isOwnDrag = false)} ondrop={() => (isOwnDrag = false)} />
+
+<article
+	class={{ dropping: isDropping }}
+	ondragover={dragOver}
+	ondragleave={({ relatedTarget }) => page.contains(relatedTarget as Node | null) || (isDropping = false)}
+	ondrop={drop}
+	bind:this={page}
+>
 	<div class="bar" {@attach watch}>
 		<Button look="quiet" icon="back" aria-label={back && m.back_to({ place: back })} onclick={onleave}>
 			{#if back}<span translate="no">{back}</span>{:else}{m.back()}{/if}
@@ -173,10 +217,15 @@
 		autofocus={inText}
 		status={isBarVisible ? undefined : status}
 		{coveredHeight}
-		onchange={() => writing.changeText()}
+		fileOf={(id) => writing.fileOf(id)}
+		onimages={(found) => (writing.inText = found)}
+		onchange={(images, isUndone) => writing.changeText(images, isUndone)}
+		onfiles={addFiles}
+		onenlarge={(index) => (enlarged = index)}
 		onescape={() => title.focus()}
 		bind:this={editor!}
 	/>
+	<Attachments {writing} {editable} onenlarge={(id) => (enlarged = id)} />
 	<PastVersions
 		{writing}
 		canChange={editable || problem?.kind === "out_of_date"}
@@ -191,12 +240,32 @@
 	<span role="status">{copied}</span>
 {/snippet}
 
+{#if enlarged !== undefined}
+	<LargeImage
+		inText={writing.inText}
+		below={writing.below}
+		fileOf={(id) => writing.fileOf(id)}
+		start={enlarged}
+		change={editable ? { describe: (index, description) => editor.describeImage(index, description), moveBelow, moveIntoText: (file) => editor.putImage(file) } : undefined}
+		onclose={() => (enlarged = undefined)}
+	/>
+{/if}
+
 {#if writing.question}
-	<Dialog title={m.leave_title()} onclose={() => writing.question?.(false)}>
-		<p>{m.leave_text()}</p>
+	{const { isAboutFiles } = $derived(writing.question)}
+	<Dialog title={isAboutFiles ? m.leave_files_title() : m.leave_title()} onclose={() => writing.question?.answer(false)}>
+		{#if !isAboutFiles || problem?.kind === "not_saved"}<p>{m.leave_text()}</p>{/if}
+		{#if isAboutFiles || writing.notAdded.length}
+			<p>{m.leave_files_text()}</p>
+			<ul>
+				{#each writing.notAdded as { file, failure } (file)}
+					<li>{#if failure}{m.file_not_added({ name: shownName(file.name) })} {errorText(failure)}{:else}<bdi translate="no">{shownName(file.name)}</bdi>{/if}</li>
+				{/each}
+			</ul>
+		{/if}
 		{#snippet actions(close)}
-			{@render copying()}
-			<Button look="danger" onclick={() => writing.question?.(true)}>{m.leave_confirm()}</Button>
+			{#if !isAboutFiles || problem?.kind === "not_saved"}{@render copying()}{/if}
+			<Button look="danger" onclick={() => writing.question?.answer(true)}>{isAboutFiles ? m.leave_files_confirm() : m.leave_confirm()}</Button>
 			<Button look="primary" onclick={close}>{m.leave_stay()}</Button>
 		{/snippet}
 	</Dialog>
@@ -214,6 +283,14 @@
 		max-width: var(--writing-width);
 		font-size: var(--writing-size);
 		gap: calc(var(--unit) * 5);
+		align-content: start;
+		min-height: 75dvh;
+	}
+
+	.dropping {
+		border-radius: var(--corner);
+		outline: 2px dashed var(--accent);
+		outline-offset: calc(var(--unit) * 4);
 	}
 
 	article > :global(*) {

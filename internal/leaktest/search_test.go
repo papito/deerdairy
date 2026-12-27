@@ -215,7 +215,13 @@ func TestLeaksAreFoundInFilesNamesAndOutput(t *testing.T) {
 		}
 		_, err = temporary.WriteString(recognizable)
 		awaitSearch(t, folder)
-		if err := errors.Join(err, temporary.Close(), os.Remove(temporary.Name()),
+		_ = os.Remove(temporary.Name()) // Windows cannot delete a file that is still open
+		if found := temporaryFiles(); len(found) != 1 || string(found[0]) != recognizable {
+			t.Errorf("found %d temporary files, want the one that is open", len(found))
+		}
+		err = errors.Join(err, temporary.Close())
+		_ = os.Remove(temporary.Name())
+		if err := errors.Join(err,
 			os.WriteFile("notes.txt", []byte(firstRecoveryKey), 0o600),
 			os.Mkdir(filepath.Join(folder, recognizable), 0o700),
 		); err != nil {

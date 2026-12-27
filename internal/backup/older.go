@@ -42,12 +42,12 @@ func rootsWith(id securestore.ID, roots []string) (found []string, err error) {
 	return found, err
 }
 
-// MakeOnly makes a backup like Make, and then deletes all other backups of this journal, in this root and in others. If the
-// new backup fails, or its drive is unplugged right after that, it deletes nothing. If something is left later, it returns
-// ErrNotAllDeleted, and can be called again.
+// MakeOnly makes a backup like Make, and then deletes all other backups of this journal with their files, in this root and in
+// others. If the new backup fails, or its drive is unplugged right after that, it deletes nothing. If something is left later, it
+// returns ErrNotAllDeleted, and can be called again.
 func MakeOnly(ctx context.Context, j *journal.Journal, root string, now time.Time, others ...string) error {
 	var deleteErr error
-	_, err := makeThen(ctx, j, root, now, func(made Backup) (deleted int) {
+	_, err := makeThen(ctx, j, root, now, func(ctx context.Context, made Backup) (deleted int) {
 		deleted, deleteErr = deleteOthers(ctx, made, append([]string{root}, others...))
 		return deleted
 	})
@@ -74,6 +74,9 @@ func deleteOthers(ctx context.Context, made Backup, roots []string) (deleted int
 			continue
 		}
 		deleted++
+	}
+	for _, root := range roots {
+		err = errors.Join(err, deleteUnused(ctx, Backup{Journal: made.Journal, root: root}.folder(), time.Time{}))
 	}
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrNotAllDeleted, err)

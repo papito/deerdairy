@@ -94,22 +94,58 @@ func TestExportGoesToANewFolderInTheOneThatTheWriterNames(t *testing.T) {
 	}
 }
 
+func TestPartialExportHasOnlyTheChosenEntries(t *testing.T) {
+	log := captureLog(t)
+	w := newWriter(t)
+	w.save(firstEntry, 1, `"text":"a quiet lake","newTags":["Summer"]`)
+	w.save(secondEntry, 1, `"text":"a wild lake"`)
+	folder := t.TempDir()
+	chosen := func(from, text string) string {
+		tag := w.id("/api/entries/read", `{"id":"`+firstEntry+`"}`, `"tags":[`)
+		return fmt.Sprintf(`{"from":%q,"to":"2026-12-24","tags":[%s],"text":%q,%s`, from, tag, text, exportBody(folder)[1:])
+	}
+	w.post("/api/export", chosen("2026-12-24", "lake"), 200)
+	names := exports(t, folder)
+	files, _ := filepath.Glob(filepath.Join(folder, names[0], "2026", "*.md"))
+	if len(files) != 1 {
+		t.Fatalf("%d entries were exported, want one", len(files))
+	}
+	if content, err := os.ReadFile(files[0]); err != nil || !strings.HasSuffix(string(content), "\na quiet lake\n") {
+		t.Errorf("exported %q: %v", content, err)
+	}
+	const noEntries = `{"error":"export_no_entries"}`
+	w.expect("POST", "/api/export", w.secret, chosen("2026-12-24", "wild"), 409, noEntries)
+	w.expect("POST", "/api/export", w.secret, chosen("2026-12-25", ""), 409, noEntries)
+	w.expect("POST", "/api/export", w.secret, chosen("yesterday", ""), 400, `{"error":"bad_request"}`)
+	if len(exports(t, folder)) != 1 {
+		t.Errorf("the exports are %q", exports(t, folder))
+	}
+	if lines := log(); strings.Contains(lines, "lake") || strings.Contains(lines, "wild") || strings.Contains(lines, "2026-12-24") || strings.Contains(lines, "ERROR") {
+		t.Errorf("logged\n%s", lines)
+	}
+}
+
 func TestExportOfADamagedJournalSaysHowMuchIsMissing(t *testing.T) {
 	data, folder := t.TempDir(), t.TempDir()
 	s := newServerIn(t, data, nil)
 	w := writer{s, s.sessions.unlock(s.createJournal(), nil)}
 	w.save(firstEntry, 1, `"text":"a"`)
-	w.save(secondEntry, 1, `"text":"b"`)
+	w.save(secondEntry, 1, fmt.Sprintf(`"text":"b","addAttachments":[%q]`, w.addFile("lake.txt", "text/plain", []byte("a lake")).ID))
 	s.app.Lock(app.ReasonLock)
+	s.spoilAttachment()
 	changeDatabase(t, data, func(db *sql.DB) error {
-		_, err := db.Exec(`UPDATE records SET data = x'00' WHERE id = (SELECT min(id) FROM records)`)
+		_, err := db.Exec(`UPDATE records SET data = x'00' WHERE id = x'` + firstEntry + `'`)
 		return err
 	})
 	w.secret = s.sessions.unlock(s.unlock(), nil)
-	w.post("/api/export", exportBody(folder), 200)
+	answer := w.post("/api/export", exportBody(folder), 200)
 	name := exports(t, folder)[0]
+	if want := fmt.Sprintf(`{"folder":%q,"attachmentsMissing":true}`, filepath.Join(folder, name)); answer != want {
+		t.Errorf("got %s, want %s", answer, want)
+	}
 	readme, err := os.ReadFile(filepath.Join(folder, name, "README.txt"))
-	want := ui.Text("export_readme", "date", strings.TrimPrefix(name, "Deer Dairy export ")) + ui.Text("export_readme_damage") + ui.Text("export_readme_damaged_items", "number", "1")
+	want := ui.Text("export_readme", "date", strings.TrimPrefix(name, "Deer Dairy export ")) + ui.Text("export_readme_damage") + ui.Text("export_readme_damaged_items", "number", "1") +
+		ui.Text("export_readme_missing") + "- 2026/2026-12-24.md: lake.txt\n"
 	if err != nil || string(readme) != want || strings.ContainsAny(want, "{}") {
 		t.Errorf("the README is %q, want %q: %v", readme, want, err)
 	}
@@ -151,6 +187,7 @@ func TestExportThatIsStoppedLeavesNothing(t *testing.T) {
 		"by the page": {stop: func(_ writer, connection net.Conn, request context.Context) {
 			_ = connection.Close()
 			<-request.Done()
+			time.Sleep(100 * time.Millisecond) // the context of the export ends a moment later
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -5,25 +5,24 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
-	"strconv"
-	"time"
 
 	"github.com/papito/deerdairy/internal/app"
 	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/export"
 	"github.com/papito/deerdairy/internal/journal"
-	"github.com/papito/deerdairy/ui"
 )
 
 var (
 	errFolderMissing     = &problem{status: http.StatusBadRequest, Code: "export_folder_missing"}
 	errFolderNotWritable = &problem{status: http.StatusConflict, Code: "export_folder_not_writable"}
+	errNoEntries         = &problem{status: http.StatusConflict, Code: "export_no_entries"}
 )
 
 // exportJournal stops when the page is closed or loses its connection, which is also how the writer stops it.
 func (s *Server) exportJournal(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
 	var body struct {
 		Folder string `json:"folder"`
+		journal.Range
 		place
 	}
 	if err := receive(w, r, &body); err != nil {
@@ -37,9 +36,9 @@ func (s *Server) exportJournal(w http.ResponseWriter, r *http.Request, handle *a
 	if !absolute {
 		return errFolderMissing
 	}
-	var name string
+	var exported export.Exported
 	err = handle.StoppableJob(r.Context(), func(ctx context.Context, j *journal.Journal) (err error) {
-		name, err = export.Write(ctx, j, folder, now, readme(j, now))
+		exported, err = export.Write(ctx, j, body.Range, folder, now)
 		return err
 	})
 	switch {
@@ -47,20 +46,13 @@ func (s *Server) exportJournal(w http.ResponseWriter, r *http.Request, handle *a
 		return errFolderMissing
 	case errors.Is(err, export.ErrNotWritable) && !disk.IsFull(err):
 		return errFolderNotWritable
+	case errors.Is(err, export.ErrNoEntries):
+		return errNoEntries
 	case err != nil:
 		return err
 	}
-	return send(w, http.StatusOK, map[string]string{"folder": filepath.Join(folder, name)})
-}
-
-func readme(j *journal.Journal, now time.Time) string {
-	text := ui.Text("export_readme", "date", now.Format(time.DateOnly))
-	damage := j.Damage()
-	if damage != (journal.Damage{}) {
-		text += ui.Text("export_readme_damage")
-	}
-	if damage.Items > 0 {
-		text += ui.Text("export_readme_damaged_items", "number", strconv.Itoa(damage.Items))
-	}
-	return text
+	return send(w, http.StatusOK, struct {
+		Folder             string `json:"folder"`
+		AttachmentsMissing bool   `json:"attachmentsMissing,omitzero"`
+	}{filepath.Join(folder, exported.Folder), exported.AttachmentsMissing})
 }

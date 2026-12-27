@@ -20,13 +20,17 @@ type shownBackups struct {
 	Folder, Problem string
 	Last            time.Time
 	Overdue         bool
+	Running         bool
 }
 
+// backups first waits for a backup after unlocking.
 func (s *server) backups(tab secret) (shown shownBackups) {
 	s.t.Helper()
 	status, answer := s.send("GET", "/api/backups", tab, "")
 	if err := json.Unmarshal([]byte(answer), &shown, json.MatchCaseInsensitiveNames(true)); status != 200 || err != nil {
 		s.t.Errorf("status %d, %q, %v", status, answer, err)
+	} else if shown.Running {
+		return s.backups(tab)
 	}
 	return shown
 }

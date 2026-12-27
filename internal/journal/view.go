@@ -15,6 +15,10 @@ type view struct {
 	deleted      []*entry // sorted with latestDeletedFirst
 	pastVersions map[securestore.ID]*pastVersion
 	tags         map[securestore.ID]*tag
+	attachments  map[securestore.ID]*Attachment
+	thumbnails   map[securestore.ID][]thumbnail // by their original
+	// notUnderstood has the content of the records that were ignored.
+	notUnderstood []string
 }
 
 type entry struct {
@@ -38,7 +42,10 @@ type tag struct {
 }
 
 func newView() *view {
-	return &view{entries: make(map[securestore.ID]*entry), pastVersions: make(map[securestore.ID]*pastVersion), tags: make(map[securestore.ID]*tag)}
+	return &view{
+		entries: make(map[securestore.ID]*entry), pastVersions: make(map[securestore.ID]*pastVersion), tags: make(map[securestore.ID]*tag),
+		attachments: make(map[securestore.ID]*Attachment), thumbnails: make(map[securestore.ID][]thumbnail),
+	}
 }
 
 func newEntry(id securestore.ID, revision int64, record entryRecord) *entry {
@@ -135,6 +142,15 @@ func (v *view) between(from, to Date) []*entry {
 func (v *view) isVisible(id securestore.ID) bool {
 	t := v.tags[id]
 	return t != nil && !t.isDeleted()
+}
+
+func (v *view) hasTags(e *entry, tags []securestore.ID) bool {
+	for _, id := range tags {
+		if !slices.Contains(e.Tags, id) || !v.isVisible(id) {
+			return false
+		}
+	}
+	return true
 }
 
 func (v *view) visible(tags []securestore.ID) []securestore.ID {

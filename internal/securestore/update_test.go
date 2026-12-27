@@ -378,7 +378,7 @@ func TestClosedStoreRefusesEverything(t *testing.T) {
 
 	_, recordErr := store.Record(id)
 	_, openErr := store.OpenFile(id)
-	_, copyErr := store.CopyTo(t.Context(), filepath.Join(folder, "copy.db"))
+	_, _, copyErr := store.CopyTo(t.Context(), Paths{filepath.Join(folder, "copy.db"), folder})
 	_, writeErr := store.WriteFile(t.Context(), id, "", "", 0, strings.NewReader(""))
 	var filesErr error
 	for _, filesErr = range store.Files() {
@@ -393,13 +393,18 @@ func TestClosedStoreRefusesEverything(t *testing.T) {
 		"OpenFile":          openErr,
 		"WriteFile":         writeErr,
 		"Files":             filesErr,
-		"CheckFiles":        store.CheckFiles(t.Context(), ID{}, func(ID, *Damage) { t.Error("checked a file") }),
+		"CheckDatabase":     store.CheckDatabase(t.Context()),
+		"CheckCopies":       store.CheckCopies(t.Context(), folder, ID{}, func(ID, Problem) error { t.Error("checked a copy"); return nil }),
+		"CopyAgain":         store.CopyAgain(t.Context(), id, folder),
+		"ConfirmDamage":     store.ConfirmDamage(t.Context(), []ID{id}),
+		"CheckFiles":        store.CheckFiles(t.Context(), ID{}, FullSpeed, func(ID, *Damage) { t.Error("checked a file") }),
 		"RemoveUnusedFiles": store.RemoveUnusedFiles(t.Context()),
 		"ChangePassphrase":  store.ChangePassphrase(t.Context(), sampleKey, Passphrase{}),
 		"SetRecoveryKey":    store.SetRecoveryKey(t.Context(), Passphrase{}, sampleKey),
 		"RemoveRecoveryKey": store.RemoveRecoveryKey(t.Context(), Passphrase{}),
 		"Duplicate":         store.Duplicate(t.Context(), Paths{filepath.Join(folder, "journal.db"), filepath.Join(folder, "attachments")}),
 		"CopyTo":            copyErr,
+		"CopyFiles":         store.CopyFiles(t.Context(), folder, false),
 	} {
 		if !errors.Is(err, ErrClosed) {
 			t.Errorf("%s: %v", name, err)
