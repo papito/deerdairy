@@ -178,3 +178,19 @@ for (const look of looks) {
 		});
 	});
 }
+
+test("setup does not lose a click when the first backup finishes during it", async ({ openTab }) => {
+	const page = await openTab();
+	const backedUp = Promise.withResolvers<void>();
+	await page.route("**/api/backups", async (route) => {
+		await backedUp.promise;
+		await route.continue();
+	});
+	await goToBackupStep(page);
+	await page.getByRole("button", { name: m.backups_later() }).hover();
+	await page.mouse.down();
+	backedUp.resolve();
+	await expect(page.getByText(m.backups_local())).toBeVisible();
+	await page.mouse.up();
+	await expectScreen(page, m.setup_ready_title());
+});

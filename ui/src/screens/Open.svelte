@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from "svelte";
 	import Browse from "../browse/Browse.svelte";
 	import Button from "../controls/Button.svelte";
 	import Message from "../controls/Message.svelte";
@@ -15,17 +14,14 @@
 
 	let hasDecidedOnBackups = $state(false);
 	const decideOnBackups = () => (hasDecidedOnBackups = true);
-
-	onMount(() => {
-		if (server.isNew) server.loadBackups().catch(() => {});
-	});
+	const backupFolder = $derived(server.backups ? server.backups.folder : server.state.chosenBackupFolder);
 </script>
 
 {#if server.isNew && !hasDecidedOnBackups}
 	<Screen title={m.backups_setup_title()} focusTitle>
-		{#if server.backups}<BackupPlace folder={server.backups.folder} />{/if}
+		<BackupPlace folder={backupFolder} />
 		<BackupFolder onfinish={decideOnBackups} />
-		<Button look="quiet" onclick={decideOnBackups}>{server.backups?.folder ? m.continue() : m.backups_later()}</Button>
+		<Button look="quiet" onclick={decideOnBackups}>{backupFolder ? m.continue() : m.backups_later()}</Button>
 	</Screen>
 {:else if server.isNew}
 	<Screen title={m.setup_ready_title()}>

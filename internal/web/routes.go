@@ -165,6 +165,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 		LastChange          time.Time            `json:"lastChange,omitzero"` // missing if it is unknown
 		Damage              damage               `json:"damage,omitzero"`
 		DamagedItems        journal.DamagedItems `json:"damagedItems,omitzero"`
+		ChosenBackupFolder  string               `json:"chosenBackupFolder,omitzero"`
 
 		// These are for a locked one.
 		Problem string `json:"problem,omitzero"`
@@ -181,6 +182,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, handle *app.Handl
 		})
 		if err == nil {
 			state.Journal, state.NewPassphraseNeeded = openedJournal, s.sessions.usedKey(r) != nil
+			state.ChosenBackupFolder = s.app.Settings().Settings().BackupFolder
 			return send(w, http.StatusOK, state)
 		} else if !errors.Is(err, app.ErrLocked) {
 			return err

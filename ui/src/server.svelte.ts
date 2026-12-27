@@ -20,6 +20,8 @@ export type State = {
 	settings?: "damaged" | "unreadable";
 	setAside?: { folder: string; names: string[] };
 	backupFolder?: string;
+	/** Known while the journal is open. Without it, backups stay on this computer. */
+	chosenBackupFolder?: string;
 };
 
 export type Secret = { passphrase: string } | { recoveryKey: string };
