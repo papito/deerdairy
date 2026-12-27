@@ -14,4 +14,4 @@ The passphrase and the recovery key each unlock one random master key, which enc
 - The recovery key is usually on paper when the passphrase changes. The journal therefore keeps a public key made from it, which can lock the new master key but not unlock it.
 - A damaged journal has to be repaired before its passphrase can be changed, because a damaged record cannot be re-encrypted.
 - Attachments have their own keys, stored in encrypted records, so they are not rewritten.
-- Older copies and backups still open with the old passphrase or recovery key. The journal keeps the keys of its own older backups, encrypted, so that it can still repair itself from them.
+- Older copies and backups still open with the old passphrase or recovery key, and only with that. The journal does not keep the old keys, because nothing needs them: a backup is always restored as a whole, with the secret from that time.

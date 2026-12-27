@@ -100,7 +100,7 @@ func TestJournalContinuesWithoutItsDamagedItems(t *testing.T) {
 func contentsOf(t *testing.T, paths securestore.Paths) map[securestore.ID]securestore.Record {
 	t.Helper()
 	found := make(map[securestore.ID]securestore.Record)
-	store, err := securestore.OpenCopy(t.Context(), paths, recoveryKey)
+	store, err := securestore.OpenCopy(t.Context(), paths, recoveryKey, journal.ContentVersion)
 	if err != nil {
 		t.Fatal(err)
 	}

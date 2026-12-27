@@ -372,14 +372,13 @@ func TestSeveralGoroutinesCanUseTheStore(t *testing.T) {
 func TestClosedStoreRefusesEverything(t *testing.T) {
 	store, id := openJournal(t, newJournal(t), sampleKey), NewID()
 	save(t, store, id, "a text")
-	all := store.Records()
+	all, folder := store.Records(), t.TempDir()
 	closeStore(t, store)
 	closeStore(t, store)
 
 	_, recordErr := store.Record(id)
 	_, openErr := store.OpenFile(id)
-	_, keysErr := store.OlderKeyIDs()
-	_, copyErr := OpenCopy(t.Context(), newJournal(t), store)
+	_, copyErr := store.CopyTo(t.Context(), filepath.Join(folder, "copy.db"))
 	_, writeErr := store.WriteFile(t.Context(), id, "", "", 0, strings.NewReader(""))
 	var filesErr error
 	for _, filesErr = range store.Files() {
@@ -399,8 +398,8 @@ func TestClosedStoreRefusesEverything(t *testing.T) {
 		"ChangePassphrase":  store.ChangePassphrase(t.Context(), sampleKey, Passphrase{}),
 		"SetRecoveryKey":    store.SetRecoveryKey(t.Context(), Passphrase{}, sampleKey),
 		"RemoveRecoveryKey": store.RemoveRecoveryKey(t.Context(), Passphrase{}),
-		"OlderKeyIDs":       keysErr,
-		"OpenCopy":          copyErr,
+		"Duplicate":         store.Duplicate(t.Context(), Paths{filepath.Join(folder, "journal.db"), filepath.Join(folder, "attachments")}),
+		"CopyTo":            copyErr,
 	} {
 		if !errors.Is(err, ErrClosed) {
 			t.Errorf("%s: %v", name, err)
@@ -453,7 +452,7 @@ func TestErrorsRevealNothing(t *testing.T) {
 	const private = "Zugspitze"
 	store := openJournal(t, newJournal(t), sampleKey)
 	missing := pathsIn(filepath.Join(t.TempDir(), private))
-	_, openErr := Open(t.Context(), missing, sampleKey)
+	_, openErr := Open(t.Context(), missing, sampleKey, newestVersion)
 	_, inspectErr := Inspect(missing)
 	store.folder = filepath.Join(missing.Attachments, private)
 	_, writeErr := store.WriteFile(t.Context(), NewID(), private, private, 1, strings.NewReader("1"))

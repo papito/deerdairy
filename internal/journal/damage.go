@@ -75,7 +75,7 @@ func (j *Journal) DropDamaged(ctx context.Context) error {
 	return j.store.Repair(ctx, func(tx *securestore.Tx) error {
 		for _, d := range damage {
 			switch d.Part {
-			case securestore.PartRecord, securestore.PartFile, securestore.PartOlderKeys:
+			case securestore.PartRecord, securestore.PartFile:
 				if err := tx.Delete(d.ID); err != nil {
 					return err
 				}

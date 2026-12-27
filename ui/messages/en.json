@@ -553,7 +553,6 @@
 	"damage_passphrase": "You used your recovery key. You can choose a new passphrase after the damage is repaired.",
 
 	"problem_title": "Your journal cannot be opened",
-	"problem_needs_app": "It needs Deer Dairy {version} or later.",
 
 	"settings_damage": "Part of your journal is damaged, so its passphrase, recovery key and most settings cannot be changed.",
 	"settings_key_exists": "Your journal has a recovery key.",
@@ -716,7 +715,7 @@
 	"error_key_slots_damaged": "The part of the journal that checks your passphrase is damaged.",
 	"error_link_not_allowed": "This entry cannot be saved because it has a link that is not allowed. Links must start with https:, http: or mailto:. Change or remove this link to save the entry: {address}",
 	"error_locked": "Your journal was locked before this could finish. Please try again.",
-	"error_newer": "The journal was last used with a newer version of Deer Dairy.",
+	"error_newer": "Your journal was last used with a newer version of Deer Dairy. To open it, update Deer Dairy to version {version} or later.",
 	"error_no_backups": "There are no backups in this folder. Try another one.",
 	"error_no_permission": "Deer Dairy is not allowed to read or change the files of your journal.",
 	"error_not_an_emoji": "Choose one emoji.",

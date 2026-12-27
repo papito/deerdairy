@@ -223,7 +223,6 @@ const (
 	typeRecord          recordType = "record"
 	typeFile            recordType = "file"
 	typeReplaceableFile recordType = "replaceable file"
-	typeOlderKeys       recordType = "older keys" // at most one record has this type
 )
 
 // class is the same for both types of files.
@@ -240,8 +239,6 @@ func (t recordType) part() Part {
 		return PartFile
 	case typeReplaceableFile:
 		return PartReplaceableFile
-	case typeOlderKeys:
-		return PartOlderKeys
 	}
 	return PartRecord
 }

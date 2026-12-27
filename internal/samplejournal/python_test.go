@@ -53,7 +53,6 @@ func TestPythonReadsTheSample(t *testing.T) {
 		"with the accents typed as separate characters": {norm.NFD.String(secrets.Passphrase), []string{current}, journal},
 		"with the recovery key":                         {secrets.RecoveryKey, []string{"--recovery-key", "--save-files", saved, current}, journal},
 		"older copy with its passphrase":                {secrets.OlderPassphrase, []string{older}, olderCopy},
-		"older copy with a key the journal keeps":       {secrets.Passphrase, []string{"--older-copy", older, current}, olderCopy},
 	} {
 		t.Run(name, func(t *testing.T) {
 			output, failure := read(t, test.secret, test.arguments...)

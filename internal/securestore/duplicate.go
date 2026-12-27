@@ -22,7 +22,11 @@ func (s *Store) Duplicate(ctx context.Context, to Paths) error {
 	if err := errors.Join(s.duplicateFiles(ctx, to.Attachments), disk.FlushFolder(filepath.Dir(to.Database))); err != nil {
 		return ExplainFileError(err)
 	}
-	duplicate, err := OpenCopy(ctx, to, s)
+	current := s.current()
+	if err := s.stopped(ctx); err != nil {
+		return err
+	}
+	duplicate, err := OpenCopy(ctx, to, current.master, current.body.ContentVersion)
 	if err != nil {
 		return err
 	}

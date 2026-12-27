@@ -81,8 +81,7 @@ type Secret interface {
 	secret()
 }
 
-// CopySecret opens a copy of a journal. It is a Secret, or the Store of the journal itself, which has the keys of all
-// older copies except those removed with ForgetKey.
+// CopySecret opens a copy of a journal. It is a Secret, or what Store.CopyTo returned.
 type CopySecret interface {
 	// unlocker returns a function that unlocks the master key. It returns ErrWrongSecret if the secret
 	// does not fit.
@@ -122,6 +121,16 @@ func (k RecoveryKey) unlocker() func(keySlot) (key, error) {
 	}
 }
 
+// unlocker is for a master key that is already known.
+func (k key) unlocker() func(keySlot) (key, error) {
+	return func(slot keySlot) (key, error) {
+		if _, err := slot.unlockedBy(k); err != nil {
+			return key{}, ErrWrongSecret
+		}
+		return k, nil
+	}
+}
+
 // newKeySlot locks the master key with passphraseKey, which must be made with these settings, and with the
 // public key unless it is nil.
 func newKeySlot(journal ID, master key, settings argon2Settings, passphraseKey key, public publicKey, content ContentVersion) (keySlot, error) {
@@ -155,7 +164,7 @@ func (s keySlot) open(summaryKey key) (body keySlotBody, err error) {
 
 // unlockedBy returns what the master key gives access to, without the summary.
 func (s keySlot) unlockedBy(master key) (opened, error) {
-	found := opened{slot: s, master: master, keyID: master.id(), recordKey: master.derive(forRecords), summaryKey: master.derive(forSummary)}
+	found := opened{slot: s, master: master, recordKey: master.derive(forRecords), summaryKey: master.derive(forSummary)}
 	var err error
 	found.body, err = s.open(found.summaryKey)
 	return found, err

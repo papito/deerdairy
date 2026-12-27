@@ -163,7 +163,7 @@ func checkBackups(t *testing.T, root string, j *journal.Journal, secret securest
 		t.Fatal(err)
 	}
 	for _, b := range listed {
-		copied, err := securestore.OpenCopy(t.Context(), b.Paths(), secret)
+		copied, err := securestore.OpenCopy(t.Context(), b.Paths(), secret, journal.ContentVersion)
 		if err != nil {
 			t.Fatalf("the backup of %v: %v", b.Made, err)
 		}
@@ -180,6 +180,34 @@ func checkBackups(t *testing.T, root string, j *journal.Journal, secret securest
 		files = append(files, filepath.ToSlash(file))
 	}
 	return files
+}
+
+func TestPassphraseCanChangeBeforeTheBackupIsReadBack(t *testing.T) {
+	j := open(t, newJournal(t, t.TempDir()))
+	next, err := journal.ChoosePassphrase("another quiet passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := 0
+	atStep = func() {
+		if steps++; steps == 2 { // the copy is made
+			if err := j.ChangePassphrase(t.Context(), recoveryKey, next); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	defer func() { atStep = func() {} }()
+	b, err := Make(t.Context(), j, filepath.Join(t.TempDir(), "backups"), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := securestore.NewPassphrase(passphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(t.Context(), b, old, newPlace(t)); err != nil {
+		t.Errorf("the passphrase from that time does not open the backup: %v", err)
+	}
 }
 
 func TestBackupsMadeDuringWritingOpenWithThePassphrase(t *testing.T) {

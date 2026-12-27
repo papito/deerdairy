@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/papito/deerdairy/internal/disk/disktest"
+	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
@@ -57,7 +58,7 @@ func TestMakeOnlyLeavesOneBackupOfTheJournal(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("left\n%q, want\n%q", got, want)
 	}
-	copied, err := securestore.OpenCopy(t.Context(), Backup{j.ID(), now.UTC().Truncate(1e9), root}.Paths(), j.CopySecret())
+	copied, err := securestore.OpenCopy(t.Context(), Backup{j.ID(), now.UTC().Truncate(1e9), root}.Paths(), recoveryKey, journal.ContentVersion)
 	if err != nil {
 		t.Fatal(err)
 	}

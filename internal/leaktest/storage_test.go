@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/papito/deerdairy/internal/app"
+	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 	"github.com/papito/deerdairy/internal/settings"
 )
@@ -49,7 +50,7 @@ func TestNothingReadableReachesTheDisk(t *testing.T) {
 			}
 		}
 		files := strings.Join(slices.Sorted(maps.Keys(searched)), "\n")
-		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", "journal/journal.db.tmp", "attachments/[0-9a-f]+.tmp", "copy/journal.db", "logs/", "settings.json", "settings.damaged.json", "app/running", "app/journal/journal.db", "app/restoring/journal.db", "app/repairing/journal.db", "app/journal/journal.db.tmp", `(?m)^app/backups/[0-9a-f]+/[0-9T-]+Z\.db$`, "drive-unplugged/Deer Dairy backups/", "entries/journal.db-journal", `(?m)^backed-up/[0-9a-f]+\.tmp$`, `(?m)^backups/[0-9a-f]+/[0-9T-]+Z\.db$`, `(?m)^backups/[0-9a-f]+/[0-9T-]+Z\.db\.tmp`, exportsFolder + "/Deer Dairy export [-0-9]+/2026/2026-12-24.md"} {
+		for _, name := range []string{"output.txt", "journal/journal.db", "journal/journal.db-journal", "journal/journal.db.tmp", "attachments/[0-9a-f]+.tmp", "copy/journal.db", "duplicate/journal.db", "duplicate/attachments/[0-9a-f]+", "logs/", "settings.json", "settings.damaged.json", "app/running", "app/journal/journal.db", "app/restoring/journal.db", "app/repairing/journal.db", "app/set-aside/[^/]+/journal.db", "app/deleting/journal.db", "app/journal/journal.db.tmp", `(?m)^app/backups/[0-9a-f]+/[0-9T-]+Z\.db$`, "chosen drive-unplugged/Deer Dairy backups/", "entries/journal.db-journal", `(?m)^backed-up/[0-9a-f]+\.tmp$`, `(?m)^backups/[0-9a-f]+/[0-9T-]+Z\.db$`, `(?m)^backups/[0-9a-f]+/[0-9T-]+Z\.db\.tmp`, exportsFolder + "/Deer Dairy export [-0-9]+/2026/2026-12-24.md"} {
 			if !regexp.MustCompile(name).MatchString(files) {
 				t.Errorf("%s was not searched. These files were:\n%s", name, files)
 			}
@@ -109,8 +110,7 @@ func useStorage(t *testing.T, folder string) {
 	}
 
 	ctx, paths := t.Context(), pathsIn("journal")
-	version := securestore.ContentVersion{Number: 1, OldestApp: "1.0.0"}
-	store, err := securestore.Create(ctx, paths, passphrase("first"), recoveryKey(firstRecoveryKey), version, time.Now())
+	store, err := securestore.Create(ctx, paths, passphrase("first"), recoveryKey(firstRecoveryKey), journal.ContentVersion, time.Now())
 	must(err)
 	save := func(change func(tx *securestore.Tx) error) error {
 		return store.Update(ctx, time.Now(), func(tx *securestore.Tx) error {
@@ -180,24 +180,23 @@ func useStorage(t *testing.T, folder string) {
 			slog.Info("read", "file", file)
 		}
 	}
-	for _, secret := range []securestore.CopySecret{passphrase("first"), store} {
-		older, err := securestore.OpenCopy(ctx, pathsIn("copy"), secret)
-		must(err)
-		readAll(older)
-		must(older.Close())
-	}
-	older, err := store.OlderKeyIDs()
-	must(err, save(func(tx *securestore.Tx) error { return tx.ForgetKey(older[0]) }))
-	_, err = securestore.OpenCopy(ctx, pathsIn("copy"), store)
+	older, err := securestore.OpenCopy(ctx, pathsIn("copy"), passphrase("first"), journal.ContentVersion)
+	must(err)
+	readAll(older)
+	must(older.Close())
+	current, err := store.CopyTo(ctx, filepath.Join(folder, "current copy.db"))
+	must(err)
+	slog.Info("copied", "secret", current)
+	_, err = securestore.OpenCopy(ctx, pathsIn("copy"), current, journal.ContentVersion)
 	mustFail(err)
 	must(store.RemoveRecoveryKey(ctx, passphrase("second")), store.Close())
 
 	_, err = securestore.ParseRecoveryKey(secondRecoveryKey + "0")
 	mustFail(err)
-	_, err = securestore.Open(ctx, paths, recoveryKey(secondRecoveryKey))
+	_, err = securestore.Open(ctx, paths, recoveryKey(secondRecoveryKey), journal.ContentVersion)
 	mustFail(err)
 	damage(t, paths)
-	store, err = securestore.Open(ctx, paths, passphrase("second"))
+	store, err = securestore.Open(ctx, paths, passphrase("second"), journal.ContentVersion)
 	must(err)
 	found := store.Damage()
 	if len(found) != 2 || found[0].Part != securestore.PartRecord || found[1].Part != securestore.PartFile {
@@ -205,6 +204,7 @@ func useStorage(t *testing.T, folder string) {
 	}
 	slog.Info("found", "record", found[0], "file", found[1])
 	mustFail(save(func(tx *securestore.Tx) error { return nil }))
+	must(os.Mkdir(filepath.Join(folder, "duplicate"), 0o700), store.Duplicate(ctx, pathsIn("duplicate")))
 	file := written(found[1].ID, long)
 	must(store.Repair(ctx, func(tx *securestore.Tx) error {
 		err := errors.Join(tx.Put(found[0].ID, text, content(long)), tx.PutFile(file, text))
@@ -216,7 +216,7 @@ func useStorage(t *testing.T, folder string) {
 	must(save(func(tx *securestore.Tx) error { return errors.Join(tx.Delete(record), tx.Delete(photo)) }), store.Close())
 
 	overwrite(t, paths.Database, make([]byte, 4096), func(int64) int64 { return 4 * 32768 }) // the first page of the groups
-	store, err = securestore.Open(ctx, paths, passphrase("second"))
+	store, err = securestore.Open(ctx, paths, passphrase("second"), journal.ContentVersion)
 	must(err)
 	if found := store.Damage(); len(found) == 0 || found[0].Part != securestore.PartDatabase {
 		t.Fatalf("got %d damaged parts, want a broken database", len(found))

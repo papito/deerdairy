@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/papito/deerdairy/internal/formattest"
 )
 
 // example returns a value from the format document. The values were made with Python, so matching
@@ -49,9 +51,8 @@ func TestJournalFromTheFormatDocumentOpens(t *testing.T) {
 			exampleBytes(t, "locked with the passphrase key"), exampleBytes(t, "encrypted key slot body"), exampleBytes(t, "key slot checksum"))
 	}
 	id, attachment := ID(exampleBytes(t, "record identifier")), ID(exampleBytes(t, "attachment identifier"))
-	changeDatabase(t, paths, `INSERT INTO records VALUES (?, ?), (?, ?), (?, ?)`, id[:], exampleBytes(t, "encrypted record"),
-		attachment[:], exampleBytes(t, "encrypted attachment record"),
-		exampleBytes(t, "identifier of the record with older keys"), exampleBytes(t, "encrypted record with older keys"))
+	changeDatabase(t, paths, `INSERT INTO records VALUES (?, ?), (?, ?)`, id[:], exampleBytes(t, "encrypted record"),
+		attachment[:], exampleBytes(t, "encrypted attachment record"))
 	var record recordOf[storedFile]
 	if err := json.Unmarshal([]byte(example(t, "attachment record")), &record); err != nil {
 		t.Fatal(err)
@@ -86,14 +87,6 @@ func TestJournalFromTheFormatDocumentOpens(t *testing.T) {
 	if damage := slices.Concat(damageOf(store), fullCheck(t, store)); damage != nil {
 		t.Errorf("damage %q", damage)
 	}
-	if keys, err := store.OlderKeyIDs(); err != nil || len(keys) != 1 || keys[0].String() != example(t, "identifier of the older master key") {
-		t.Errorf("older keys %v, %v", keys, err)
-	}
-	older := pathsIn(t.TempDir())
-	if err := createWith(older, exampleKey(t, "older master key")); err != nil {
-		t.Fatal(err)
-	}
-	openCopyOf(t, older, store)
 	save(t, store, NewID(), "still works")
 }
 
@@ -104,15 +97,54 @@ type recordOf[T any] struct {
 	Content     T          `json:"content"`
 }
 
+func TestStoredFieldsAreThoseOfTheContentVersion(t *testing.T) {
+	sample := formattest.NewestSample(t)
+	formattest.Check(t, formattest.Fields{
+		"header":        formattest.OfStruct(header{}),
+		"key slot body": formattest.OfStruct(keySlotBody{}),
+		"record":        formattest.OfStruct(storedRecord{}),
+		"file":          formattest.OfStruct(storedFile{}),
+		"group":         formattest.OfStruct(group{}),
+		"top":           formattest.OfStruct(top{}),
+	}, sample.Storage)
+
+	// The sample never changes, so a field cannot be added to the list of an old version unnoticed.
+	paths := journalFrom(t, readFile(t, sample.Database))
+	store := openCopyOf(t, paths, sampleKey)
+	open := func(k key, p place, sealed []byte) []byte { return must(k.open(p, sealed)) }
+	var records, files, groups [][]byte
+	for id, sealed := range recordRows(t, paths) {
+		content := open(store.recordKey, recordPlace(id), []byte(sealed))
+		var record storedRecord
+		if err := json.Unmarshal(content, &record); err != nil {
+			t.Fatal(err)
+		}
+		if records = append(records, content); record.Type.class() == typeFile {
+			files = append(files, record.Content)
+		}
+	}
+	for number := range 256 {
+		sealed := must(readData(t.Context(), store.db, `SELECT data FROM groups WHERE number = ?`, number))
+		groups = append(groups, open(store.summaryKey, groupPlace(byte(number)), sealed))
+	}
+	formattest.Check(t, formattest.Fields{
+		"header":        formattest.OfJSON(t, store.slot.header),
+		"key slot body": formattest.OfJSON(t, open(store.summaryKey, store.slot.bodyPlace(), store.slot.body)),
+		"record":        slices.DeleteFunc(formattest.OfJSON(t, records...), func(name string) bool { return strings.HasPrefix(name, "content.") }),
+		"file":          formattest.OfJSON(t, files...),
+		"group":         formattest.OfJSON(t, groups...),
+		"top":           formattest.OfJSON(t, open(store.summaryKey, topPlace(), store.summary.sealed[0])),
+	}, sample.Storage)
+}
+
 func TestStoredJSONMatchesTheFormatDocument(t *testing.T) {
 	for name, value := range map[string]any{
-		"header":                 &header{},
-		"key slot body":          &keySlotBody{},
-		"record":                 &storedRecord{},
-		"group 32":               &group{},
-		"top":                    &top{},
-		"attachment record":      &recordOf[storedFile]{},
-		"record with older keys": &recordOf[olderKeys]{},
+		"header":            &header{},
+		"key slot body":     &keySlotBody{},
+		"record":            &storedRecord{},
+		"group 32":          &group{},
+		"top":               &top{},
+		"attachment record": &recordOf[storedFile]{},
 	} {
 		if err := json.Unmarshal([]byte(example(t, name)), value); err != nil {
 			t.Errorf("%s: %v", name, err)

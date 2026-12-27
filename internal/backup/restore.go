@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/papito/deerdairy/internal/disk"
+	"github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
 )
 
@@ -75,7 +76,7 @@ func checkRestored(ctx context.Context, secret securestore.Secret, to securestor
 		return securestore.ExplainFileError(err)
 	}
 	atStep()
-	copied, err := securestore.OpenCopy(ctx, to, secret)
+	copied, err := securestore.OpenCopy(ctx, to, secret, journal.ContentVersion)
 	if err == nil {
 		err = copied.Close()
 	}

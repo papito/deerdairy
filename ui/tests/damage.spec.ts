@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { copyFileSync, globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,7 +9,7 @@ import {
 	storedTexts, tagField, test, unlock, unlockWithKey,
 } from "./app.ts";
 
-const sample = "../docs/format/sample-journal";
+const sample = "../docs/format/sample-journals/1";
 const secrets = JSON.parse(readFileSync(`${sample}/secrets.json`, "utf8"));
 
 /** Returns the sample journal after a change with SQL. Its attachments are missing, which is damage too. */
@@ -22,6 +23,15 @@ function changed(statement: string): Buffer {
 	const content = readFileSync(file);
 	rmSync(folder, { recursive: true });
 	return content;
+}
+
+function inNewerFormat(): Buffer {
+	const header = Buffer.from('{"formatVersion":2,"oldestAppVersion":"4.1.0"}');
+	const length = Buffer.alloc(8);
+	length.writeBigUInt64BE(BigInt(header.length));
+	const checksum = createHash("sha256").update(length).update(header).digest("hex");
+	return changed(`DROP TABLE keys_a; DROP TABLE keys_b; CREATE TABLE keys_a AS SELECT '${header}' AS header, x'${checksum}' AS checksum;
+		CREATE TABLE keys_b AS SELECT * FROM keys_a`);
 }
 
 const attachments = Object.fromEntries(globSync("*", { cwd: `${sample}/journal/attachments` }).map((name) => [`journal/attachments/${name}`, readFileSync(`${sample}/journal/attachments/${name}`)]));
@@ -184,6 +194,26 @@ for (const look of looks) {
 				await expect(page.getByText(m.error_key_slots_damaged())).toBeVisible();
 				await click(page, m.restore_backup());
 				await expectScreen(page, m.restore_backup());
+			});
+		});
+
+		test.describe(() => {
+			test.use({ files: { "journal/journal.db": inNewerFormat() } });
+
+			test("says which version of the app the journal needs", async ({ app, openTab }) => {
+				const page = await openTab();
+				await expectScreen(page, m.problem_title());
+				await expect(page.getByText(m.error_newer({ version: "4.1.0" }))).toBeVisible();
+				await checkScreen(page);
+
+				// The content version is known only after unlocking.
+				await app.write("journal/journal.db", readFileSync(`${sample}/journal/journal.db`));
+				await click(page, m.try_again());
+				await page.route("**/api/unlock", (route) => route.fulfill({ status: 409, json: { error: "newer", needsApp: "4.1.0" } }));
+				await unlock(page, secrets.passphrase);
+				await expectScreen(page, m.locked_title());
+				await expect(page.getByRole("alert")).toHaveText(m.error_newer({ version: "4.1.0" }));
+				await checkScreen(page);
 			});
 		});
 

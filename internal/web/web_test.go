@@ -650,7 +650,7 @@ func TestSecondStartIsNotFooledByAnotherProgram(t *testing.T) {
 }
 
 func TestStateExplainsProblems(t *testing.T) {
-	sample, err := os.ReadFile("../../docs/format/sample-journal/journal/journal.db")
+	sample, err := os.ReadFile("../../docs/format/sample-journals/1/journal/journal.db")
 	if err != nil {
 		t.Fatal(err)
 	}

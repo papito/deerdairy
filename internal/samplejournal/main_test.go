@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	entries "github.com/papito/deerdairy/internal/journal"
 	"github.com/papito/deerdairy/internal/securestore"
@@ -22,9 +23,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func openSample(t *testing.T, name string, secret securestore.CopySecret) *securestore.Store {
+func openSample(t *testing.T, name string, secret securestore.Secret) *securestore.Store {
 	t.Helper()
-	store, err := securestore.OpenCopy(t.Context(), pathsOf(name), secret)
+	store, err := securestore.OpenCopy(t.Context(), pathsOf(name), secret, entries.ContentVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,16 +92,14 @@ func readFile(t *testing.T, path string) []byte {
 }
 
 func TestSampleJournalHasTheExpectedContent(t *testing.T) {
-	current := openSample(t, "journal", passphrase)
 	for name, test := range map[string]struct {
 		folder string
-		secret securestore.CopySecret
+		secret securestore.Secret
 		want   contents
 	}{
-		"with the passphrase":                     {"journal", passphrase, journal},
-		"with the recovery key":                   {"journal", recoveryKey, journal},
-		"older copy with its passphrase":          {"older-copy", olderPassphrase, olderCopy},
-		"older copy with a key the journal keeps": {"older-copy", current, olderCopy},
+		"with the passphrase":            {"journal", passphrase, journal},
+		"with the recovery key":          {"journal", recoveryKey, journal},
+		"older copy with its passphrase": {"older-copy", olderPassphrase, olderCopy},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := openSample(t, test.folder, test.secret)
@@ -112,11 +111,8 @@ func TestSampleJournalHasTheExpectedContent(t *testing.T) {
 		})
 	}
 	checkSame(t, readFile(t, filepath.Join(folder, "secrets.json")), secrets)
-	if _, err := securestore.OpenCopy(t.Context(), pathsOf("older-copy"), passphrase); !errors.Is(err, securestore.ErrWrongSecret) {
+	if _, err := securestore.OpenCopy(t.Context(), pathsOf("older-copy"), passphrase, entries.ContentVersion); !errors.Is(err, securestore.ErrWrongSecret) {
 		t.Errorf("opening the older copy with the current passphrase: %v", err)
-	}
-	if keys, err := current.OlderKeyIDs(); err != nil || len(keys) != 2 {
-		t.Errorf("got %d keys of older copies, want 2 (%v)", len(keys), err)
 	}
 }
 
@@ -161,9 +157,12 @@ func TestTheAppUnderstandsTheSample(t *testing.T) {
 		LockAfterMinutes: 30, InterfaceFont: "automatic", WritingFont: "serif", InterfaceTextSize: "normal", WritingTextSize: "large",
 		FirstDayOfWeek: "sunday", Shortcuts: true,
 	}
-	want := []string{"2026-12-23, 0 tags, 0 past versions", "2026-12-24, 1 tags, 2 past versions", "2026-12-26, 0 tags, 0 past versions"}
-	if !slices.Equal(found, want) || deleted.Reveal().Total != 2 || len(notTold) != 1 || opened.Settings() != settings {
+	want := []string{"2026-12-23, 0 tags, 0 past versions", "2026-12-24, 1 tags, 2 past versions", "2026-12-25, 0 tags, 0 past versions", "2026-12-26, 0 tags, 0 past versions"}
+	if !slices.Equal(found, want) || deleted.Reveal().Total != 2 || len(notTold) != 2 || opened.Settings() != settings {
 		t.Errorf("found %q, %d deleted, %d not told yet, %+v", found, deleted.Reveal().Total, len(notTold), opened.Settings())
+	}
+	if last := opened.LastBackup(); !last.Equal(time.Date(2026, 12, 25, 7, 28, 0, 0, time.UTC)) {
+		t.Errorf("the last backup is from %v", last)
 	}
 	if live, gone := tags.Reveal().Tags, tags.Reveal().Deleted; len(live) != 1 || live[0].Entries != 1 || len(gone) != 1 || gone[0].Returning != 1 {
 		t.Errorf("found %+v and %+v", live, gone)

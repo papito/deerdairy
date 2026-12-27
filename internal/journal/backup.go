@@ -16,7 +16,8 @@ type lastBackupRecord struct {
 	Made time.Time `json:"made"`
 }
 
-func (j *Journal) readLastBackup(record securestore.Record) error {
+func (j *Journal) learnLastBackup(record securestore.Record) error {
+	j.lastBackupID = record.ID()
 	var found lastBackupRecord
 	if err := json.Unmarshal(record.Content(), &found); err != nil {
 		return err
