@@ -1,0 +1,13 @@
+:root {
+	--ink-soft: color-mix(in srgb, var(--ink) 75%, var(--page));
+	--ink-faint: light-dark(color-mix(in srgb, var(--ink) 69%, var(--page)), color-mix(in srgb, var(--ink) 66%, var(--page)));
+	--line: light-dark(color-mix(in srgb, var(--ink) 9%, var(--page)), color-mix(in srgb, var(--ink) 15%, var(--page)));
+	--field: color-mix(in srgb, var(--ink) 54%, var(--page));
+	--accent-hover: color-mix(in srgb, var(--accent) 88%, var(--ink));
+	--accent-ink: light-dark(var(--paper), var(--page));
+	--accent-soft: color-mix(in srgb, var(--accent) 13%, var(--paper));
+	--danger-soft: color-mix(in srgb, var(--danger) 13%, var(--paper));
+	--hover: light-dark(color-mix(in srgb, var(--ink) 5%, var(--page)), color-mix(in srgb, var(--ink) 9.5%, var(--page)));
+	--button: light-dark(var(--paper), color-mix(in srgb, var(--ink) 14%, var(--page)));
+	--button-hover: light-dark(var(--hover), color-mix(in srgb, var(--ink) 19%, var(--page)));
+}

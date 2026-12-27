@@ -1,0 +1,8 @@
+:root {
+	--page: light-dark(#efeffb, #0f101f);
+	--ink: light-dark(#1b1c34, #e6e6f4);
+	--accent: light-dark(#4a44b3, #acaffc);
+	--paper: light-dark(#fbfbfe, #181a2c);
+	--danger: light-dark(#b7162d, #f58a8f);
+	--found: light-dark(#f9e596, #604e10);
+}
