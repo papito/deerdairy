@@ -84,6 +84,7 @@ var known = []struct {
 	{journal.ErrInvalidSettings, errBadRequest},
 	{journal.ErrInvalidSave, errBadRequest},
 	{journal.ErrNoSuchColor, errBadRequest},
+	{journal.ErrNotSearchable, &problem{status: http.StatusServiceUnavailable, Code: "not_searchable"}},
 	{journal.ErrNotAnEmoji, &problem{status: http.StatusBadRequest, Code: "not_an_emoji"}},
 	{journal.ErrTagNameTooLong, &problem{status: http.StatusBadRequest, Code: "tag_name_too_long"}},
 	{journal.ErrTagNameUnusable, &problem{status: http.StatusBadRequest, Code: "tag_name_unusable"}},

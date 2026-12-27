@@ -2,6 +2,7 @@ package journal
 
 import (
 	"cmp"
+	"context"
 	"iter"
 	"slices"
 	"time"
@@ -93,6 +94,11 @@ type ListedEntry struct {
 	Date        Date             `json:"date"`
 	Tags        []securestore.ID `json:"tags"` // without deleted ones
 	Attachments []Attachment     `json:"attachments"`
+	// These are only for a search.
+	FirstLineMarks     []Mark   `json:"firstLineMarks,omitempty"`
+	Excerpt            Marked   `json:"excerpt,omitzero"`        // around the first match that the first line does not show
+	MatchingNames      []Marked `json:"matchingNames,omitempty"` // of attachments, at most three
+	OtherMatchingNames int      `json:"otherMatchingNames,omitzero"`
 	inRecentlyDeleted
 }
 
@@ -103,59 +109,82 @@ type ListPage struct {
 	Next    *Position     `json:"next,omitzero"` // missing on the last page
 }
 
-func (j *Journal) listPage(list []*entry, compare func(a, b *entry) int, after *Position) (found ListPage, err error) {
+// listPage also returns the text of each entry on the page.
+func (j *Journal) listPage(list []*entry, compare func(a, b *entry) int, after *Position) (found ListPage, texts []string, err error) {
 	found = ListPage{Entries: []ListedEntry{}, Total: len(list)}
 	found.Next, err = page(list, compare, after, func(e *entry) (int, error) {
 		listed := ListedEntry{ID: e.id, Date: e.Date, Tags: j.visible(e.Tags), Attachments: j.describeAttachments(e.Attachments), inRecentlyDeleted: j.inRecentlyDeleted(e)}
-		size := 0
+		text := ""
 		if !e.bare {
 			read, err := readEntry(j.store.Record(e.id))
 			if err != nil {
 				return 0, err
 			}
-			listed.FirstLine, size = firstLine(read.Text), len(read.Text)
+			text = read.Text
+			listed.FirstLine = firstLine(text)
 		}
-		found.Entries = append(found.Entries, listed)
-		return size, nil
+		found.Entries, texts = append(found.Entries, listed), append(texts, text)
+		return len(text), nil
 	})
-	return found, err
+	return found, texts, err
 }
 
 // Range limits a list of entries. A field that is zero sets no limit.
 type Range struct {
-	From Date           `json:"from"`
-	To   Date           `json:"to"`
-	Tag  securestore.ID `json:"tag"`
+	From Date             `json:"from"`
+	To   Date             `json:"to"`
+	Tags []securestore.ID `json:"tags"` // an entry must have all of them
+	// Text is what the writer searches for. Every word must match, and the last one can be the beginning of a longer word. Quotes find
+	// an exact phrase. Text without any word sets no limit. Only the first 500 characters count.
+	Text securestore.Hidden[string] `json:"text"`
 }
 
-// List returns the entries of a range, the newest day first. after is nil, or the Next of the previous page.
-func (j *Journal) List(within Range, after *Position) (none securestore.Hidden[ListPage], _ error) {
-	if err := j.begin(); err != nil {
+// List returns the entries of a range, the newest day first. after is nil, or the Next of the previous page. It needs the search index
+// only for a text. It then waits a moment for the latest changes, and returns ErrNotSearchable if they are still missing.
+func (j *Journal) List(ctx context.Context, within Range, after *Position) (none securestore.Hidden[ListPage], _ error) {
+	wanted := soughtIn(within.Text.Reveal())
+	matches, x, err := j.find(ctx, wanted)
+	if err != nil {
 		return none, err
+	}
+	found, texts, err := j.list(within, after, matches)
+	if err != nil {
+		return none, err
+	}
+	if x != nil {
+		if err := x.mark(ctx, wanted, found.Entries, texts); err != nil {
+			return none, j.explain(ctx, x, err)
+		}
+	}
+	return securestore.Hide(found), nil
+}
+
+func (j *Journal) list(within Range, after *Position, matches func(*entry) bool) (found ListPage, texts []string, err error) {
+	if err := j.begin(); err != nil {
+		return found, nil, err
 	}
 	defer j.mu.Unlock()
 	var list []*entry
 	days := 0
-	for rest := j.between(within.From, within.To); len(rest) > 0; {
+	for rest := j.chosen(within, matches); len(rest) > 0; days++ {
 		start, _ := slices.BinarySearchFunc(rest, rest[len(rest)-1].Date, func(e *entry, day Date) int { return cmp.Compare(e.Date, day) })
-		before := len(list)
-		for _, e := range rest[start:] {
-			if within.Tag == (securestore.ID{}) || j.isVisible(within.Tag) && slices.Contains(e.Tags, within.Tag) {
-				list = append(list, e)
-			}
-		}
-		if len(list) > before {
-			days++
-		}
+		list = append(list, rest[start:]...)
 		rest = rest[:start]
 	}
 	newestDayFirst := func(a, b *entry) int { return cmp.Or(cmp.Compare(b.Date, a.Date), compareInDay(a, b)) }
-	found, err := j.listPage(list, newestDayFirst, after)
-	if err != nil {
-		return none, err
-	}
+	found, texts, err = j.listPage(list, newestDayFirst, after)
 	found.Days = days
-	return securestore.Hide(found), nil
+	return found, texts, err
+}
+
+// chosen needs j.mu. The entries are sorted with compareEntries.
+func (j *Journal) chosen(within Range, matches func(*entry) bool) (found []*entry) {
+	for _, e := range j.between(within.From, within.To) {
+		if j.hasTags(e, within.Tags) && matches(e) {
+			found = append(found, e)
+		}
+	}
+	return found
 }
 
 // RecentlyDeleted lists the deleted entries, the latest first. after is nil, or the Next of the previous page.
@@ -164,7 +193,7 @@ func (j *Journal) RecentlyDeleted(after *Position) (none securestore.Hidden[List
 		return none, err
 	}
 	defer j.mu.Unlock()
-	found, err := j.listPage(j.deleted, latestDeletedFirst, after)
+	found, _, err := j.listPage(j.deleted, latestDeletedFirst, after)
 	if err != nil {
 		return none, err
 	}
@@ -208,18 +237,18 @@ type TaggedEntry struct {
 	Looks []Look
 }
 
-// Entries goes through the entries that are outside Recently deleted when it is called, the oldest entry date first. The journal
-// can be used meanwhile: each entry is read when its turn comes, and is left out if it has been deleted by then.
-func (j *Journal) Entries() iter.Seq2[securestore.Hidden[TaggedEntry], error] {
+// Entries goes through the entries of a range, the oldest entry date first. It chooses them at the start, and like List, it can return
+// ErrNotSearchable then. The journal can be used meanwhile: each entry is read when its turn comes, even if it does not belong to the
+// range anymore, and is left out if it has been deleted by then.
+func (j *Journal) Entries(ctx context.Context, within Range) iter.Seq2[securestore.Hidden[TaggedEntry], error] {
 	return func(yield func(securestore.Hidden[TaggedEntry], error) bool) {
 		var none securestore.Hidden[TaggedEntry]
-		if err := j.begin(); err != nil {
+		chosen, err := j.choose(ctx, within)
+		if err != nil {
 			yield(none, err)
 			return
 		}
-		live := slices.Clone(j.live)
-		j.mu.Unlock()
-		for _, e := range live {
+		for _, e := range chosen {
 			found, isThere, err := j.tagged(e.id)
 			if err != nil {
 				yield(none, err)
@@ -230,6 +259,18 @@ func (j *Journal) Entries() iter.Seq2[securestore.Hidden[TaggedEntry], error] {
 			}
 		}
 	}
+}
+
+func (j *Journal) choose(ctx context.Context, within Range) ([]*entry, error) {
+	matches, _, err := j.find(ctx, soughtIn(within.Text.Reveal()))
+	if err != nil {
+		return nil, err
+	}
+	if err := j.begin(); err != nil {
+		return nil, err
+	}
+	defer j.mu.Unlock()
+	return j.chosen(within, matches), nil
 }
 
 func (j *Journal) tagged(id securestore.ID) (found TaggedEntry, isThere bool, err error) {

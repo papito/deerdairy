@@ -6,6 +6,7 @@ import (
 
 	"github.com/papito/deerdairy/internal/disk"
 	"github.com/papito/deerdairy/internal/disk/disktest"
+	"github.com/papito/deerdairy/internal/journal"
 )
 
 func TestAttachmentThatDoesNotFitOnTheDiskStopsTheExport(t *testing.T) {
@@ -16,7 +17,7 @@ func TestAttachmentThatDoesNotFitOnTheDiskStopsTheExport(t *testing.T) {
 	file, err := d.AddAttachment(t.Context(), "film.mp4", "video/mp4", int64(len(content)), bytes.NewReader(content))
 	d.must(err)
 	d.writeWith("2026-12-24", "", file.Reveal().ID)
-	if exported, err := Write(t.Context(), d.Journal, d.folder, d.now); exported.Folder != "" || !disk.IsFull(err) {
+	if exported, err := Write(t.Context(), d.Journal, journal.Range{}, d.folder, d.now); exported.Folder != "" || !disk.IsFull(err) {
 		t.Errorf("got %+v and the error %v", exported, err)
 	}
 	d.expect("the disk", d.files(d.folder), before...)

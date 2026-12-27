@@ -31,6 +31,8 @@ type Journal struct {
 	lastBackupID securestore.ID          // ID{} while no record has the last backup
 	unsure       *transaction            // the last save, while it is unknown whether it succeeded
 	unsaved      map[securestore.ID]bool // the attachments that were added since Open, and that no entry has had yet
+	index        *index                  // nil unless KeepIndex is running
+	indexed      chan struct{}           // see Indexed
 }
 
 // Create makes a new journal and opens it. It never replaces anything. The recovery key can be nil.
@@ -63,7 +65,7 @@ func read(store *securestore.Store, err error) (opened *Journal, _ error) {
 			_ = store.Close()
 		}
 	}()
-	j := &Journal{store: store, view: newView(), sessions: make(map[sessionKey]*session), unsaved: make(map[securestore.ID]bool)}
+	j := &Journal{store: store, view: newView(), sessions: make(map[sessionKey]*session), unsaved: make(map[securestore.ID]bool), indexed: make(chan struct{})}
 	j.settings.Store(&defaultSettings)
 	for record, err := range store.Records() {
 		if err != nil {
@@ -151,6 +153,9 @@ func (j *Journal) Close() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.view, j.sessions, j.unsure = nil, nil, nil
+	if j.index != nil {
+		j.index.tell()
+	}
 	return err
 }
 
@@ -260,13 +265,20 @@ func (tx *transaction) pastVersion(id securestore.ID) (pastVersionRecord, error)
 func (tx *transaction) putEntry(id securestore.ID, revision int64, record entryRecord) error {
 	e := newEntry(id, revision, record)
 	return tx.put(id, string(record.Date), record, func() {
+		// The text is still the same if the revision is.
+		if old := tx.journal.entries[id]; old == nil || old.revision != revision || old.isDeleted() != e.isDeleted() {
+			tx.journal.indexAgain(id)
+		}
 		tx.journal.putEntry(e)
 		tx.journal.noteSaved(e.Attachments)
 	})
 }
 
 func (tx *transaction) deleteEntry(id securestore.ID) error {
-	return tx.delete(id, func() { tx.journal.removeEntry(id) })
+	return tx.delete(id, func() {
+		tx.journal.removeEntry(id)
+		tx.journal.indexAgain(id)
+	})
 }
 
 func (tx *transaction) putPastVersion(id securestore.ID, record pastVersionRecord) error {

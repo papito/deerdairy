@@ -183,6 +183,7 @@ func (a *App) build(ctx, attempts context.Context, open func(context.Context) (*
 	slog.Info("unlocked the journal")
 	go a.handle.backUpIfDue()
 	a.handle.startChecks()
+	go a.handle.keepIndex()
 	return a.handle, nil
 }
 

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Tag from "../controls/Tag.svelte";
+	import TagChoices, { comboboxOf } from "../controls/TagChoices.svelte";
 	import { errorText } from "../errors.ts";
 	import { m } from "../paraglide/messages.js";
 	import type { Tag as TagData } from "../server.svelte.ts";
@@ -37,6 +38,7 @@
 	const same = $derived(tags.find((tag) => simplify(tag.name) === simplify(typed)));
 	const canCreate = $derived(!!typed.trim() && !same);
 	const count = $derived(found.length + (canCreate ? 1 : 0));
+	const isOffering = $derived(isOpen && count > 0);
 	const failure = $derived(writing.tagFailure);
 
 	$effect(() => {
@@ -106,20 +108,11 @@
 	{#if editable}
 		<div class="adding">
 			<input
-				role="combobox"
+				{...comboboxOf(`${id}-choices`, isOffering, active)}
 				aria-label={m.tag_add()}
-				aria-expanded={isOpen && count > 0}
-				aria-controls={`${id}-choices`}
-				aria-autocomplete="list"
-				aria-activedescendant={isOpen && active >= 0 ? `${id}-${active}` : undefined}
 				aria-invalid={failure ? true : undefined}
 				aria-describedby={`${id}-error`}
 				placeholder={m.tag_add()}
-				autocomplete="off"
-				autocapitalize="off"
-				autocorrect="off"
-				spellcheck="false"
-				{...{ writingsuggestions: "false" }}
 				bind:this={input}
 				bind:value={typed}
 				oninput={() => {
@@ -139,17 +132,13 @@
 					if (isLeft()) confirm();
 				}}
 			/>
-			<!-- The focus stays in the field when a choice is clicked. -->
-			<div class="choices" id={`${id}-choices`} role="listbox" tabindex="-1" aria-label={m.tags()} hidden={!isOpen || count === 0} onmousedown={(event) => event.preventDefault()}>
-				{#each found as tag, i (tag.id)}
-					<div id={`${id}-${i}`} role="option" tabindex="-1" aria-selected={i === active} onclick={() => add(tag)} onkeydown={undefined}><Tag {...tag} /></div>
-				{/each}
+			<TagChoices id={`${id}-choices`} tags={found} {active} isOpen={isOffering} onchoose={(number) => add(found[number])}>
 				{#if canCreate}
-					<div id={`${id}-${found.length}`} role="option" tabindex="-1" aria-selected={active === found.length} onclick={() => add()} onkeydown={undefined}>
+					<div id={`${id}-choices-${found.length}`} role="option" tabindex="-1" aria-selected={active === found.length} onclick={() => add()} onkeydown={undefined}>
 						{m.tag_create({ name: typed.trim() })}
 					</div>
 				{/if}
-			</div>
+			</TagChoices>
 		</div>
 	{/if}
 	<div id={`${id}-error`} class="error" role="alert">{failure ? errorText(failure.error) : ""}</div>
@@ -157,7 +146,7 @@
 
 <style>
 	.tags {
-		position: relative;
+		position: relative; /* The choices are below all tags, because the field can be too close to the edge of the window. */
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -187,41 +176,6 @@
 	input:hover,
 	input:focus {
 		border-color: var(--field);
-	}
-
-	.choices {
-		/* Below all tags, because the field can be too close to the edge of the window. */
-		position: absolute;
-		top: 100%;
-		inset-inline-start: 0;
-		z-index: 2;
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		width: min(20em, 100%);
-		margin-top: var(--unit);
-		padding: calc(var(--unit) * 1.5);
-		border: 1px solid transparent;
-		border-radius: var(--corner);
-		background: var(--paper);
-		box-shadow: var(--shadow-raised);
-	}
-
-	.choices[hidden] {
-		display: none;
-	}
-
-	[role="option"] {
-		min-height: 30px;
-		padding: calc(var(--unit) * 1) calc(var(--unit) * 1.5);
-		border-radius: calc(var(--corner) / 2);
-		overflow: hidden;
-		overflow-wrap: anywhere;
-		cursor: pointer;
-	}
-
-	[role="option"]:hover,
-	[aria-selected="true"] {
-		background: var(--accent-soft);
 	}
 
 	.error {

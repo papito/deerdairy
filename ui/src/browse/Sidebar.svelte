@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from "svelte";
 	import Button from "../controls/Button.svelte";
 	import Mark from "../controls/Mark.svelte";
 	import { dateAndTime } from "../dates.ts";
@@ -6,7 +7,7 @@
 	import { server, type Tag } from "../server.svelte.ts";
 	import type { Place, Trail } from "../trail.svelte.ts";
 	import Calendar from "./Calendar.svelte";
-	import { thisMonth } from "./places.ts";
+	import { everything, hasWords, thisMonth } from "./places.ts";
 
 	type Props = {
 		trail: Trail;
@@ -19,25 +20,23 @@
 		ontoday: () => void;
 		onnew: () => void;
 		onchoose?: () => void;
+		/** The search field, unless it is elsewhere. */
+		search?: Snippet;
 	};
 
-	let { trail, today, month = $bindable(), tags, lastChange, onopen, ontoday, onnew, onchoose = () => {} }: Props = $props();
+	let { trail, today, month = $bindable(), tags, lastChange, onopen, ontoday, onnew, onchoose = () => {}, search }: Props = $props();
 
 	const list = $derived(trail.list);
 	const shown = $derived(list.screen === "list" ? { from: list.from, to: list.to } : { from: list.day ?? today, to: list.day ?? today });
-	const chosenTag = $derived(list.screen === "list" ? list.tag : undefined);
+	const current = $derived(list.screen === "list" ? list : everything);
 
 	const then = (action: () => void) => () => {
 		action();
 		onchoose();
 	};
 	const go = (place: Place) => then(() => trail.go(place))();
-	const range = (from?: string, to?: string, tag?: string) => go({ screen: "list", from, to, tag });
 
-	function chooseTag(id: string) {
-		const { from, to } = list.screen === "list" ? list : {};
-		range(from, to, id === chosenTag ? undefined : id);
-	}
+	const chooseTag = (id: string) => go({ ...current, tags: current.tags.includes(id) ? current.tags.filter((other) => other !== id) : [id] });
 </script>
 
 <div class="row">
@@ -45,10 +44,11 @@
 	<Button look="quiet" icon="lock" label={m.lock()} onclick={() => server.lock()} />
 </div>
 {#if !server.state.damage}<Button look="primary" icon="plus" onclick={then(onnew)}>{m.entry_new()}</Button>{/if}
-<Calendar bind:month {today} {shown} tags={tags ?? new Map()} onopen={(day) => then(() => onopen(day))()} onrange={range} />
+{@render search?.()}
+<Calendar bind:month {today} {shown} tags={tags ?? new Map()} onopen={(day) => then(() => onopen(day))()} onrange={(from, to) => go({ ...current, from, to })} />
 <div class="row places">
 	<Button look="quiet" onclick={then(ontoday)}>{m.today()}</Button>
-	<Button look="quiet" icon="calendar" aria-pressed={list.screen === "list" && !chosenTag} onclick={() => range(thisMonth(today).from, today)}>{m.range()}</Button>
+	<Button look="quiet" icon="calendar" aria-pressed={list.screen === "list" && !list.tags.length && !hasWords(list.text)} onclick={() => go({ ...everything, ...thisMonth(today) })}>{m.range()}</Button>
 </div>
 <section aria-label={m.tags()}>
 	<h2>{m.tags()}</h2>
@@ -56,7 +56,7 @@
 	<ul class="plain">
 		{#each tags?.values() as tag (tag.id)}
 			<li>
-				<button type="button" aria-pressed={tag.id === chosenTag} onclick={() => chooseTag(tag.id)}>
+				<button type="button" aria-pressed={current.tags.includes(tag.id)} onclick={() => chooseTag(tag.id)}>
 					<span class="mark"><Mark {...tag} /></span>
 					<span class="name" translate="no">{tag.name}</span>
 					<span class="screen-reader-only">{m.entries({ number: tag.entries })}</span>

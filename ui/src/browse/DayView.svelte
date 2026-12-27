@@ -26,7 +26,7 @@
 
 	const listing = $derived.by(() => {
 		const date = day;
-		return trail.listing({ screen: "day", day }, () => new Listing<Entry, DayEntries>((after) => server.readDay(date, after)));
+		return trail.listing(day, () => new Listing<Entry, DayEntries>((after) => server.readDay(date, after)));
 	});
 	const answer = $derived(listing.answer);
 	const canWrite = !server.state.damage;

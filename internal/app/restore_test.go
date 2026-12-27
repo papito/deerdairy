@@ -94,8 +94,8 @@ func TestRestoredBackupIsUnlockedAndTheJournalIsSetAside(t *testing.T) {
 				t.Fatal(err)
 			}
 			entries := 0
-			if err := h.Use(t.Context(), func(_ context.Context, j *journal.Journal) error {
-				for _, err := range j.Entries() {
+			if err := h.Use(t.Context(), func(ctx context.Context, j *journal.Journal) error {
+				for _, err := range j.Entries(ctx, journal.Range{}) {
 					if err != nil {
 						return err
 					}

@@ -7,18 +7,21 @@
 		isContent?: boolean;
 		/** What there is, for example "Today" and "3 entries". Nothing while it is still loading. */
 		about: string[];
+		/** What a screen reader says instead, for example only after the writer has stopped typing. */
+		announcement?: string;
 		children: Snippet;
 	};
 
-	const { title, isContent, about, children }: Props = $props();
+	const { title, isContent, about, announcement, children }: Props = $props();
 </script>
 
 <header>
 	<div>
 		<h1 tabindex="-1" translate={isContent ? "no" : undefined}>{title}</h1>
-		<p class="soft" role="status">
+		<p class="soft" role={announcement === undefined ? "status" : undefined} aria-hidden={announcement !== undefined}>
 			{#each about as part, i (part)}{#if i}<span translate="no">{" · "}</span>{/if}{part}{/each}
 		</p>
+		{#if announcement !== undefined}<p class="screen-reader-only" role="status">{announcement}</p>{/if}
 	</div>
 	<div class="actions">{@render children()}</div>
 </header>
@@ -44,7 +47,7 @@
 		line-height: 1.2;
 	}
 
-	p {
+	.soft {
 		min-height: 1lh;
 		margin-top: var(--unit);
 	}

@@ -267,7 +267,7 @@ func TestExportStopsInTheMiddleOfAnAttachment(t *testing.T) {
 	file, err := d.AddAttachment(t.Context(), "film.mp4", "video/mp4", int64(len(content)), bytes.NewReader(content))
 	d.must(err)
 	d.writeWith("2026-12-24", "", file.Reveal().ID)
-	exported, err := Write(&stopsLater{t.Context(), 20}, d.Journal, d.folder, d.now)
+	exported, err := Write(&stopsLater{t.Context(), 20}, d.Journal, journal.Range{}, d.folder, d.now)
 	if exported.Folder != "" || !errors.Is(err, errStopped) {
 		t.Errorf("got %+v and the error %v", exported, err)
 	}

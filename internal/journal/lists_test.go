@@ -1,6 +1,7 @@
 package journal_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -30,7 +31,7 @@ func TestListsOfEntries(t *testing.T) {
 	d.must(d.Delete(t.Context(), d.taggedOn("2026-12-24", "deleted", "Work").save.Entry, d.time()))
 	gone := d.tag("Gone")
 	d.must(d.deleteTag("Gone"))
-	work := d.tag("Work")
+	work, home := d.tag("Work"), d.tag("Home")
 	for name, test := range map[string]struct {
 		within journal.Range
 		days   int
@@ -41,13 +42,14 @@ func TestListsOfEntries(t *testing.T) {
 		"a day":                              {journal.Range{From: "2026-12-25", To: "2026-12-25"}, 1, []string{"2026-12-25 Day"}},
 		"until a day":                        {journal.Range{To: "2026-12-24"}, 2, []string{"2026-12-24 Eve #Work", "2026-12-24  #Work #Home", "2025-01-01 long ago #Home"}},
 		"from a day":                         {journal.Range{From: "2026-12-25"}, 2, []string{"2027-01-01 later #Work", "2026-12-25 Day"}},
-		"a tag":                              {journal.Range{Tag: work}, 2, []string{"2027-01-01 later #Work", "2026-12-24 Eve #Work", "2026-12-24  #Work #Home"}},
-		"a tag in a month":                   {journal.Range{From: "2026-12-01", To: "2026-12-31", Tag: work}, 1, []string{"2026-12-24 Eve #Work", "2026-12-24  #Work #Home"}},
-		"a deleted tag":                      {journal.Range{Tag: gone}, 0, nil},
+		"a tag":                              {journal.Range{Tags: ids(work)}, 2, []string{"2027-01-01 later #Work", "2026-12-24 Eve #Work", "2026-12-24  #Work #Home"}},
+		"a tag in a month":                   {journal.Range{From: "2026-12-01", To: "2026-12-31", Tags: ids(work)}, 1, []string{"2026-12-24 Eve #Work", "2026-12-24  #Work #Home"}},
+		"two tags":                           {journal.Range{Tags: ids(work, home)}, 1, []string{"2026-12-24  #Work #Home"}},
+		"a deleted tag":                      {journal.Range{Tags: ids(gone)}, 0, nil},
 		"an empty month":                     {journal.Range{From: "2026-11-01", To: "2026-11-30"}, 0, nil},
 		"a range that ends before it starts": {journal.Range{From: "2026-12-31", To: "2026-12-01"}, 0, nil},
 	} {
-		found := must(d.List(test.within, nil))(t).Reveal()
+		found := must(d.List(t.Context(), test.within, nil))(t).Reveal()
 		var got []string
 		for _, e := range found.Entries {
 			got = append(got, string(e.Date)+" "+e.FirstLine+d.marks(e.Tags))
@@ -102,7 +104,7 @@ func TestPagesFitTogetherAlthoughEntriesChange(t *testing.T) {
 			page := test.page
 			if isDeleted {
 				page = func(d *desk, after *journal.Position) (ids []securestore.ID, next *journal.Position) {
-					return listed(d, func(_ journal.Range, after *journal.Position) (securestore.Hidden[journal.ListPage], error) {
+					return listed(d, func(_ context.Context, _ journal.Range, after *journal.Position) (securestore.Hidden[journal.ListPage], error) {
 						return d.RecentlyDeleted(after)
 					}, after)
 				}
@@ -177,9 +179,9 @@ func TestPagesFitTogetherAlthoughEntriesChange(t *testing.T) {
 	}
 }
 
-func listed(d *desk, list func(journal.Range, *journal.Position) (securestore.Hidden[journal.ListPage], error), after *journal.Position) (ids []securestore.ID, next *journal.Position) {
+func listed(d *desk, list func(context.Context, journal.Range, *journal.Position) (securestore.Hidden[journal.ListPage], error), after *journal.Position) (ids []securestore.ID, next *journal.Position) {
 	d.Helper()
-	found := must(list(journal.Range{}, after))(d.T).Reveal()
+	found := must(list(d.Context(), journal.Range{}, after))(d.T).Reveal()
 	for _, e := range found.Entries {
 		ids = append(ids, e.ID)
 	}
@@ -194,7 +196,7 @@ func TestPageEndsAfterMuchText(t *testing.T) {
 	var sizes, listed []int
 	for next, first := (*journal.Position)(nil), true; first || next != nil; first = false {
 		found := must(d.Day(today, next))(t).Reveal()
-		list := must(d.List(journal.Range{}, next))(t).Reveal()
+		list := must(d.List(t.Context(), journal.Range{}, next))(t).Reveal()
 		sizes, listed = append(sizes, len(found.Entries)), append(listed, len(list.Entries))
 		if next = found.Next; found.Total != 6 || list.Total != 6 {
 			t.Errorf("%d and %d entries in total", found.Total, list.Total)
@@ -214,18 +216,31 @@ func TestEntriesAreReadOneByOneWhileTheJournalChanges(t *testing.T) {
 	d.must(d.Delete(t.Context(), d.taggedOn("2026-12-24", "deleted before").save.Entry, d.time()))
 	d.must(d.deleteTag("Gone"))
 	var got []string
-	for found, err := range d.Entries() {
+	for found, err := range d.Entries(t.Context(), journal.Range{}) {
 		d.must(err)
-		e := found.Reveal()
-		line := string(e.Date) + " " + e.Text
-		for _, look := range e.Looks {
-			line += " #" + look.Name
-		}
-		if got = append(got, line); len(got) == 1 {
+		if got = append(got, withTags(found.Reveal())); len(got) == 1 {
 			d.mustAll(d.rename("Work", "Job"), d.Delete(t.Context(), deletedMeanwhile.save.Entry, d.time()))
 			last.retag("New")
 			d.taggedOn("2026-12-26", "added meanwhile")
 		}
 	}
 	d.expect("entries", got, "2025-01-01 first #Home", "2026-12-24 second #Job", "2027-01-01 last #Job #New")
+
+	got = nil
+	for found, err := range d.Entries(t.Context(), journal.Range{From: "2026-12-01", Tags: ids(d.tag("Job"))}) {
+		d.must(err)
+		if got = append(got, withTags(found.Reveal())); len(got) == 1 {
+			last.retag("-Job")
+			d.taggedOn("2027-01-02", "added meanwhile", "Job")
+		}
+	}
+	d.expect("entries with a tag, chosen at the start", got, "2026-12-24 second #Job", "2027-01-01 last #New")
+}
+
+func withTags(e journal.TaggedEntry) string {
+	line := string(e.Date) + " " + e.Text
+	for _, look := range e.Looks {
+		line += " #" + look.Name
+	}
+	return line
 }

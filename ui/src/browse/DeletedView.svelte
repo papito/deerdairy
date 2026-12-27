@@ -26,7 +26,7 @@
 	const { trail, tags, deletedTags }: Props = $props();
 
 	// svelte-ignore state_referenced_locally
-	const listing = trail.listing({ screen: "deleted" }, () => new Listing<DeletedEntry>((after) => server.listDeleted(after)));
+	const listing = trail.listing("deleted", () => new Listing<DeletedEntry>((after) => server.listDeleted(after)));
 	const { answer } = $derived(listing);
 	const canChange = !server.state.damage;
 	const about = $derived([

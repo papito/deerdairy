@@ -144,6 +144,14 @@ func (a *App) countStoppable() (done func()) {
 	}
 }
 
+// keepIndex returns as soon as locking begins, even if the search index is not finished.
+func (h *Handle) keepIndex() {
+	defer Recover()
+	ctx, stop := h.untilLocking(context.Background())
+	defer stop()
+	_ = h.Use(ctx, func(ctx context.Context, j *journal.Journal) error { return j.KeepIndex(ctx) })
+}
+
 func (h *Handle) countJob(change int) {
 	h.app.mu.Lock()
 	defer h.app.mu.Unlock()

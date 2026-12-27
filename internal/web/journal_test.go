@@ -182,12 +182,16 @@ func (s *server) follow(secret secret) *stream {
 // next returns the next event, or nothing after the end.
 func (f *stream) next(t *testing.T) string {
 	t.Helper()
-	select {
-	case line := <-f.lines:
-		return line
-	case <-time.After(20 * time.Second):
-		t.Fatal("waited too long for an event")
-		return ""
+	for {
+		select {
+		case line := <-f.lines:
+			if line != `{"event":"searchable"}` { // it can come at any moment
+				return line
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("waited too long for an event")
+			return ""
+		}
 	}
 }
 

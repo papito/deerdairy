@@ -764,13 +764,13 @@ func (a *testApp) showPage(h *app.Handle, delay time.Duration) (told []app.Event
 	ctx, stop := context.WithCancel(a.t.Context())
 	defer stop()
 	id := securestore.NewID()
-	if err := a.Follow(ctx, id, h, func() {}, func(event app.Event) {
+	if err := a.Follow(ctx, id, h, func() {}, exceptSearchable(func(event app.Event) {
 		told = append(told, event)
 		time.AfterFunc(delay, func() {
 			_ = a.Goodbye(id, h) // fails if the page was too slow
 			stop()
 		})
-	}); err != nil {
+	})); err != nil {
 		a.t.Error(err)
 	}
 	return told
@@ -790,10 +790,10 @@ func TestLockingWaitsForAPageThatWasJustAccepted(t *testing.T) {
 			if h.Ended() {
 				t.Error("locking did not wait")
 			}
-		}, func(event app.Event) {
+		}, exceptSearchable(func(event app.Event) {
 			told = append(told, event)
 			time.AfterFunc(500*time.Millisecond, stop)
-		}); err != nil {
+		})); err != nil {
 			t.Error(err)
 		}
 		if took := time.Since(start); len(told) != 1 || told[0] != app.EventLock || took != 500*time.Millisecond {
@@ -825,9 +825,9 @@ func TestLockingWaitsForAPageThatIsConnectingAgain(t *testing.T) {
 					time.AfterFunc(test.back, func() {
 						ctx, stop := context.WithCancel(t.Context())
 						defer stop()
-						if err := a.Follow(ctx, p.id, h, func() {}, func(app.Event) {
+						if err := a.Follow(ctx, p.id, h, func() {}, exceptSearchable(func(app.Event) {
 							time.AfterFunc(500*time.Millisecond, func() { _ = a.Goodbye(p.id, h); stop() })
-						}); err != nil {
+						})); err != nil {
 							t.Error(err)
 						}
 					})
@@ -855,7 +855,7 @@ func TestLockingWaitsForAPageThatLosesItsConnectionMeanwhile(t *testing.T) {
 			inBubble(t, func(t *testing.T, a *testApp) {
 				h, id := a.unlock(), securestore.NewID()
 				follow := func(ctx context.Context, tell func(app.Event)) {
-					if err := a.Follow(ctx, id, h, func() {}, tell); err != nil {
+					if err := a.Follow(ctx, id, h, func() {}, exceptSearchable(tell)); err != nil {
 						t.Error(err)
 					}
 				}
@@ -995,7 +995,7 @@ func TestUsesAndLocksInAnyOrder(t *testing.T) {
 					ctx, stop = context.WithCancel(t.Context())
 					running.Go(func() {
 						told := false
-						err := a.Follow(ctx, securestore.NewID(), h, func() {}, func(app.Event) { told = true; stop() })
+						err := a.Follow(ctx, securestore.NewID(), h, func() {}, exceptSearchable(func(app.Event) { told = true; stop() }))
 						if err != nil && !errors.Is(err, app.ErrLocked) || err == nil && !told && ctx.Err() == nil {
 							t.Errorf("the stream ended with %v, told: %v", err, told)
 						}

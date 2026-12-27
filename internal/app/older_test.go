@@ -46,7 +46,7 @@ func (a *testApp) addOlderCopies() (drive string) {
 func (a *testApp) deleteEntries(h *app.Handle) {
 	a.t.Helper()
 	if err := h.Use(a.t.Context(), func(ctx context.Context, j *journal.Journal) error {
-		for entry, err := range j.Entries() {
+		for entry, err := range j.Entries(ctx, journal.Range{}) {
 			id := entry.Reveal().ID
 			if err := errors.Join(err, j.Delete(ctx, id, a.now()), j.DeleteForGood(ctx, id, a.now())); err != nil {
 				return err

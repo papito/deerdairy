@@ -78,7 +78,7 @@ for (const look of looks) {
 			await expect(page.locator("dialog")).toHaveCount(0);
 
 			await click(page, m.range_last_month());
-			await expect(page.getByText(m.list_tag_empty())).toBeVisible();
+			await expect(page.getByText(m.list_tags_empty({ number: 1 }))).toBeVisible();
 			await checkScreen(page);
 			await page.getByRole("main").getByRole("button", { name: m.tag_remove({ name: "red" }) }).click();
 			await expect(page.getByText(m.list_empty())).toBeVisible();
@@ -422,6 +422,7 @@ const ways: Record<string, (page: Page) => Promise<unknown>> = {
 	"the date range": (page) => click(page, m.range()),
 	"another new entry": (page) => click(page, m.entry_new()),
 	"the settings": (page) => click(page, m.settings()),
+	"a search": (page) => page.getByRole("combobox", { name: m.search(), exact: true }).fill("older"),
 	"the drawer": async (page) => {
 		await page.setViewportSize({ width: 600, height: 700 });
 		await click(page, m.sidebar_show());

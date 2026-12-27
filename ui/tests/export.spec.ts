@@ -1,31 +1,10 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Page } from "@playwright/test";
 import { micromark } from "micromark";
 import { m } from "../src/paraglide/messages.js";
-import { addAttachment, addEntry, alert, answerOf, checkScreen, click, createJournal, expect, expectError, expectScreen, field, looks, test as base, today } from "./app.ts";
-
-/** folder is an empty folder for exports. */
-const test = base.extend<{ folder: string }>({
-	folder: async ({}, use) => {
-		const folder = await mkdtemp(path.join(tmpdir(), "deerdairy-export-"));
-		await use(folder);
-		await rm(folder, { recursive: true, maxRetries: 10 });
-	},
-});
-
-async function openExport(page: Page) {
-	await click(page, m.settings());
-	await click(page, m.export_title());
-	await expectScreen(page, m.export_title());
-}
-
-async function exportTo(page: Page, folder: string) {
-	await field(page, m.export_folder()).fill(folder);
-	await click(page, m.export());
-}
+import { addAttachment, addEntry, alert, answerOf, checkScreen, click, createJournal, expect, expectError, expectScreen, looks, today } from "./app.ts";
+import { exportTo, openExport, test } from "./exports.ts";
 
 for (const look of looks) {
 	test.describe(`${look.language}, ${look.theme}`, () => {

@@ -26,6 +26,7 @@ import (
 var (
 	ErrNoFolder    = errors.New("the folder for the export does not exist")
 	ErrNotWritable = errors.New("nothing can be written to the folder for the export")
+	ErrNoEntries   = errors.New("there are no entries to export")
 )
 
 // afterEntry is called after each entry is written. Tests replace it to act at that moment.
@@ -36,10 +37,11 @@ type Exported struct {
 	AttachmentsMissing bool
 }
 
-// Write exports every entry and tag that is outside Recently deleted, without past versions, to a new folder in parent, whose name
-// nothing had before. The folder has a temporary name until it is complete. If the context ends or something fails, the folder is
-// removed. If parent cannot be used, the error is ErrNoFolder or ErrNotWritable.
-func Write(ctx context.Context, j *journal.Journal, parent string, now time.Time) (exported Exported, err error) {
+// Write exports the entries of a range, without past versions, to a new folder in parent, whose name nothing had before. Without limits,
+// it also exports the tags that no entry has. The folder has a temporary name until it is complete. If the context ends or something
+// fails, the folder is removed. If parent cannot be used, the error is ErrNoFolder or ErrNotWritable. If the range has no entries, it is
+// ErrNoEntries.
+func Write(ctx context.Context, j *journal.Journal, within journal.Range, parent string, now time.Time) (exported Exported, err error) {
 	start := time.Now()
 	defer func() {
 		if err != nil {
@@ -62,7 +64,7 @@ func Write(ctx context.Context, j *journal.Journal, parent string, now time.Time
 			slog.Error("could not remove an unfinished export", "error", err)
 		}
 	}()
-	w := &writer{journal: j, folder: temporary, years: make(map[string]*year)}
+	w := &writer{journal: j, within: within, leftOut: leftOut(within), folder: temporary, years: make(map[string]*year), tags: make(map[securestore.ID]bool)}
 	if err := w.fill(ctx, now); err != nil {
 		return Exported{}, err
 	}
@@ -87,11 +89,14 @@ type entry struct {
 
 type writer struct {
 	journal *journal.Journal
+	within  journal.Range
+	leftOut string // what the range leaves out, as lines for the README
 	folder  string
 	years   map[string]*year
 	all     *jsontext.Encoder // for journal.json
 	entries int
-	missing []string // attachments that could not be read, as lines for the README
+	tags    map[securestore.ID]bool // that the entries have
+	missing []string                // attachments that could not be read, as lines for the README
 }
 
 type year struct {
@@ -110,7 +115,7 @@ func (w *writer) fill(ctx context.Context, now time.Time) (err error) {
 	if err := errors.Join(w.all.WriteToken(jsontext.BeginObject), w.all.WriteToken(jsontext.String("entries")), w.all.WriteToken(jsontext.BeginArray)); err != nil {
 		return err
 	}
-	for found, err := range w.journal.Entries() {
+	for found, err := range w.journal.Entries(ctx, w.within) {
 		if err := cmp.Or(err, context.Cause(ctx)); err != nil {
 			return err
 		}
@@ -120,13 +125,18 @@ func (w *writer) fill(ctx context.Context, now time.Time) (err error) {
 		w.entries++
 		afterEntry()
 	}
+	if w.entries == 0 && w.leftOut != "" {
+		return ErrNoEntries
+	}
 	tags, err := w.journal.Tags()
 	if err := cmp.Or(err, context.Cause(ctx)); err != nil {
 		return err
 	}
 	looks := []journal.Look{}
 	for _, tag := range tags.Reveal().Tags {
-		looks = append(looks, tag.Look)
+		if w.tags[tag.ID] || w.leftOut == "" {
+			looks = append(looks, tag.Look)
+		}
 	}
 	return errors.Join(w.all.WriteToken(jsontext.EndArray), w.all.WriteToken(jsontext.String("tags")), json.MarshalEncode(w.all, looks), w.all.WriteToken(jsontext.EndObject),
 		writeFile(filepath.Join(w.folder, "README.txt"), []byte(w.readme(now))))
@@ -143,8 +153,9 @@ func (w *writer) write(ctx context.Context, e journal.TaggedEntry) error {
 		w.years[yearName] = y
 	}
 	written := entry{yearName + "/" + y.names.take(string(e.Date)+".md"), string(e.Date), e.Created, e.Edited, []string{}, []attachment{}, e.Text}
-	for _, look := range e.Looks {
+	for i, look := range e.Looks {
 		written.Tags = append(written.Tags, look.Name)
+		w.tags[e.Tags[i]] = true
 	}
 	for _, a := range e.Attachments {
 		copied, err := w.copyAttachment(ctx, yearName, a)
@@ -213,8 +224,24 @@ func keep(temporary, parent, title string) (string, error) {
 	}
 }
 
+func leftOut(within journal.Range) (lines string) {
+	if within.From != "" {
+		lines += ui.Text("export_readme_before", "date", string(within.From))
+	}
+	if within.To != "" {
+		lines += ui.Text("export_readme_after", "date", string(within.To))
+	}
+	if len(within.Tags) > 0 || within.HasWords() {
+		lines += ui.Text("export_readme_unmatched")
+	}
+	if lines != "" {
+		lines += ui.Text("export_readme_unused_tags")
+	}
+	return lines
+}
+
 func (w *writer) readme(now time.Time) string {
-	text := ui.Text("export_readme", "date", now.Format(time.DateOnly))
+	text := ui.Text("export_readme", "date", now.Format(time.DateOnly)) + w.leftOut
 	damage := w.journal.Damage()
 	if damage != (journal.Damage{}) {
 		text += ui.Text("export_readme_damage")

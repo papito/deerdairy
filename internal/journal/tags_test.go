@@ -118,7 +118,7 @@ func (d *desk) describeTags() (found string) {
 
 func (d *desk) id(text string) securestore.ID {
 	d.Helper()
-	for _, e := range slices.Concat(must(d.List(journal.Range{}, nil))(d.T).Reveal().Entries, must(d.RecentlyDeleted(nil))(d.T).Reveal().Entries) {
+	for _, e := range slices.Concat(must(d.List(d.Context(), journal.Range{}, nil))(d.T).Reveal().Entries, must(d.RecentlyDeleted(nil))(d.T).Reveal().Entries) {
 		if e.FirstLine+d.marks(e.Tags) == text {
 			return e.ID
 		}
@@ -736,7 +736,7 @@ func TestTagsStayConsistent(t *testing.T) {
 			names := strings.Fields("Work Home Trip Rain")
 			for step := range steps {
 				tags := d.tags()
-				list, deleted := must(d.List(journal.Range{}, nil))(t).Reveal(), must(d.RecentlyDeleted(nil))(t).Reveal()
+				list, deleted := must(d.List(t.Context(), journal.Range{}, nil))(t).Reveal(), must(d.RecentlyDeleted(nil))(t).Reveal()
 				var problem error
 				action := random.IntN(20)
 				switch {
@@ -765,7 +765,7 @@ func TestTagsStayConsistent(t *testing.T) {
 				case action < 15 && len(tags.Deleted) > 0:
 					chosen := tags.Deleted[random.IntN(len(tags.Deleted))]
 					problem = d.RestoreTag(t.Context(), chosen.ID, d.time())
-					if got := must(d.List(journal.Range{}, nil))(t).Reveal().Total; got != list.Total+chosen.Returning {
+					if got := must(d.List(t.Context(), journal.Range{}, nil))(t).Reveal().Total; got != list.Total+chosen.Returning {
 						t.Errorf("step %d: %d entries returned, not %d", step, got-list.Total, chosen.Returning)
 					}
 				case action < 16 && len(tags.Deleted) > 0:
@@ -784,7 +784,7 @@ func TestTagsStayConsistent(t *testing.T) {
 				if problem != nil {
 					t.Fatalf("step %d, action %d: %v", step, action, problem)
 				}
-				for _, e := range must(d.List(journal.Range{}, nil))(t).Reveal().Entries {
+				for _, e := range must(d.List(t.Context(), journal.Range{}, nil))(t).Reveal().Entries {
 					if e.FirstLine == "" && len(e.Tags) == 0 {
 						t.Fatalf("step %d, action %d: an entry is empty", step, action)
 					}

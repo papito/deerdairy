@@ -15,12 +15,14 @@ import (
 var (
 	errFolderMissing     = &problem{status: http.StatusBadRequest, Code: "export_folder_missing"}
 	errFolderNotWritable = &problem{status: http.StatusConflict, Code: "export_folder_not_writable"}
+	errNoEntries         = &problem{status: http.StatusConflict, Code: "export_no_entries"}
 )
 
 // exportJournal stops when the page is closed or loses its connection, which is also how the writer stops it.
 func (s *Server) exportJournal(w http.ResponseWriter, r *http.Request, handle *app.Handle) error {
 	var body struct {
 		Folder string `json:"folder"`
+		journal.Range
 		place
 	}
 	if err := receive(w, r, &body); err != nil {
@@ -36,7 +38,7 @@ func (s *Server) exportJournal(w http.ResponseWriter, r *http.Request, handle *a
 	}
 	var exported export.Exported
 	err = handle.StoppableJob(r.Context(), func(ctx context.Context, j *journal.Journal) (err error) {
-		exported, err = export.Write(ctx, j, folder, now)
+		exported, err = export.Write(ctx, j, body.Range, folder, now)
 		return err
 	})
 	switch {
@@ -44,6 +46,8 @@ func (s *Server) exportJournal(w http.ResponseWriter, r *http.Request, handle *a
 		return errFolderMissing
 	case errors.Is(err, export.ErrNotWritable) && !disk.IsFull(err):
 		return errFolderNotWritable
+	case errors.Is(err, export.ErrNoEntries):
+		return errNoEntries
 	case err != nil:
 		return err
 	}

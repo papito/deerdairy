@@ -80,7 +80,14 @@ func (j *Journal) DropDamaged(ctx context.Context) error {
 		for _, d := range damage {
 			switch d.Part {
 			case securestore.PartRecord, securestore.PartFile:
-				if err := tx.delete(d.ID, func() { delete(j.attachments, d.ID) }); err != nil {
+				if err := tx.delete(d.ID, func() {
+					delete(j.attachments, d.ID)
+					for id, e := range j.entries {
+						if slices.Contains(e.Attachments, d.ID) {
+							j.indexAgain(id) // without the name of the file
+						}
+					}
+				}); err != nil {
 					return err
 				}
 			}

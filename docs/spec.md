@@ -70,10 +70,10 @@ It runs on macOS, Windows and Linux, with one person, one passphrase and one jou
 ### Browsing and search
 
 - The writer can look at a day, a date range, search results, one entry, or Recently deleted.
-- Search covers entry text and attachment names, and shows results while the writer types. Every word must match, in any order. The last word also matches the beginning of a longer word. Capitals and accents are ignored, and English word forms match each other.
-- Quotes find an exact phrase. Other punctuation is ordinary text, so no input causes an error.
+- Search covers entry text as it is shown, descriptions of images, and attachment names, but not the addresses of links. It shows results while the writer types. Every word must match, in any order. The last word also matches the beginning of a longer word. Capitals and accents are ignored, and English word forms match each other.
+- Quotes find an exact phrase. Typographic ones such as “ ”, « » and 「 」 work too. Other punctuation only separates words, so no input causes an error. Words typed without a space between them, such as `well-known`, must follow each other in the text. Text without any word finds everything that matches the filters. Only the first 500 characters count.
 - Results can be narrowed by any number of tags and a date range, and must match all of these filters. Filters work without search text too. Typing part of a tag's name offers it as a filter.
-- Results are listed newest first by entry date, with the matching words highlighted.
+- Results are listed newest first by entry date, with the matching words highlighted. Each shows its first line, the names of up to three matching attachments with the number of the others, and, if the first line does not have every match, the text around the first other match. Names that match a word that is not shown yet come first.
 
 ### Speech to text
 
@@ -84,7 +84,7 @@ It runs on macOS, Windows and Linux, with one person, one passphrase and one jou
 
 ### Export
 
-An export is a folder of plain files. It can cover everything, a date range, or the current search results.
+An export is a folder of plain files. It can cover everything, a date range, or the current search results, which can also be a list with only tags or dates.
 
 ```text
 Deer Dairy export 2026-12-24/
@@ -100,7 +100,9 @@ Deer Dairy export 2026-12-24/
 - Each entry is one Markdown file. Its header lists the entry date, when it was written and last edited, its tags and its attachments. Attachments that are not in the text follow it after a line: images as images, and other files as links.
 - Attachments keep their original names, with a number added when two are the same, and the addresses of images in the text are changed to match. Names that some systems do not allow are adjusted, and an image without an image extension gets one. The entries of a year share one copy of an attachment.
 - `journal.json` holds the same content in one structured file, with tag colors and emojis. Its texts are unchanged, so the address of an image has the identifier under which the attachment is listed.
-- Past versions and Recently deleted are left out, and the app says so. The README says how many items are damaged. If an attachment cannot be read, the export goes on without it, and the README, the entry and the app say so.
+- The entries are chosen when the export starts. An entry that changes before its turn is exported in its new form, and one that is deleted before its turn is left out. If there are no entries to export, no folder is made, except when the writer exports everything.
+- An export of a date range or of results has only the tags that its entries use. Its README names the dates and says that a search or tags were used, but not which ones, because the writer may give the folder to someone else.
+- Past versions and Recently deleted are left out, and the app says so. The README says how many items in the whole journal are damaged. If an attachment cannot be read, the export goes on without it, and the README, the entry and the app say so.
 - Before exporting, the app warns that the files are not encrypted, that photos may include their location, and that a synced folder will upload them. It does not ask for the passphrase again.
 - The export is written under a temporary name, renamed when complete, and never replaces a folder.
 
@@ -208,7 +210,7 @@ All but Argon2id come from Go's standard library.
 
 ### In memory
 
-At unlock, every record is decrypted and checked, and the app keeps what the calendar, lists and filters need in memory. The search index is also only in memory. It is built in the background with SQLite's FTS5, as two indexes: words as written, for the word being typed and for quotes, and their basic forms for all other words. Text without spaces between words, such as Chinese and Japanese, is indexed in overlapping pairs of characters. Until the index is ready, search says so and everything else works.
+At unlock, every record is decrypted and checked, and the app keeps what the calendar, lists and filters need in memory. The search index is also only in memory. It is built in the background with SQLite's FTS5, as two indexes: words as written, for the word being typed and for quotes, and their basic forms for all other words. Text without spaces between words, such as Chinese, Japanese and Thai, is indexed in overlapping pairs of characters. So is Korean, because it adds endings to words. Until the index is ready, search says so and everything else works.
 
 ### Size and speed
 
@@ -339,7 +341,7 @@ The writer picks a folder and a date, and enters the passphrase or recovery key 
 - `Host` must be exactly `127.0.0.1:<port>`.
 - API and file requests, including `GET`, must have `Sec-Fetch-Site: same-origin`. Go's `http.CrossOriginProtection` is a second layer.
 - There is no CORS and no WebSocket.
-- Visible pages read a stream of events with `fetch` to learn about locking. Hidden pages check once a minute instead, because browsers allow only six connections to one address. At the start of the stream and in the answer to each check, the server repeats the value that proves who it is. If the value is missing or wrong, the page treats the server as gone. Until the server has proved itself on the current stream or in a check, the page sends nothing that the writer typed.
+- Visible pages read a stream of events with `fetch` to learn when the journal locks and when the search index is ready. Hidden pages check once a minute instead, because browsers allow only six connections to one address. At the start of the stream and in the answer to each check, the server repeats the value that proves who it is. If the value is missing or wrong, the page treats the server as gone. Until the server has proved itself on the current stream or in a check, the page sends nothing that the writer typed.
 - Images load from `/files/<random>`, an address made for one session. It stops working when the journal locks, and never contains the attachment's identifier or name. The address alone gives access to the file, because images and links cannot send the `Authorization` header.
 - Files are saved from `/files/<random>/save` with an ordinary link, so that a large file never fills the page's memory. The link has no `download` attribute, because Safari would then leave out `Sec-Fetch-Site`. The page first asks with `HEAD` whether the server can send the file, because an error would replace the page. When a page follows such a link, Firefox and Safari end all its other requests, although the page stays open. The page therefore does not save a file while it is adding others, and it loads interrupted images again. If the server cannot send the whole file, it breaks the connection, and the browser reports a failed download.
 
@@ -378,10 +380,10 @@ Where the mock and this section differ, this section is right.
 
 ### Layout
 
-- **The sidebar** holds New entry, search, a small month calendar, Today and Date range, and the list of tags with how many entries use each. Choosing a tag filters by it. It stays in place while the right side changes.
+- **The sidebar** holds New entry, search, a small month calendar, Today and Date range, and the list of tags with how many entries use each. Choosing a tag filters by it alone, and the search field can add more tags. The sidebar stays in place while the right side changes.
 - **The right side** shows a day, a date range, search results, one entry or Recently deleted. A day lists its entries in full. Opening an entry replaces the list, and Back returns to it.
 - **On the calendar,** a tag is its emoji, or a colored dot when it has none. A day shows as many tags as fit and then a "+". All names appear on hover and keyboard focus. In lists, tags are colored pills with the name.
-- **In a window narrower than 760 px,** the sidebar becomes a drawer.
+- **In a window narrower than 760 px,** the sidebar becomes a drawer. The search field is then at the top of the page instead, so that the results are visible while the writer types.
 - **An image in an entry** is at most 70% of the window's height. Clicking it shows it larger. Images below the text are thumbnails, and so are all images in a day or another list. Images load only near the window, and the page reserves their space.
 
 ### Measurements

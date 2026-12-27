@@ -28,6 +28,8 @@ func useJournal(t *testing.T, folder string) {
 	ctx, now := t.Context(), time.Now()
 	j, err := journal.Create(ctx, paths, chosen, &key, now)
 	must(err)
+	indexStopped := make(chan error, 1)
+	go func(j *journal.Journal) { indexStopped <- j.KeepIndex(ctx) }(j)
 
 	// The text does not fit in SQLite's cache, so SQLite writes to the database before a save is finished.
 	long := strings.Repeat("# The view from the "+recognizable+"\n", 100_000)
@@ -50,13 +52,14 @@ func useJournal(t *testing.T, folder string) {
 		t.Helper()
 		found, entryErr := j.Entry(entry)
 		day, dayErr := j.Day("2026-12-25", nil)
-		list, listErr := j.List(journal.Range{From: "2026-12-25"}, nil)
+		within := journal.Range{From: "2026-12-25", Text: securestore.Hide("the " + recognizable)}
+		list, listErr := j.List(ctx, within, nil)
 		days, daysErr := j.Days("2026-12-25", "2026-12-25")
 		deleted, deletedErr := j.RecentlyDeleted(nil)
 		versions, versionsErr := j.PastVersions(entry)
 		tags, tagsErr := j.Tags()
 		must(entryErr, dayErr, listErr, daysErr, deletedErr, versionsErr, tagsErr)
-		slog.Info("read", "journal", j, "entry", found, "day", day, "list", list, "days", days, "deleted", deleted, "past versions", versions, "tags", tags)
+		slog.Info("read", "journal", j, "entry", found, "day", day, "range", within, "list", list, "days", days, "deleted", deleted, "past versions", versions, "tags", tags)
 		if len(versions.Reveal()) > 0 {
 			version, err := j.PastVersion(versions.Reveal()[0].ID)
 			must(err)
@@ -94,6 +97,7 @@ func useJournal(t *testing.T, folder string) {
 	first := save(entry, 0, long)
 	second := save(entry, first.Revision, long+"![a photo of "+recognizable+"](attachments/"+image.Reveal().ID.String()+".jpg)")
 	kept := save(entry, first.Revision, long+"out of date")
+	<-j.Indexed()
 	awaitSearch(t, folder)
 
 	name, taken, emoji, color := recognizable+" again", "in "+recognizable, "🏔", "blue"
@@ -134,6 +138,9 @@ func useJournal(t *testing.T, folder string) {
 	entry = securestore.NewID()
 	save(entry, save(entry, 0, long).Revision, "")
 	must(j.DeleteTag(ctx, other, now), j.Close())
+	if err := <-indexStopped; !errors.Is(err, securestore.ErrClosed) {
+		t.Errorf("after closing the journal, keeping the index ended with: %v", err)
+	}
 	j, err = journal.Open(ctx, paths, key, now.Add(journal.KeepFor)) // cleans up
 	must(err)
 	must(j.RemoveUnusedAttachments(ctx))

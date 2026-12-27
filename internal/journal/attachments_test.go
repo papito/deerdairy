@@ -89,7 +89,7 @@ func TestPastVersionsKeepTheirAttachments(t *testing.T) {
 	d.must(d.RestorePastVersion(t.Context(), past[0].ID, d.time()))
 	d.unlockAgain()
 	d.expectAttachments("the entry with its past version", d.entry(id).Attachments, "lake.jpg", "shopping.txt")
-	d.expectAttachments("the list", must(d.List(journal.Range{}, nil))(t).Reveal().Entries[0].Attachments, "lake.jpg", "shopping.txt")
+	d.expectAttachments("the list", must(d.List(t.Context(), journal.Range{}, nil))(t).Reveal().Entries[0].Attachments, "lake.jpg", "shopping.txt")
 
 	late := d.edit(id)
 	d.edit(id).write("newer")
@@ -180,7 +180,10 @@ func TestDamagedAttachmentsStayInTheirEntry(t *testing.T) {
 		t.Errorf("reading the attachment of the damaged entry: %v", err)
 	}
 
+	d.keepIndex(t.Context())
+	d.expectFound("missing.jpg", tab.save.Entry)
 	d.must(d.DropDamaged(t.Context()))
+	d.expectFound("missing.jpg")
 	d.unlockAgain()
 	expect(journal.Attachment{ID: missing, Damaged: true}, journal.Attachment{ID: damaged, Damaged: true}, fine)
 	if files := len(d.filesOnDisk()); files != 1 {

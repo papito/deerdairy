@@ -264,7 +264,7 @@ func useEntries(t *testing.T, exports, attachment string, send func(method, path
 	send("POST", "/api/entries/save", `{"`+recognizable+`":"`+recognizable+`"}`, http.StatusBadRequest)
 	send("POST", "/api/entries/save", `{`+strings.Replace(session, "fed", "abc", 1)+`,"number":1,"text":"The other `+recognizable+`"}`, ok) // out of date
 	for path, body := range map[string]string{
-		"/api/entries/read": entry, "/api/entries/list": `{}`, "/api/day": `{` + day + `}`, "/api/recently-deleted": `{}`,
+		"/api/entries/read": entry, "/api/entries/list": `{"text":"` + recognizable + `"}`, "/api/day": `{` + day + `}`, "/api/recently-deleted": `{}`,
 		"/api/calendar": `{"from":"2026-12-01","to":"2026-12-31"}`,
 	} {
 		send("POST", path, body, ok)
@@ -289,7 +289,7 @@ func useEntries(t *testing.T, exports, attachment string, send func(method, path
 	send("POST", "/api/tags/change", change+`,"emoji":"`+recognizable+`"}`, http.StatusBadRequest)
 	send("POST", "/api/tags/merge", change+`,"into":"0123456789abcdef0123456789abcdef"}`, http.StatusNotFound)
 	for chosen, want := range map[string]int{exports: ok, filepath.Join(exports, "missing"): http.StatusBadRequest} {
-		body, err := json.Marshal(map[string]string{"folder": chosen})
+		body, err := json.Marshal(map[string]string{"folder": chosen, "text": recognizable})
 		if err != nil {
 			t.Fatal(err)
 		}

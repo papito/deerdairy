@@ -59,9 +59,9 @@ func (a *testApp) damage(name string) {
 
 func (a *testApp) damageOf(h *app.Handle) (found journal.Damage, entries int) {
 	a.t.Helper()
-	if err := h.Use(a.t.Context(), func(_ context.Context, j *journal.Journal) error {
+	if err := h.Use(a.t.Context(), func(ctx context.Context, j *journal.Journal) error {
 		found = j.Damage()
-		for _, err := range j.Entries() {
+		for _, err := range j.Entries(ctx, journal.Range{}) {
 			if err != nil {
 				return err
 			}

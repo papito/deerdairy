@@ -99,7 +99,12 @@ func TestEntriesTagsAttachmentsAndDays(t *testing.T) {
 	w.expectAnswer("/api/day", `{"date":"2026-12-25"}`, `{"entries":[],"total":0,"previousDay":"2026-12-24"}`)
 	w.expectAnswer("/api/entries/list", `{}`,
 		`{"entries":[{"id":"01234","firstLine":"Two","date":"2026-12-24","tags":[ID],"attachments":[`+photo+`]},{"id":"abcde","firstLine":"","date":"2026-12-24","tags":[ID],"attachments":[]}],"total":2,"days":1}`)
-	w.expectAnswer("/api/entries/list", `{"from":"2026-12-25","to":"2026-12-31","tag":`+w.id("/api/tags", "", "")+`}`, `{"entries":[],"total":0}`)
+	w.expectAnswer("/api/entries/list", `{"from":"2026-12-25","to":"2026-12-31","tags":[`+w.id("/api/tags", "", "")+`]}`, `{"entries":[],"total":0}`)
+	w.expectAnswer("/api/entries/list", `{"text":"mor \"lake\"","tags":[`+w.id("/api/tags", "", "")+`]}`,
+		`{"entries":[],"total":0}`)
+	w.expectAnswer("/api/entries/list", `{"text":"two lake mor","tags":[`+w.id("/api/tags", "", "")+`]}`,
+		`{"entries":[{"id":"01234","firstLine":"Two","date":"2026-12-24","tags":[ID],"attachments":[`+photo+`],"firstLineMarks":[{"start":0,"end":3}],`+
+			`"excerpt":{"text":"more","marks":[{"start":0,"end":4}]},"matchingNames":[{"text":"lake.jpg","marks":[{"start":0,"end":4}]}]}],"total":1,"days":1}`)
 	w.expectAnswer("/api/calendar", `{"from":"2026-11-29","to":"2027-01-02"}`, `[{"date":"2026-12-24","entries":2,"tags":[ID]}]`)
 	w.expectAnswer("/api/tags", "", `{"tags":[{"id":ID,"name":"Work","entries":2,"withNothingElse":1}],"deleted":[]}`)
 	w.expectAnswer("/api/kept", "", `[{"entry":"01234","pastVersion":ID}]`)

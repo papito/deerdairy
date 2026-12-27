@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"html"
+	"iter"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -19,42 +20,70 @@ const longestFirstLine = 300 // characters
 
 // firstLine returns the text of the first Markdown block that has any, on one line and without Markdown symbols.
 func firstLine(text string) (line string) {
-	data := []byte(text)
-	_ = ast.Walk(markdown.Parser().Parse(source.NewReader(data)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering || n.Type() == ast.TypeInline {
-			return ast.WalkContinue, nil
+	for block, isDescription := range shownText(text) {
+		if isDescription {
+			continue
 		}
-		var block []byte
-		switch n.Kind() {
-		case ast.KindCodeBlock, ast.KindFencedCodeBlock, ast.KindHTMLBlock:
-			block = n.Lines().Value(data)
-		default:
-			block = inlineText(n, data)
+		if line = onOneLine(block); line != "" {
+			break
 		}
-		if line = strings.Join(strings.Fields(string(block)), " "); line != "" {
-			return ast.WalkStop, nil
-		}
-		return ast.WalkContinue, nil
-	})
-	if characters := []rune(line); len(characters) > longestFirstLine {
-		line = string(characters[:longestFirstLine])
 	}
-	return line
+	return firstCharacters(line, longestFirstLine)
 }
 
-// inlineText returns the text that is directly in a block, and not in a block inside it.
-func inlineText(block ast.Node, data []byte) []byte {
+func firstCharacters(text string, most int) string {
+	characters := 0
+	for at := range text {
+		if characters++; characters > most {
+			return text[:at]
+		}
+	}
+	return text
+}
+
+func onOneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
+
+// shownText returns what a reader sees of a Markdown text, without Markdown symbols: the text of each block, followed by the
+// descriptions of the images in it.
+func shownText(text string) iter.Seq2[string, bool] {
+	return func(yield func(shown string, isDescription bool) bool) {
+		data := []byte(text)
+		_ = ast.Walk(markdown.Parser().Parse(source.NewReader(data)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+			_, isImage := n.(*ast.Image)
+			if !entering || n.Type() == ast.TypeInline && !isImage {
+				return ast.WalkContinue, nil
+			}
+			var shown []byte
+			switch n := n.(type) {
+			case *ast.CodeBlock, *ast.FencedCodeBlock:
+				shown = n.Lines().Value(data)
+			case *ast.HTMLBlock:
+				shown = n.Lines().Value(data)
+				if n.HasClosure() {
+					shown = append(shown, n.ClosureLine.Value(data)...)
+				}
+			default:
+				shown = inlineText(n, data)
+			}
+			if len(shown) > 0 && !yield(string(shown), isImage) {
+				return ast.WalkStop, nil
+			}
+			return ast.WalkContinue, nil
+		})
+	}
+}
+
+// inlineText returns the text that is directly in a node, and not in a block or an image inside it.
+func inlineText(node ast.Node, data []byte) []byte {
 	var text bytes.Buffer
-	_ = ast.Walk(block, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+	_ = ast.Walk(node, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
-		if n != block && n.Type() != ast.TypeInline {
+		if _, isImage := n.(*ast.Image); n != node && (isImage || n.Type() != ast.TypeInline) {
 			return ast.WalkSkipChildren, nil
 		}
 		switch n := n.(type) {
-		case *ast.Image:
-			return ast.WalkSkipChildren, nil
 		case *ast.AutoLink:
 			text.Write(n.Label(data))
 		case *ast.RawHTML:

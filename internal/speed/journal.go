@@ -47,7 +47,7 @@ func measureJournal(ctx context.Context, folder string, shape shape) (found inDa
 		return found, err
 	}
 	everywhere, other := tags.Reveal().Tags[0].ID, tags.Reveal().Tags[1].ID
-	withTag := journal.Range{Tag: everywhere}
+	withTag := journal.Range{Tags: []securestore.ID{everywhere}}
 	aDay := lastDay.AddDate(0, 0, -shape.days/2)
 	date := func(day time.Time) journal.Date { return journal.Date(day.Format(time.DateOnly)) }
 
@@ -86,10 +86,10 @@ func measureJournal(ctx context.Context, folder string, shape shape) (found inDa
 	err = errors.Join(
 		askPages("a day", readDay),
 		askPages("all days", func(after *journal.Position) (securestore.Hidden[journal.ListPage], error) {
-			return j.List(journal.Range{}, after)
+			return j.List(ctx, journal.Range{}, after)
 		}),
 		askPages("all days with the tag", func(after *journal.Position) (securestore.Hidden[journal.ListPage], error) {
-			return j.List(withTag, after)
+			return j.List(ctx, withTag, after)
 		}),
 		ask("six weeks in the calendar", func() error {
 			_, err := j.Days(date(aDay.AddDate(0, 0, -21)), date(aDay.AddDate(0, 0, 20)))

@@ -7,7 +7,7 @@
 	import { server } from "../server.svelte.ts";
 
 	type Props = {
-		listing: Listing<Item, any>;
+		listing: Listing<Item, any, any>;
 		/** The entry that the writer comes back from. */
 		opened?: string;
 		/** Shows a part of the list. Every entry needs an element with data-entry. before is the day of the last entry before the part. */
@@ -35,6 +35,8 @@
 		}
 		if (document.activeElement === document.body) elementOf(opened)?.querySelector("button")?.focus({ preventScroll: true });
 	});
+
+	export const firstButton = () => root.querySelector<HTMLElement>("[data-entry] button");
 
 	/** Called before the list is gone, because its place in the window can be found only until then. */
 	export function remember() {

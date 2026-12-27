@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from "svelte";
+	import { tick, untrack } from "svelte";
 	import { MediaQuery } from "svelte/reactivity";
 	import { clock } from "../clock.svelte.ts";
 	import Button from "../controls/Button.svelte";
@@ -20,6 +20,7 @@
 	import DeletedView from "./DeletedView.svelte";
 	import ListView from "./ListView.svelte";
 	import { titleOf } from "./places.ts";
+	import SearchField from "./SearchField.svelte";
 	import Shortcuts from "./Shortcuts.svelte";
 	import Sidebar from "./Sidebar.svelte";
 
@@ -28,6 +29,7 @@
 	const { damage, lastChange } = server.state; // later, the last change is what the writer does here
 
 	let main = $state<HTMLElement>();
+	let searchField = $state<SearchField>();
 	let drawer = $state<HTMLDialogElement>();
 	let tags = $state.raw<Map<string, Tag>>();
 	let deletedTags = $state.raw<DeletedTag[]>();
@@ -62,7 +64,9 @@
 	});
 
 	$effect(() => {
-		if (place.screen === "list" && place.tag && tags && !tags.has(place.tag)) trail.change({ ...place, tag: undefined });
+		if (place.screen !== "list" || !tags) return;
+		const left = place.tags.filter((id) => tags!.has(id));
+		if (left.length < place.tags.length) trail.change({ ...place, tags: left });
 	});
 
 	/** The calendar turns to what the right side shows, unless a part of it is visible already. */
@@ -100,8 +104,20 @@
 		openDay(clock.today);
 	}
 
+	async function openSearch() {
+		if (!searchField) trail.go(trail.list);
+		await tick();
+		searchField?.focus();
+	}
+
+	async function enterList() {
+		await tick();
+		trail.screen?.enter?.();
+	}
+
 	const shortcuts: Record<PageShortcut, () => void> = {
 		N: () => void (damage || startEntry()),
+		"/": openSearch,
 		T: showToday,
 		L: () => void server.lock(),
 		"?": () => (isShowingShortcuts = true),
@@ -128,18 +144,22 @@
 
 <svelte:window onpopstate={({ state }) => trail.follow(state)} onfocus={catchUp} onkeydown={press} />
 
+{#snippet search()}
+	<SearchField {trail} tags={known} onenter={enterList} onleave={focusTitle} bind:this={searchField} />
+{/snippet}
+
 {#snippet sidebar(onchoose?: () => void)}
-	<Sidebar {trail} today={clock.today} bind:month {tags} {lastChange} onopen={openDay} ontoday={showToday} onnew={startEntry} {onchoose} />
+	<Sidebar {trail} today={clock.today} bind:month {tags} {lastChange} onopen={openDay} ontoday={showToday} onnew={startEntry} {onchoose} search={isNarrow.current ? undefined : search} />
 {/snippet}
 
 {#if place.screen === "settings"}
-	<Settings onback={() => trail.back()} bind:this={trail.screen} />
+	<Settings list={trail.list} tags={known} onback={() => trail.back()} bind:this={trail.screen} />
 {:else}
 	<div class="browse">
 		{#if isNarrow.current}
 			<header>
 				<Button look="quiet" icon="menu" label={m.sidebar_show()} onclick={openDrawer} />
-				<p class="brand">{m.app_name()}</p>
+				{@render search()}
 				<Button look="quiet" icon="lock" label={m.lock()} onclick={() => server.lock()} />
 			</header>
 			<dialog tabindex="-1" aria-label={m.sidebar()} onclick={({ target }) => target === drawer && drawer.close()} onkeydown={undefined} bind:this={drawer}>
@@ -239,15 +259,11 @@
 	}
 
 	header {
-		display: flex;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
 		align-items: center;
 		gap: calc(var(--unit) * 2);
 		padding: calc(var(--unit) * 2) var(--page-margin);
-	}
-
-	.brand {
-		flex: 1 1 0;
-		font-weight: 700;
 	}
 
 	dialog {

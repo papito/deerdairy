@@ -94,6 +94,37 @@ func TestExportGoesToANewFolderInTheOneThatTheWriterNames(t *testing.T) {
 	}
 }
 
+func TestPartialExportHasOnlyTheChosenEntries(t *testing.T) {
+	log := captureLog(t)
+	w := newWriter(t)
+	w.save(firstEntry, 1, `"text":"a quiet lake","newTags":["Summer"]`)
+	w.save(secondEntry, 1, `"text":"a wild lake"`)
+	folder := t.TempDir()
+	chosen := func(from, text string) string {
+		tag := w.id("/api/entries/read", `{"id":"`+firstEntry+`"}`, `"tags":[`)
+		return fmt.Sprintf(`{"from":%q,"to":"2026-12-24","tags":[%s],"text":%q,%s`, from, tag, text, exportBody(folder)[1:])
+	}
+	w.post("/api/export", chosen("2026-12-24", "lake"), 200)
+	names := exports(t, folder)
+	files, _ := filepath.Glob(filepath.Join(folder, names[0], "2026", "*.md"))
+	if len(files) != 1 {
+		t.Fatalf("%d entries were exported, want one", len(files))
+	}
+	if content, err := os.ReadFile(files[0]); err != nil || !strings.HasSuffix(string(content), "\na quiet lake\n") {
+		t.Errorf("exported %q: %v", content, err)
+	}
+	const noEntries = `{"error":"export_no_entries"}`
+	w.expect("POST", "/api/export", w.secret, chosen("2026-12-24", "wild"), 409, noEntries)
+	w.expect("POST", "/api/export", w.secret, chosen("2026-12-25", ""), 409, noEntries)
+	w.expect("POST", "/api/export", w.secret, chosen("yesterday", ""), 400, `{"error":"bad_request"}`)
+	if len(exports(t, folder)) != 1 {
+		t.Errorf("the exports are %q", exports(t, folder))
+	}
+	if lines := log(); strings.Contains(lines, "lake") || strings.Contains(lines, "wild") || strings.Contains(lines, "2026-12-24") || strings.Contains(lines, "ERROR") {
+		t.Errorf("logged\n%s", lines)
+	}
+}
+
 func TestExportOfADamagedJournalSaysHowMuchIsMissing(t *testing.T) {
 	data, folder := t.TempDir(), t.TempDir()
 	s := newServerIn(t, data, nil)

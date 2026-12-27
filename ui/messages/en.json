@@ -96,8 +96,35 @@
 	"range_hint": "You can also choose the first day in the calendar, then hold Shift and choose the last one.",
 	"range_reversed": "The first day is after the last one.",
 	"list_empty": "There are no entries in this date range.",
-	"list_tag_empty": "No entries in this date range have this tag.",
+	"list_tags_empty": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "No entries in this date range have this tag.",
+				"count=other": "No entries in this date range have all of these tags."
+			}
+		}
+	],
 	"list_close": "Close the list",
+
+	"search": "Search",
+	"search_clear": "Clear the search",
+	"search_title": "Search results",
+	"search_preparing": "Search is still getting ready. The results will appear here soon.",
+	"search_empty": "Nothing was found. Check the spelling, or try fewer words.",
+	"search_empty_filtered": "No entries match both your search and the filters.",
+	"search_unfiltered": "Search all entries",
+	"search_other_names": [
+		{
+			"declarations": ["input number", "local count = number: plural"],
+			"selectors": ["count"],
+			"match": {
+				"count=one": "and {number} more matching file",
+				"count=other": "and {number} more matching files"
+			}
+		}
+	],
 
 	"left_days": [
 		{
@@ -682,7 +709,7 @@
 	"backups_overdue": "Your journal has changed since its last good backup, which is from {date}.",
 	"backups_settings": "Open the settings",
 
-	"check_title": "Check for damage",
+	"backups_and_check": "Back up and check",
 	"check_text": "Deer Dairy checks your entries each time you unlock your journal. Once a month, it also reads every attachment in full.",
 	"check_last": "Last complete check: {date}",
 	"check_now": "Check journal now",
@@ -734,23 +761,32 @@
 
 	"export": "Export",
 	"export_title": "Export your journal",
-	"export_text": "An export is a copy of your journal in plain files that you can read without Deer Dairy. Each entry becomes one Markdown file. Attachments are copied exactly as you added them.",
+	"export_text": "An export is a copy of your entries in plain files that you can read without Deer Dairy. Each entry becomes one Markdown file. Attachments are copied exactly as you added them.",
 	"export_warning_plain": "The files are not encrypted. Anyone who can open them can read your journal.",
 	"export_warning_synced": "If you choose a folder that is synced, for example with iCloud Drive, Dropbox or OneDrive, the files are uploaded to that service.",
 	"export_warning_location": "Photos may contain the location where they were taken. The export does not remove it.",
 	"export_left_out": "Past versions and everything in Recently deleted are left out.",
 	"export_damage": "Part of your journal is damaged. The damaged items are left out too. The README file in the export has the details.",
+	"export_choice": "What to export",
+	"export_everything": "Everything",
+	"export_results": "Current search results",
+	"export_list": "Current list",
+	"export_search": "Search: {text}",
 	"export_folder": "Folder",
 	"export_folder_hint": "Paste the full path of an existing folder. Deer Dairy makes a new folder inside it for the export.",
-	"export_working": "Exporting your journal. This can take a while.",
+	"export_working": "Exporting your entries. This can take a while.",
 	"export_stop": "Stop",
 	"export_stopped": "The export was stopped. Deer Dairy is removing the files it wrote. If you later find a folder in the folder you chose whose name starts with “Deer Dairy export” and ends with “.tmp”, you can delete it.",
-	"export_done_title": "Your journal was exported",
+	"export_done_title": "Your entries were exported",
 	"export_done_text": "The files are in this folder:",
 	"export_attachments_missing": "Some attachments could not be read, so they are missing from the export. The README file lists them.",
-	"export_readme": "Deer Dairy export, made on {date}\n\nThis folder is a copy of a Deer Dairy journal in plain files. The files are not encrypted, so anyone who can open them can read them.\n\nWhat is in this folder\n\n- A folder for each year, with one file for each entry. Each file is named after the entry date. If a day has several entries, their files are numbered.\n- In each of these folders, a folder named “attachments” with the files attached to the entries of that year, exactly as they were added. Photos may contain the location where they were taken. If several attachments have the same name, they are numbered. Names that some systems do not allow are adjusted.\n- The file of an entry starts with a short header: the entry date, when the entry was written and last edited, its tags and its attachments. The text of the entry follows. It is Markdown (CommonMark with strikethrough and task lists), which any text editor can open. Attachments that do not appear in the text are listed separately, with a line between them and the text.\n- journal.json has the same entries in one file, for other programs. It also has the color and emoji of each tag, and the original name of each attachment. In its texts, the address of an image contains the id of the attachment, not its name.\n\nWhat is left out\n\n- Past versions of entries\n- Entries and tags in Recently deleted\n",
+	"export_readme": "Deer Dairy export, made on {date}\n\nThis folder contains entries from a Deer Dairy journal as plain files. The files are not encrypted, so anyone who can open them can read them.\n\nWhat is in this folder\n\n- A folder for each year, with one file for each entry. Each file is named after the entry date. If a day has several entries, their files are numbered.\n- In each of these folders, a folder named “attachments” with the files attached to the entries of that year, exactly as they were added. Photos may contain the location where they were taken. If several attachments have the same name, they are numbered. Names that some systems do not allow are adjusted.\n- The file of an entry starts with a short header: the entry date, when the entry was written and last edited, its tags and its attachments. The text of the entry follows. It is Markdown (CommonMark with strikethrough and task lists), which any text editor can open. Attachments that do not appear in the text are listed separately, with a line between them and the text.\n- journal.json has the same entries in one file, for other programs. It also has the color and emoji of each tag, and the original name of each attachment. In its texts, the address of an image contains the id of the attachment, not its name.\n\nWhat is left out\n\n- Past versions of entries\n- Entries and tags in Recently deleted\n",
+	"export_readme_before": "- Entries dated before {date}\n",
+	"export_readme_after": "- Entries dated after {date}\n",
+	"export_readme_unmatched": "- Entries that did not match the search or tags chosen for this export\n",
+	"export_readme_unused_tags": "- Tags that no exported entry has\n",
 	"export_readme_damage": "\nPart of the journal was damaged when this export was made, so some of it may be missing here.\n",
-	"export_readme_damaged_items": "Damaged items: {number}\n",
+	"export_readme_damaged_items": "Damaged items in the whole journal: {number}\n",
 	"export_readme_missing": "\nThese attachments could not be read, so they are missing from this export:\n\n",
 	"export_missing": "This attachment could not be read, so it is missing from this export: {name}",
 
@@ -796,6 +832,7 @@
 	"error_disk_full": "The disk is full. Free up some space and try again.",
 	"error_export_folder_missing": "This folder was not found. Check that it exists and that you pasted its full path.",
 	"error_export_folder_not_writable": "Deer Dairy cannot write to this folder. Choose another one.",
+	"error_export_no_entries": "No entries match your choice, so nothing was exported.",
 	"error_file_unreadable": "The file could not be read. It may have been changed, moved or deleted. Try adding it again.",
 	"error_files_not_added": "Some files are still being added to this entry. Wait until they are added, or stop adding them.",
 	"error_folder_not_absolute": "This is not a full path. A full path starts with / or with a drive letter, such as D:\\.",
@@ -813,6 +850,7 @@
 	"error_no_permission": "Deer Dairy is not allowed to read or change the files of your journal.",
 	"error_not_an_emoji": "Choose one emoji.",
 	"error_not_found": "There is no journal.",
+	"error_not_searchable": "Search is not ready yet. Please try again in a moment.",
 	"error_older_copies_left": "Your journal has a new backup, but some older backups or copies could not be deleted. Another program may be using them. Please try again.",
 	"error_passphrase_common": "Many people use this passphrase, so it is easy to guess.",
 	"error_passphrase_mismatch": "The two passphrases are not the same.",

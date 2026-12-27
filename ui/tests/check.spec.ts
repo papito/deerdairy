@@ -3,6 +3,8 @@ import {
 	addAttachment, addEntry, alert, answerOf, checkScreen, click, createJournal, editor, expect, expectLocked, expectOpen, expectSaved, looks, startEntry, test, unlock,
 } from "./app.ts";
 
+const folder = "/a/drive";
+
 for (const look of looks) {
 	test.describe(`${look.language}, ${look.theme}`, () => {
 		test.use({ settings: look });
@@ -66,22 +68,50 @@ for (const look of looks) {
 			await checkScreen(page);
 		});
 
-		test("the settings show the backups while the first one is running", async ({ openTab }) => {
+		test("nothing in the settings moves when a backup and a check finish or find a problem", async ({ openTab }) => {
 			const page = await openTab();
 			await createJournal(page);
-			let isRunning = true;
-			await page.route("**/api/backups", async (route) => {
-				if (!isRunning) return route.continue();
-				await new Promise((resolve) => setTimeout(resolve, 100));
-				await route.fulfill({ json: { folder: "/a/drive", running: true } });
+			let answers: [backups: object, check: object] | undefined;
+			for (const [i, path] of ["**/api/backups", "**/api/check"].entries()) {
+				await page.route(path, async (route) => {
+					await expect.poll(() => answers).toBeTruthy();
+					await route.fulfill({ json: answers![i] });
+				});
+			}
+			await page.route("**/api/state", async (route) => {
+				const response = await answerOf(route);
+				await route.fulfill({ response, json: { ...(await response.json()), chosenBackupFolder: folder } });
 			});
+			await page.reload();
 			await click(page, m.settings());
-			await expect(page.getByText("/a/drive")).toBeVisible();
-			await expect(page.getByText(m.backups_working())).toBeVisible();
-			await checkScreen(page);
-			isRunning = false;
-			await expect(page.getByText(m.backups_working())).toHaveCount(0);
-			await expect(page.getByText(m.backups_local())).toBeVisible();
+			await expect(page.getByText(m.check_text())).toBeVisible();
+
+			const positions = () =>
+				page.getByRole("main").evaluate(async (main) => {
+					for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame); // the page learns its new height with a frame
+					return [...main.querySelectorAll("button:not([role=alert] *), input, select")].map((control) => {
+						const { x, y } = control.getBoundingClientRect();
+						return { text: control.textContent, x, y };
+					});
+				});
+			const [last, finished] = ["2026-12-01T12:00:00Z", "2026-12-02T12:00:00Z"];
+			for (const width of [1280, 320]) {
+				await page.setViewportSize({ width, height: 720 });
+				await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+				const before = (await positions()).map(({ text, x, y }) => ({ text, x: expect.closeTo(x, -1), y: expect.closeTo(y, -1) })); // less than 5 pixels
+				for (const [now, shown] of [
+					[[{ folder, running: true }, {}], m.backups_working()],
+					[[{ folder, last }, { finished }], m.check_last({ date: "Wednesday, December 2, 2026 at 12:00 PM" })],
+					[[{ folder, last, problem: "backup_copy_unusable" }, { finished, database: true, attachments: 2 }], m.error_backup_copy_unusable()],
+				] as const) {
+					answers = [...now];
+					await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+					await expect(page.getByText(shown)).toBeVisible();
+					expect(await positions(), shown).toEqual(before);
+				}
+				await expect(page.getByText(m.backups_working())).toHaveCount(0);
+				await checkScreen(page);
+			}
 		});
 	});
 }

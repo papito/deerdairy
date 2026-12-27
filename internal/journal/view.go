@@ -144,6 +144,15 @@ func (v *view) isVisible(id securestore.ID) bool {
 	return t != nil && !t.isDeleted()
 }
 
+func (v *view) hasTags(e *entry, tags []securestore.ID) bool {
+	for _, id := range tags {
+		if !slices.Contains(e.Tags, id) || !v.isVisible(id) {
+			return false
+		}
+	}
+	return true
+}
+
 func (v *view) visible(tags []securestore.ID) []securestore.ID {
 	found := make([]securestore.ID, 0, len(tags))
 	for _, id := range tags {

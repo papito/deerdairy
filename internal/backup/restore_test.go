@@ -138,7 +138,7 @@ func TestBackupFromAnotherSystemCanBeRestored(t *testing.T) {
 			}
 			defer func() { _ = j.Close() }()
 			got := committed{Passphrase: want.Passphrase, RecoveryKey: want.RecoveryKey, Settings: j.Settings()}
-			for hidden, err := range j.Entries() {
+			for hidden, err := range j.Entries(t.Context(), journal.Range{}) {
 				if err != nil {
 					t.Fatal(err)
 				}

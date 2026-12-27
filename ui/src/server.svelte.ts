@@ -101,9 +101,25 @@ export type PastVersion = {
 	/** As in DeletedEntry. */
 	neededTag?: string;
 };
-export type ListedEntry = { id: string; firstLine: string; date: string; tags?: string[]; attachments?: Attachment[] };
-/** Without a limit or a tag, a list is not narrowed by it. Both days are included. */
-export type Range = { from?: string; to?: string; tag?: string };
+/** Where a text matches a search, as positions in the string. */
+export type Mark = { start: number; end: number };
+type MarkedText = { text: string; marks: Mark[] };
+/** Only a search returns the last four. The excerpt is there if the first line does not have every match. */
+export type ListedEntry = {
+	id: string;
+	firstLine: string;
+	date: string;
+	tags?: string[];
+	attachments?: Attachment[];
+	firstLineMarks?: Mark[];
+	excerpt?: MarkedText;
+	/** The names of attachments, at most three. */
+	matchingNames?: MarkedText[];
+	/** How many more names match. */
+	otherMatchingNames?: number;
+};
+/** Without a limit, a tag or a text, a list is not narrowed by it. Both days are included. An entry must have all the tags. */
+export type Range = { from?: string; to?: string; tags?: string[]; text?: string };
 export type EntryList = Page<ListedEntry> & { days?: number };
 /** The neighbors are the nearest days with entries. */
 export type DayEntries = Page<Entry> & { previousDay?: string; nextDay?: string };
@@ -188,6 +204,8 @@ export class Server {
 	notice = $state<Notice>();
 	/** Goes up when what the page shows of the journal may be out of date. */
 	changes = $state(0);
+	/** Until the search index is ready, a search takes longer. */
+	isSearchable = $state(false);
 	/** How many seconds are left before a passphrase or recovery key can be tried again. */
 	wait = $state(0);
 
@@ -461,8 +479,18 @@ export class Server {
 		return await this.#ask("/api/entries/read", { id });
 	}
 
-	async listEntries(range: Range, after?: object): Promise<EntryList> {
-		return await this.#ask("/api/entries/list", { ...range, after });
+	/** With a text, this waits until the search index is ready. */
+	async listEntries(range: Range, after: object | undefined, signal: AbortSignal): Promise<EntryList> {
+		for (;;) {
+			try {
+				const list = await this.#ask("/api/entries/list", { ...range, after }, { signal });
+				if (range.text) this.isSearchable = true;
+				return list;
+			} catch (error) {
+				if (!(error instanceof ServerError && error.code === "not_searchable")) throw error;
+				this.isSearchable = false; // it can be built again
+			}
+		}
 	}
 
 	async readDay(date: string, after?: object): Promise<DayEntries> {
@@ -599,8 +627,8 @@ export class Server {
 	}
 
 	/** The answer has the path of the new folder. Aborting the signal stops the export, and the server then removes what it has written. */
-	async exportJournal(folder: string, signal: AbortSignal): Promise<{ folder: string; attachmentsMissing?: true }> {
-		return this.#ask("/api/export", { folder, offset: offset() }, { keepalive: false, signal });
+	async exportJournal(folder: string, range: Range, signal: AbortSignal): Promise<{ folder: string; attachmentsMissing?: true }> {
+		return this.#ask("/api/export", { folder, ...range, offset: offset() }, { keepalive: false, signal });
 	}
 
 	/**
@@ -655,7 +683,7 @@ export class Server {
 		}
 	}
 
-	async #ask(path: string, body?: object, options?: { keepalive: boolean; signal: AbortSignal }): Promise<any> {
+	async #ask(path: string, body?: object, options?: { keepalive?: boolean; signal: AbortSignal }): Promise<any> {
 		return await (await this.#send(path, { body, ...options })).json();
 	}
 
@@ -767,6 +795,10 @@ export class Server {
 				if (event === "accepted") {
 					if (proof !== this.#proof) return this.#endSession("gone");
 					this.covered = false;
+					continue;
+				}
+				if (event === "searchable") {
+					this.isSearchable = true;
 					continue;
 				}
 				await this.#saveLast();
@@ -896,7 +928,7 @@ export class Server {
 		if (view !== "open") {
 			this.notice = this.writing?.stop() ?? this.notice;
 			this.settings = this.backups = this.check = undefined;
-			this.asksAboutOlderCopies = false;
+			this.asksAboutOlderCopies = this.isSearchable = false;
 			this.files = new Files(this);
 		}
 		if (this.#newKey && view !== this.view && view !== "open") this.notice = this.isNewKeyUseless ? "key_useless" : "key_unsure";
