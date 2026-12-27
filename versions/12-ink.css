@@ -1,0 +1,9 @@
+:root {
+	--page: light-dark(#f3f3f3, #0f0f0f);
+	--ink: light-dark(#1b1b1b, #e8e8e8);
+	--accent: light-dark(#1b1b1b, #e8e8e8);
+	--paper: light-dark(#ffffff, #1b1b1b);
+	--danger: light-dark(#b7191c, #f28881);
+	--found: light-dark(#fae99a, #5e4f11);
+	--accent-hover: color-mix(in srgb, var(--accent) 82%, var(--page));
+}
